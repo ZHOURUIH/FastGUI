@@ -1,0 +1,32 @@
+{
+	"name": "com.zhourui.fastgui",
+	"displayName": "FastGUI",
+	"version": "1.0.0",
+	"description": "High-performance Unity game UI renderer based on a centralized Mesh pipeline, incremental dirty updates, EasyECS SoA data layout, TMP text, clipping, masking and dynamic spatial ordering.",
+	"keywords": [
+		"unity",
+		"ui",
+		"gui",
+		"fastui",
+		"performance",
+		"mesh",
+		"ecs",
+		"textmeshpro"
+	],
+	"author": {
+		"name": "ZHOURUIH",
+		"email": "785130190@qq.com",
+		"url": "https://github.com/ZHOURUIH/MyFramework"
+	},
+	"samples": [
+		{
+			"displayName": "Benchmark",
+			"description": "FastGUI V72 production correctness and performance benchmark.",
+			"path": "Samples~/Benchmark"
+		}
+	],
+	"dependencies": {
+		"com.unity.burst": "1.8.24",
+		"com.unity.textmeshpro": "3.0.6"
+	}
+}

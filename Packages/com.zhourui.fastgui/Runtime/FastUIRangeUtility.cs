@@ -1,0 +1,98 @@
+﻿using UnityEngine;
+
+// RenderRange相关无状态工具。
+// 负责Range合并、追加和边界处理，不持有Canvas运行时状态。
+
+public static class FastUIRangeUtility
+{
+	public static void addRange(FastUIRangeDataECSList ranges, int start, int count, int maxCount)
+	{
+		if (ranges == null || count <= 0 || maxCount <= 0)
+		{
+			return;
+		}
+		int rangeStart = Mathf.Clamp(start, 0, maxCount);
+		int rangeEnd = Mathf.Clamp(start + count, rangeStart, maxCount);
+		if (rangeEnd <= rangeStart)
+		{
+			return;
+		}
+		if (ranges.Count > 0)
+		{
+			FastUIRangeDataRef last = ranges[ranges.Count - 1];
+			if (rangeStart <= last.mEnd)
+			{
+				last.mStart = Mathf.Min(last.mStart, rangeStart);
+				last.mEnd = Mathf.Max(last.mEnd, rangeEnd);
+				return;
+			}
+		}
+		ranges.Add(new FastUIRangeData(rangeStart, rangeEnd));
+	}
+	public static void copy(FastUIRangeDataECSList source, FastUIRangeDataECSList target)
+	{
+		target.Clear();
+		int count = source.Count;
+		if (count <= 0)
+		{
+			return;
+		}
+		var starts = source.getStartColumn();
+		var ends = source.getEndColumn();
+		for (int i = 0; i < count; ++i)
+		{
+			target.Add(new FastUIRangeData(starts[i], ends[i]));
+		}
+	}
+	public static bool isSame(FastUIRangeDataECSList first, FastUIRangeDataECSList second)
+	{
+		int count = first.Count;
+		if (count != second.Count)
+		{
+			return false;
+		}
+		var firstStarts = first.getStartColumn();
+		var firstEnds = first.getEndColumn();
+		var secondStarts = second.getStartColumn();
+		var secondEnds = second.getEndColumn();
+		for (int i = 0; i < count; ++i)
+		{
+			if (firstStarts[i] != secondStarts[i] || firstEnds[i] != secondEnds[i])
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	public static void merge(FastUIRangeDataECSList ranges)
+	{
+		int count = ranges.Count;
+		if (count <= 1)
+		{
+			return;
+		}
+		ranges.SortFast();
+		var starts = ranges.getStartColumn();
+		var ends = ranges.getEndColumn();
+		int writeIndex = 0;
+		for (int readIndex = 1; readIndex < count; ++readIndex)
+		{
+			if (starts[readIndex] <= ends[writeIndex])
+			{
+				if (ends[readIndex] > ends[writeIndex])
+				{
+					ends[writeIndex] = ends[readIndex];
+				}
+				continue;
+			}
+			++writeIndex;
+			starts[writeIndex] = starts[readIndex];
+			ends[writeIndex] = ends[readIndex];
+		}
+		int mergedCount = writeIndex + 1;
+		if (ranges.Count > mergedCount)
+		{
+			ranges.RemoveRange(mergedCount, ranges.Count - mergedCount);
+		}
+	}
+}
