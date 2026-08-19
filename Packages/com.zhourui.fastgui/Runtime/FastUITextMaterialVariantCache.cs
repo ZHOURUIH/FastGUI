@@ -5,10 +5,7 @@
 // 保留这个兼容入口是为了不让V54已有调用点产生无意义的大范围改动；这里不再创建任何运行时Material Variant。
 public static class FastUITextMaterialVariantCache
 {
-	public static Material acquire(Material baseMaterial, Texture texture)
-	{
-		return baseMaterial;
-	}
+	public static Material acquire(Material baseMaterial, Texture texture) { return baseMaterial; }
 	public static void release(Material baseMaterial, Texture texture, Material material)
 	{
 	}
@@ -25,8 +22,5 @@ public static class FastUITextMaterialVariantCache
 		int mainTexID = Shader.PropertyToID("_MainTex");
 		return material.HasProperty(mainTexID) ? material.GetTexture(mainTexID) : material.mainTexture;
 	}
-	public static int getVariantCount()
-	{
-		return 0;
-	}
+	public static int getVariantCount() { return 0; }
 }

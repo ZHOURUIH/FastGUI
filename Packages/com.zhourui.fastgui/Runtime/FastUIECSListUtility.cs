@@ -1,9 +1,10 @@
-﻿// FastUI只保留EasyECS当前没有提供，或者还需要先做FastUI实测性能门槛的List算法。
+﻿using EasyECS;
+// FastUI只保留EasyECS当前没有提供，或者还需要先做FastUI实测性能门槛的List算法。
 // RemoveRange/InsertRange等结构操作直接使用EasyECS生成API。
-// SortFast暂时保留旧Direct Column路径，与EasyECS SortByValue/SortByStart做V55.1同数据性能对照，通过后即可继续删除。
+// SortFast暂时保留旧Direct Column路径，与EasyECS Int.Sort/Range.SortByStart做V55.1同数据性能对照，通过后即可继续删除。
 public static class FastUIECSListUtility
 {
-	public static void EnsureCount(this FastUIIntDataECSList list, int count, int fillValue = 0)
+	public static void EnsureCount(this Int_ECSList list, int count, int fillValue = 0)
 	{
 		if (count <= list.Count)
 		{
@@ -12,10 +13,10 @@ public static class FastUIECSListUtility
 		list.EnsureCapacity(count);
 		while (list.Count < count)
 		{
-			list.Add(new FastUIIntData { mValue = fillValue });
+			list.Add(fillValue);
 		}
 	}
-	public static void SortFast(this FastUIIntDataECSList list)
+	public static void SortFast(this Int_ECSList list)
 	{
 		int count = list.Count;
 		if (count <= 1)
@@ -75,7 +76,7 @@ public static class FastUIECSListUtility
 			}
 		}
 	}
-	public static void SortFast(this FastUIRangeDataECSList list)
+	public static void SortFast(this FastUIRangeData_ECSList list)
 	{
 		int count = list.Count;
 		if (count <= 1)
@@ -145,7 +146,7 @@ public static class FastUIECSListUtility
 			}
 		}
 	}
-	public static void EnsureCount(this FastUIBoolDataECSList list, int count, bool fillValue = false)
+	public static void EnsureCount(this Bool_ECSList list, int count, bool fillValue = false)
 	{
 		if (count <= list.Count)
 		{
@@ -154,10 +155,10 @@ public static class FastUIECSListUtility
 		list.EnsureCapacity(count);
 		while (list.Count < count)
 		{
-			list.Add(new FastUIBoolData { mValue = fillValue });
+			list.Add(fillValue);
 		}
 	}
-	public static void EnsureCount(this FastUISpatialBoundsDataECSList list, int count)
+	public static void EnsureCount(this FastUISpatialBoundsData_ECSList list, int count)
 	{
 		if (count <= list.Count)
 		{

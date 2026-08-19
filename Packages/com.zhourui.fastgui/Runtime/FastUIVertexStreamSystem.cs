@@ -1,4 +1,5 @@
-﻿using Unity.Collections;
+﻿using EasyECS;
+using Unity.Collections;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -18,25 +19,25 @@ public sealed class FastUIVertexStreamSystem
 	private Mesh mMesh;
 	// VertexSlot只作为稳定元素ID，不再通过slot*4推导真实顶点地址。
 	// 每个Slot映射到GeometryRange；范围扩容时只搬当前元素，其他元素地址保持不变。
-	private readonly FastUIGeometryRangeDataECSList mGeometryRanges;
-	private readonly FastUIRangeDataECSList mFreeVertexRanges;
-	private FastUIPositionDataECSList mPositionECS;
+	private readonly FastUIGeometryRangeData_ECSList mGeometryRanges;
+	private readonly FastUIRangeData_ECSList mFreeVertexRanges;
+	private FastUIPositionData_ECSList mPositionECS;
 	private int mPositionDataCount;
-	private FastUIColorDataECSList mColorECS;
+	private FastUIColorData_ECSList mColorECS;
 	private int mColorDataCount;
-	private FastUIUVDataECSList mUVECS;
+	private FastUIUVData_ECSList mUVECS;
 	private int mUVDataCount;
-	private FastUITMPUV0DataECSList mTMPUV0ECS;
+	private FastUITMPUV0Data_ECSList mTMPUV0ECS;
 	private int mTMPUV0DataCount;
-	private FastUITMPUV2DataECSList mTMPUV2ECS;
+	private FastUITMPUV2Data_ECSList mTMPUV2ECS;
 	private int mTMPUV2DataCount;
-	private FastUIIntDataECSList mIndexECS;
+	private Int_ECSList mIndexECS;
 	private int mIndexDataCount;
-	private readonly FastUIIntDataECSList mFreeSlots;
-	private readonly FastUIRangeDataECSList mDirtyPositionRanges;
-	private readonly FastUIRangeDataECSList mDirtyColorRanges;
-	private readonly FastUIRangeDataECSList mDirtyUVRanges;
-	private readonly FastUIRangeDataECSList mMergedRanges;
+	private readonly Int_ECSList mFreeSlots;
+	private readonly FastUIRangeData_ECSList mDirtyPositionRanges;
+	private readonly FastUIRangeData_ECSList mDirtyColorRanges;
+	private readonly FastUIRangeData_ECSList mDirtyUVRanges;
+	private readonly FastUIRangeData_ECSList mMergedRanges;
 	private int mNextSlot;
 	private int mVertexSpan;
 	private int mLiveVertexCount;
@@ -52,66 +53,27 @@ public sealed class FastUIVertexStreamSystem
 	public FastUIVertexStreamSystem(Mesh mesh)
 	{
 		mMesh = mesh;
-		mGeometryRanges = new FastUIGeometryRangeDataECSList(256);
-		mFreeVertexRanges = new FastUIRangeDataECSList(64);
-		mFreeSlots = new FastUIIntDataECSList(256);
-		mDirtyPositionRanges = new FastUIRangeDataECSList(64);
-		mDirtyColorRanges = new FastUIRangeDataECSList(64);
-		mDirtyUVRanges = new FastUIRangeDataECSList(64);
-		mMergedRanges = new FastUIRangeDataECSList(64);
+		mGeometryRanges = new FastUIGeometryRangeData_ECSList(256);
+		mFreeVertexRanges = new FastUIRangeData_ECSList(64);
+		mFreeSlots = new Int_ECSList(256);
+		mDirtyPositionRanges = new FastUIRangeData_ECSList(64);
+		mDirtyColorRanges = new FastUIRangeData_ECSList(64);
+		mDirtyUVRanges = new FastUIRangeData_ECSList(64);
+		mMergedRanges = new FastUIRangeData_ECSList(64);
 	}
-	public FastUIPositionDataECSList getPositionECS()
-	{
-		return mPositionECS;
-	}
-	public FastUIColorDataECSList getColorECS()
-	{
-		return mColorECS;
-	}
-	public FastUIUVDataECSList getUVECS()
-	{
-		return mUVECS;
-	}
-	public FastUITMPUV0DataECSList getTMPUV0ECS()
-	{
-		return mTMPUV0ECS;
-	}
-	public FastUITMPUV2DataECSList getTMPUV2ECS()
-	{
-		return mTMPUV2ECS;
-	}
-	public bool isTMPVertexLayoutEnabled()
-	{
-		return mTMPVertexLayoutEnabled;
-	}
-	public FastUIIntDataECSList getIndexECS()
-	{
-		return mIndexECS;
-	}
-	public int getPositionDataCount()
-	{
-		return mPositionDataCount;
-	}
-	public int getAllocatedSlotCount()
-	{
-		return mAllocatedSlotCount;
-	}
-	public int getSlotSpan()
-	{
-		return mNextSlot;
-	}
-	public int getVertexSlotCapacity()
-	{
-		return Mathf.NextPowerOfTwo(Mathf.Max(mNextSlot, 1));
-	}
-	public int getVertexSpan()
-	{
-		return mVertexSpan;
-	}
-	public int getLiveVertexCount()
-	{
-		return mLiveVertexCount;
-	}
+	public FastUIPositionData_ECSList getPositionECS() { return mPositionECS; }
+	public FastUIColorData_ECSList getColorECS() { return mColorECS; }
+	public FastUIUVData_ECSList getUVECS() { return mUVECS; }
+	public FastUITMPUV0Data_ECSList getTMPUV0ECS() { return mTMPUV0ECS; }
+	public FastUITMPUV2Data_ECSList getTMPUV2ECS() { return mTMPUV2ECS; }
+	public bool isTMPVertexLayoutEnabled() { return mTMPVertexLayoutEnabled; }
+	public Int_ECSList getIndexECS() { return mIndexECS; }
+	public int getPositionDataCount() { return mPositionDataCount; }
+	public int getAllocatedSlotCount() { return mAllocatedSlotCount; }
+	public int getSlotSpan() { return mNextSlot; }
+	public int getVertexSlotCapacity() { return Mathf.NextPowerOfTwo(Mathf.Max(mNextSlot, 1)); }
+	public int getVertexSpan() { return mVertexSpan; }
+	public int getLiveVertexCount() { return mLiveVertexCount; }
 	public int getGeometryVertexStart(int slot)
 	{
 		return slot >= 0 && slot < mGeometryRanges.Count ? mGeometryRanges[slot].mVertexStart : -1;
@@ -124,31 +86,37 @@ public sealed class FastUIVertexStreamSystem
 	{
 		return slot >= 0 && slot < mGeometryRanges.Count ? mGeometryRanges[slot].mVertexCapacity : 0;
 	}
-	public int getGeometryIndexCount(int slot)
-	{
-		return getGeometryVertexCount(slot) / 4 * 6;
-	}
+	public int getGeometryIndexCount(int slot) { return getGeometryVertexCount(slot) / 4 * 6; }
 	// Index保留容量直接复用GeometryRange的VertexCapacity，不再维护第二套容量状态。
 	// 普通单Quad仍然只保留6个Index；复杂Image/TMP扩过一次后可在该容量内局部改变实际Quad数量。
-	public int getGeometryIndexCapacity(int slot)
+	public int getGeometryIndexCapacity(int slot) { return getGeometryVertexCapacity(slot) / 4 * 6; }
+	public int getGPUIndexCapacity() { return mGPUIndexCapacity; }
+	public int getCurrentIndexCount() { return mCurrentIndexCount; }
+	public void setCurrentIndexCount(int count) { mCurrentIndexCount = count; }
+	public void setMesh(Mesh mesh) { mMesh = mesh; }
+	// Unity Editor在PlayMode/Domain生命周期切换时可能保留FastGUI托管状态，但清空Mesh原生Buffer。
+	// 这里只在Canvas OnEnable后的首个LateUpdate调用；Player编译时整段检测被移除，不增加正式运行期开销。
+	public bool validateEditorGPUBufferState()
 	{
-		return getGeometryVertexCapacity(slot) / 4 * 6;
-	}
-	public int getGPUIndexCapacity()
-	{
-		return mGPUIndexCapacity;
-	}
-	public int getCurrentIndexCount()
-	{
-		return mCurrentIndexCount;
-	}
-	public void setCurrentIndexCount(int count)
-	{
-		mCurrentIndexCount = count;
-	}
-	public void setMesh(Mesh mesh)
-	{
-		mMesh = mesh;
+#if UNITY_EDITOR
+		if (mMesh == null || mGPUVertexCapacity <= 0)
+		{
+			return false;
+		}
+		if (mMesh.vertexBufferCount > 0 && mMesh.vertexCount >= mGPUVertexCapacity)
+		{
+			return false;
+		}
+		mGPUVertexCapacity = 0;
+		mGPUIndexCapacity = 0;
+		mVertexLayoutDirty = true;
+		mForceFullPositionUpload = true;
+		mForceFullColorUpload = true;
+		mForceFullUVUpload = true;
+		return true;
+#else
+		return false;
+#endif
 	}
 	public void setTMPVertexLayoutEnabled(bool enabled)
 	{
@@ -215,7 +183,7 @@ public sealed class FastUIVertexStreamSystem
 		if (mFreeSlots.Count > 0)
 		{
 			int lastIndex = mFreeSlots.Count - 1;
-			slot = mFreeSlots[lastIndex].mValue;
+			slot = mFreeSlots[lastIndex];
 			mFreeSlots.RemoveAt(lastIndex);
 		}
 		else
@@ -234,7 +202,7 @@ public sealed class FastUIVertexStreamSystem
 			return;
 		}
 		releaseGeometryRange(slot);
-		mFreeSlots.Add(new FastUIIntData { mValue = slot });
+		mFreeSlots.Add(slot);
 		mAllocatedSlotCount = Mathf.Max(0, mAllocatedSlotCount - 1);
 	}
 
@@ -252,7 +220,6 @@ public sealed class FastUIVertexStreamSystem
 	{
 		addSlotVertexRange(mDirtyUVRanges, slot);
 	}
-
 
 	public void markPositionSlotRangeDirty(int startSlot, int slotCount)
 	{
@@ -384,7 +351,6 @@ public sealed class FastUIVertexStreamSystem
 		}
 	}
 
-
 	public void offsetPositionSlotRange(int startSlot, int slotCount, Vector3 canvasDelta)
 	{
 		if (slotCount <= 0 || mPositionECS == null)
@@ -418,7 +384,7 @@ public sealed class FastUIVertexStreamSystem
 	}
 
 	// PackedQueue批量应用PositionDelta。小规模继续Direct Column，大规模使用EasyECS 1.3.0 BurstView并行原地更新。
-	public void applyPositionDeltaQueue(FastUIPositionDeltaDataECSList deltaECS, int deltaCount)
+	public void applyPositionDeltaQueue(FastUIPositionDeltaData_ECSList deltaECS, int deltaCount)
 	{
 		if (deltaECS == null || deltaCount <= 0 || mPositionECS == null)
 		{
@@ -564,10 +530,10 @@ public sealed class FastUIVertexStreamSystem
 		{
 			return;
 		}
-		if (!FastUIPositionDataECSList.IsUnsafeBackend)
+		if (!FastUIPositionData_ECSList.IsUnsafeBackend)
 		{
-			Debug.LogError("[FastUI] Position直接上传要求EasyECS Unsafe Backend,当前:" + FastUIPositionDataECSList.BackendName + ",Reason:" +
-				FastUIPositionDataECSList.BackendReason);
+			Debug.LogError("[FastUI] Position直接上传要求EasyECS Unsafe Backend,当前:" + FastUIPositionData_ECSList.BackendName + ",Reason:" +
+				FastUIPositionData_ECSList.BackendReason);
 			mForceFullPositionUpload = false;
 			mDirtyPositionRanges.Clear();
 			return;
@@ -839,7 +805,7 @@ public sealed class FastUIVertexStreamSystem
 		);
 	}
 	// 合并相邻Dirty Range，减少SetVertexBufferData调用次数和Native边界切换。
-	private int buildMergedRanges(FastUIRangeDataECSList source, ref FastUIFrameStats stats)
+	private int buildMergedRanges(FastUIRangeData_ECSList source, ref FastUIFrameStats stats)
 	{
 		mMergedRanges.Clear();
 		int count = source.Count;
@@ -892,7 +858,7 @@ public sealed class FastUIVertexStreamSystem
 		stats.mMergedUploadRangeCount += mergedCount;
 		return mergedCount;
 	}
-	private void addSlotVertexRange(FastUIRangeDataECSList list, int slot)
+	private void addSlotVertexRange(FastUIRangeData_ECSList list, int slot)
 	{
 		int vertexStart = getGeometryVertexStart(slot);
 		int vertexCount = getGeometryVertexCount(slot);
@@ -929,17 +895,17 @@ public sealed class FastUIVertexStreamSystem
 		int capacity = Mathf.NextPowerOfTwo(Mathf.Max(vertexCount, 4));
 		if (mPositionECS == null)
 		{
-			mPositionECS = new FastUIPositionDataECSList(capacity);
+			mPositionECS = new FastUIPositionData_ECSList(capacity);
 			mPositionDataCount = 0;
 		}
 		if (mColorECS == null)
 		{
-			mColorECS = new FastUIColorDataECSList(capacity);
+			mColorECS = new FastUIColorData_ECSList(capacity);
 			mColorDataCount = 0;
 		}
 		if (mUVECS == null)
 		{
-			mUVECS = new FastUIUVDataECSList(capacity);
+			mUVECS = new FastUIUVData_ECSList(capacity);
 			mUVDataCount = 0;
 		}
 		while (mPositionDataCount < capacity)
@@ -971,12 +937,12 @@ public sealed class FastUIVertexStreamSystem
 		int capacity = Mathf.NextPowerOfTwo(Mathf.Max(vertexCount, 4));
 		if (mTMPUV0ECS == null)
 		{
-			mTMPUV0ECS = new FastUITMPUV0DataECSList(capacity);
+			mTMPUV0ECS = new FastUITMPUV0Data_ECSList(capacity);
 			mTMPUV0DataCount = 0;
 		}
 		if (mTMPUV2ECS == null)
 		{
-			mTMPUV2ECS = new FastUITMPUV2DataECSList(capacity);
+			mTMPUV2ECS = new FastUITMPUV2Data_ECSList(capacity);
 			mTMPUV2DataCount = 0;
 		}
 		while (mTMPUV0DataCount < capacity)
@@ -1180,7 +1146,7 @@ public sealed class FastUIVertexStreamSystem
 		int capacity = Mathf.NextPowerOfTwo(Mathf.Max(indexCount, 6));
 		if (mIndexECS == null)
 		{
-			mIndexECS = new FastUIIntDataECSList(capacity);
+			mIndexECS = new Int_ECSList(capacity);
 			mIndexDataCount = 0;
 		}
 		else if (mIndexECS.Capacity >= capacity)

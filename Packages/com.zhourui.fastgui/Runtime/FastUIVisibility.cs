@@ -40,10 +40,7 @@ public class FastUIVisibility : MonoBehaviour
 		}
 		refreshCanvas();
 	}
-	public bool getVisible()
-	{
-		return mVisible;
-	}
+	public bool getVisible() { return mVisible; }
 	public void setVisible(bool visible)
 	{
 		if (mVisible == visible)
@@ -61,10 +58,7 @@ public class FastUIVisibility : MonoBehaviour
 		ensureInit();
 		return mRectTransform;
 	}
-	public FastCanvas getCanvas()
-	{
-		return mCanvas;
-	}
+	public FastCanvas getCanvas() { return mCanvas; }
 	public void refreshCanvas()
 	{
 		ensureInit();

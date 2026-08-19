@@ -1268,10 +1268,7 @@ public class FastText : FastRawImage
 		}
 		return mRunFonts[0] != mFont || mRunAtlasIndices[0] != 0 || mRunBaseMaterials[0] != mMaterial || mRunTextures[0] != mTexture;
 	}
-	protected bool shouldSyncRenderRunsImmediately()
-	{
-		return mAtlasRunElements.Count > 0 || fontMayUseMultipleRuns();
-	}
+	protected bool shouldSyncRenderRunsImmediately() { return mAtlasRunElements.Count > 0 || fontMayUseMultipleRuns(); }
 	protected bool fontMayUseMultipleRuns()
 	{
 		if (mFont == null)
@@ -1465,10 +1462,7 @@ public class FastText : FastRawImage
 			mCanvas?.notifyElementBatchChanged(this);
 		}
 	}
-	protected Texture getMaterialTexture(Material material)
-	{
-		return material != null ? material.mainTexture : null;
-	}
+	protected Texture getMaterialTexture(Material material) { return material != null ? material.mainTexture : null; }
 	protected void refreshMaterialPadding()
 	{
 		mMaterialPadding = mMaterial != null ? Mathf.Max(ShaderUtilities.GetPadding(mMaterial, false, false), 0.0f) : 0.0f;

@@ -10,40 +10,25 @@ public sealed class FastUIVisibilitySystem
 	private static readonly ProfilerMarker REBUILD_VISIBILITY_MARKER = new("FastUI.Visibility.RebuildRanges");
 	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	private readonly HashSet<Transform> mHiddenRoots = new();
-	private readonly FastUIRangeDataECSList mHiddenRenderRanges;
-	private readonly FastUIRangeDataECSList mIndexHiddenRenderRanges;
-	private readonly FastUIRangeDataECSList mPreviousHiddenRenderRanges;
-	private readonly FastUIRangeDataECSList mPreviousIndexHiddenRenderRanges;
+	private readonly FastUIRangeData_ECSList mHiddenRenderRanges;
+	private readonly FastUIRangeData_ECSList mIndexHiddenRenderRanges;
+	private readonly FastUIRangeData_ECSList mPreviousHiddenRenderRanges;
+	private readonly FastUIRangeData_ECSList mPreviousIndexHiddenRenderRanges;
 	private readonly List<Transform> mRemoveCache = new();
 	private bool mDirty = true;
 	public FastUIVisibilitySystem(int rangeCapacity)
 	{
 		int capacity = Mathf.Max(rangeCapacity, 4);
-		mHiddenRenderRanges = new FastUIRangeDataECSList(capacity);
-		mIndexHiddenRenderRanges = new FastUIRangeDataECSList(capacity);
-		mPreviousHiddenRenderRanges = new FastUIRangeDataECSList(capacity);
-		mPreviousIndexHiddenRenderRanges = new FastUIRangeDataECSList(capacity);
+		mHiddenRenderRanges = new FastUIRangeData_ECSList(capacity);
+		mIndexHiddenRenderRanges = new FastUIRangeData_ECSList(capacity);
+		mPreviousHiddenRenderRanges = new FastUIRangeData_ECSList(capacity);
+		mPreviousIndexHiddenRenderRanges = new FastUIRangeData_ECSList(capacity);
 	}
-	public FastUIRangeDataECSList getDrawHiddenRanges()
-	{
-		return mHiddenRenderRanges;
-	}
-	public FastUIRangeDataECSList getIndexHiddenRanges()
-	{
-		return mIndexHiddenRenderRanges;
-	}
-	public int getHiddenRootCount()
-	{
-		return mHiddenRoots.Count;
-	}
-	public int getHiddenRangeCount()
-	{
-		return mHiddenRenderRanges.Count + mIndexHiddenRenderRanges.Count;
-	}
-	public bool isDirty()
-	{
-		return mDirty;
-	}
+	public FastUIRangeData_ECSList getDrawHiddenRanges() { return mHiddenRenderRanges; }
+	public FastUIRangeData_ECSList getIndexHiddenRanges() { return mIndexHiddenRenderRanges; }
+	public int getHiddenRootCount() { return mHiddenRoots.Count; }
+	public int getHiddenRangeCount() { return mHiddenRenderRanges.Count + mIndexHiddenRenderRanges.Count; }
+	public bool isDirty() { return mDirty; }
 	public bool getVisible(Transform root, FastCanvas owner)
 	{
 		if (root == null)
@@ -104,7 +89,7 @@ public sealed class FastUIVisibilitySystem
 		}
 	}
 	public bool rebuild(FastCanvas owner, Transform canvasRoot, List<FastRawImage> renderElements, FastUITransformRangeSystem transformRanges,
-		FastUIRangeDataECSList indexDirtyRanges, int visibilityIndexThreshold, ref FastUIFrameStats stats)
+		FastUIRangeData_ECSList indexDirtyRanges, bool forceIndexMode, int visibilityIndexThreshold, ref FastUIFrameStats stats)
 	{
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		FastUIRangeUtility.copy(mHiddenRenderRanges, mPreviousHiddenRenderRanges);
@@ -146,7 +131,7 @@ public sealed class FastUIVisibilitySystem
 					{
 						continue;
 					}
-					if (count <= indexThreshold)
+					if (forceIndexMode || count <= indexThreshold)
 					{
 						mIndexHiddenRenderRanges.Add(new FastUIRangeData(start, end));
 					}
@@ -203,7 +188,7 @@ public sealed class FastUIVisibilitySystem
 		}
 		return false;
 	}
-	private void appendIndexDirtyRanges(FastUIRangeDataECSList source, FastUIRangeDataECSList target, int renderCount)
+	private void appendIndexDirtyRanges(FastUIRangeData_ECSList source, FastUIRangeData_ECSList target, int renderCount)
 	{
 		var starts = source.getStartColumn();
 		var ends = source.getEndColumn();

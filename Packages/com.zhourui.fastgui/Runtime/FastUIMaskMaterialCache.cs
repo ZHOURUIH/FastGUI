@@ -103,10 +103,7 @@ public static class FastUIMaskMaterialCache
 			applyState(entry.mMaterial, pair.Key.mState);
 		}
 	}
-	public static int getCachedMaterialCount()
-	{
-		return mEntries.Count;
-	}
+	public static int getCachedMaterialCount() { return mEntries.Count; }
 	public static bool isMaterialSupported(Material source)
 	{
 		if (source == null)

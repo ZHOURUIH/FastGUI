@@ -158,34 +158,13 @@ public class FastRawImage : MonoBehaviour
 		ensureInit();
 		return mRectTransform;
 	}
-	public FastCanvas getCanvas()
-	{
-		return mCanvas;
-	}
-	public Texture getTexture()
-	{
-		return mTexture;
-	}
-	public Material getMaterial()
-	{
-		return mMaterial;
-	}
-	public Color getColor()
-	{
-		return mColor;
-	}
-	public Rect getUVRect()
-	{
-		return mUVRect;
-	}
-	public bool isCulled()
-	{
-		return mCull;
-	}
-	public bool isRenderActive()
-	{
-		return mRenderActive;
-	}
+	public FastCanvas getCanvas() { return mCanvas; }
+	public Texture getTexture() { return mTexture; }
+	public Material getMaterial() { return mMaterial; }
+	public Color getColor() { return mColor; }
+	public Rect getUVRect() { return mUVRect; }
+	public bool isCulled() { return mCull; }
+	public bool isRenderActive() { return mRenderActive; }
 	public bool syncAfterCanvasHierarchyResume(out bool activeChanged, out bool vertexChanged)
 	{
 		mCanvasHierarchySuspended = false;
@@ -195,26 +174,11 @@ public class FastRawImage : MonoBehaviour
 		vertexChanged = active && refreshChangedDataAfterEnable();
 		return active;
 	}
-	public bool getVisible()
-	{
-		return mVisible;
-	}
-	public bool hasActiveClip()
-	{
-		return mHasActiveClip;
-	}
-	public FastUIMaskState getMaskState()
-	{
-		return mMaskState;
-	}
-	public bool hasActiveMask()
-	{
-		return mMaskState.mMode != FastUIMaskMaterialMode.None;
-	}
-	public FastMask getAttachedMask()
-	{
-		return mAttachedMask;
-	}
+	public bool getVisible() { return mVisible; }
+	public bool hasActiveClip() { return mHasActiveClip; }
+	public FastUIMaskState getMaskState() { return mMaskState; }
+	public bool hasActiveMask() { return mMaskState.mMode != FastUIMaskMaterialMode.None; }
+	public FastMask getAttachedMask() { return mAttachedMask; }
 	public void setAttachedMask(FastMask mask)
 	{
 		mAttachedMask = mask;
@@ -240,50 +204,30 @@ public class FastRawImage : MonoBehaviour
 		{
 			return;
 		}
+		bool oldBarrier = isStencilBarrierState(mMaskState);
+		bool newBarrier = isStencilBarrierState(state);
 		releaseMaskRuntimeMaterial();
 		mMaskState = state;
 		mCanvas?.notifyElementBatchChanged(this);
+		if (oldBarrier != newBarrier)
+		{
+			mCanvas?.notifyStencilBarrierChanged();
+		}
 	}
-	public virtual bool requiresGeometryRebuildForColor()
+	private bool isStencilBarrierState(FastUIMaskState state)
 	{
-		return false;
+		return state.mMode == FastUIMaskMaterialMode.Writer || state.mMode == FastUIMaskMaterialMode.Pop;
 	}
-	public virtual bool geometryControlsVertexColor()
-	{
-		return false;
-	}
-	public virtual bool requiresGeometryRebuildForMatrixTransform()
-	{
-		return false;
-	}
-	public void setHasActiveClip(bool hasClip)
-	{
-		mHasActiveClip = hasClip;
-	}
-	public int getVertexSlot()
-	{
-		return mVertexSlot;
-	}
-	public int getRenderOrderIndex()
-	{
-		return mRenderOrderIndex;
-	}
-	public int getCanvasRenderStart()
-	{
-		return mCanvasRenderStart;
-	}
-	public int getCanvasRenderCount()
-	{
-		return mCanvasRenderCount;
-	}
-	public FastUIDirtyFlags getVertexDirtyFlags()
-	{
-		return mVertexDirtyFlags;
-	}
-	public bool isVertexDirtyQueued()
-	{
-		return mVertexDirtyQueued;
-	}
+	public virtual bool requiresGeometryRebuildForColor() { return false; }
+	public virtual bool geometryControlsVertexColor() { return false; }
+	public virtual bool requiresGeometryRebuildForMatrixTransform() { return false; }
+	public void setHasActiveClip(bool hasClip) { mHasActiveClip = hasClip; }
+	public int getVertexSlot() { return mVertexSlot; }
+	public int getRenderOrderIndex() { return mRenderOrderIndex; }
+	public int getCanvasRenderStart() { return mCanvasRenderStart; }
+	public int getCanvasRenderCount() { return mCanvasRenderCount; }
+	public FastUIDirtyFlags getVertexDirtyFlags() { return mVertexDirtyFlags; }
+	public bool isVertexDirtyQueued() { return mVertexDirtyQueued; }
 	public void setTexture(Texture texture)
 	{
 		if (mTexture == texture)
@@ -325,10 +269,7 @@ public class FastRawImage : MonoBehaviour
 		markVertexDirty(FastUIDirtyFlags.Color);
 		mAttachedMask?.notifyGraphicColorChanged();
 	}
-	public float getAlpha()
-	{
-		return mColor.a;
-	}
+	public float getAlpha() { return mColor.a; }
 	public void setUVRect(Rect uvRect)
 	{
 		if (mUVRect == uvRect)
@@ -515,10 +456,7 @@ public class FastRawImage : MonoBehaviour
 		ensureInit();
 		registerCanvas();
 	}
-	public virtual Texture getRenderTexture()
-	{
-		return mTexture != null ? mTexture : Texture2D.whiteTexture;
-	}
+	public virtual Texture getRenderTexture() { return mTexture != null ? mTexture : Texture2D.whiteTexture; }
 	public virtual Material getSourceRenderMaterial(Material defaultMaterial)
 	{
 		return mMaterial != null ? mMaterial : defaultMaterial;
@@ -572,14 +510,8 @@ public class FastRawImage : MonoBehaviour
 			new Vector2(uvRight, uvBottom)
 		);
 	}
-	public void setVertexSlot(int slot)
-	{
-		mVertexSlot = slot;
-	}
-	public void setRenderOrderIndex(int index)
-	{
-		mRenderOrderIndex = index;
-	}
+	public void setVertexSlot(int slot) { mVertexSlot = slot; }
+	public void setRenderOrderIndex(int index) { mRenderOrderIndex = index; }
 	public void setCanvasRenderRange(int renderStart, int renderCount)
 	{
 		mCanvasRenderStart = renderStart;
@@ -619,18 +551,9 @@ public class FastRawImage : MonoBehaviour
 	{
 		mPendingLocalPositionDelta += delta;
 	}
-	public Vector3 getPendingLocalPositionDelta()
-	{
-		return mPendingLocalPositionDelta;
-	}
-	public void clearPendingLocalPositionDelta()
-	{
-		mPendingLocalPositionDelta = Vector3.zero;
-	}
-	public void setVertexDirtyQueued(bool queued)
-	{
-		mVertexDirtyQueued = queued;
-	}
+	public Vector3 getPendingLocalPositionDelta() { return mPendingLocalPositionDelta; }
+	public void clearPendingLocalPositionDelta() { mPendingLocalPositionDelta = Vector3.zero; }
+	public void setVertexDirtyQueued(bool queued) { mVertexDirtyQueued = queued; }
 	public void clearVertexDirtyState()
 	{
 		mVertexDirtyFlags = FastUIDirtyFlags.None;
@@ -673,10 +596,7 @@ public class FastRawImage : MonoBehaviour
 		syncLocalTransformCache();
 		refreshDirectChildMode();
 	}
-	public void refreshPositionCacheFromExternalChange()
-	{
-		mCachedLocalPosition = mRectTransform.localPosition;
-	}
+	public void refreshPositionCacheFromExternalChange() { mCachedLocalPosition = mRectTransform.localPosition; }
 	public void refreshTransformCacheFromExternalChange()
 	{
 		syncLocalTransformCache();
@@ -871,9 +791,9 @@ public class FastRawImage : MonoBehaviour
 			return;
 		}
 		FastCanvas canvas = mCanvas;
-		canvas.removeVisibilityRoot(mRectTransform);
 		mCanvas = null;
 		mCanvasHierarchySuspended = false;
+		canvas.removeVisibilityRoot(mRectTransform);
 		canvas.unregister(this);
 		mVertexSlot = -1;
 		mRenderOrderIndex = -1;

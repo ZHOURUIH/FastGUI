@@ -26,10 +26,7 @@ public struct FastUIMaskState : IEquatable<FastUIMaskState>
 			mReadMask == other.mReadMask && mWriteMask == other.mWriteMask && mColorMask == other.mColorMask &&
 			mCompareFunction == other.mCompareFunction && mStencilOp == other.mStencilOp && mUseAlphaClip == other.mUseAlphaClip;
 	}
-	public override bool Equals(object obj)
-	{
-		return obj is FastUIMaskState other && Equals(other);
-	}
+	public override bool Equals(object obj) { return obj is FastUIMaskState other && Equals(other); }
 	public override int GetHashCode()
 	{
 		unchecked
@@ -46,18 +43,9 @@ public struct FastUIMaskState : IEquatable<FastUIMaskState>
 			return hash;
 		}
 	}
-	public static bool operator ==(FastUIMaskState left, FastUIMaskState right)
-	{
-		return left.Equals(right);
-	}
-	public static bool operator !=(FastUIMaskState left, FastUIMaskState right)
-	{
-		return !left.Equals(right);
-	}
-	public static FastUIMaskState none()
-	{
-		return default;
-	}
+	public static bool operator ==(FastUIMaskState left, FastUIMaskState right) { return left.Equals(right); }
+	public static bool operator !=(FastUIMaskState left, FastUIMaskState right) { return !left.Equals(right); }
+	public static FastUIMaskState none() { return default; }
 	public static FastUIMaskState reader(int depth)
 	{
 		if (depth <= 0)

@@ -5,8 +5,9 @@ using UnityEngine;
 // 四个顶点位置按元素连续存储，供Direct Column批量更新和上传。
 
 // FastUI Position Stream的唯一CPU数据源。
-// Vector3作为一个整体字段存储,因为FastUI矩阵热点每次都会同时访问XYZ.
-// EasyECS生成代码依赖字段布局，结构中不添加实例Property或额外包装访问。
+// EasyECS 1.4.0 已提供 Vector3_ECSList，但 BuiltIn Vector3 会拆成 x/y/z 三个 float SoA Column。
+// FastGUI Position Stream 需要把连续 Vector3 直接零拷贝交给 Mesh.SetVertexBufferData，因此这里故意保留
+// 单字段 Packed Vector3 ECS 结构；它不是为了绕过基础类型容器能力，而是 GPU Stream 的存储格式适配层。
 [ECS]
 public struct FastUIPositionData
 {

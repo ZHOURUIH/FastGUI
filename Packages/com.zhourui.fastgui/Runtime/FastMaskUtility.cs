@@ -9,10 +9,11 @@ public static class FastMaskUtility
 		{
 			return default;
 		}
+		FastCanvas canvas = element.getCanvas();
 		FastMask attachedMask = element.getAttachedMask();
 		if (attachedMask != null && attachedMask.isMaskActive() && attachedMask.getGraphic() == element)
 		{
-			int parentDepth = countActiveMasks(element.transform.parent);
+			int parentDepth = attachedMask.getDepth();
 			if (parentDepth >= MAX_MASK_DEPTH)
 			{
 				attachedMask.reportDepthOverflow(parentDepth + 1);
@@ -20,28 +21,34 @@ public static class FastMaskUtility
 			}
 			return FastUIMaskState.writer(parentDepth, attachedMask.getShowMaskGraphic());
 		}
-		int depth = countActiveMasks(element.transform.parent);
+		int depth = countActiveMasks(element.transform.parent, canvas);
+		if (!(element is FastClipStencilGraphic) && element.transform.TryGetComponent(out FastClipRect selfClip) &&
+			selfClip.isClipActiveForCanvas(canvas))
+		{
+			++depth;
+		}
 		if (depth <= 0)
 		{
 			return default;
 		}
-		if (depth > MAX_MASK_DEPTH)
-		{
-			depth = MAX_MASK_DEPTH;
-		}
-		return FastUIMaskState.reader(depth);
+		return FastUIMaskState.reader(Mathf.Min(depth, MAX_MASK_DEPTH));
 	}
-	public static int countActiveMasks(Transform parent)
+	public static int countActiveMasks(Transform parent, FastCanvas canvas)
 	{
 		int depth = 0;
-		Transform cur = parent;
-		while (cur != null)
+		Transform stop = canvas != null ? canvas.transform : null;
+		Transform current = parent;
+		while (current != null && current != stop)
 		{
-			if (cur.TryGetComponent(out FastMask mask) && mask.isMaskActive())
+			if (current.TryGetComponent(out FastMask mask) && mask.isMaskActive())
 			{
 				++depth;
 			}
-			cur = cur.parent;
+			if (current.TryGetComponent(out FastClipRect clip) && clip.isClipActiveForCanvas(canvas))
+			{
+				++depth;
+			}
+			current = current.parent;
 		}
 		return depth;
 	}

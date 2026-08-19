@@ -16,8 +16,8 @@ public static class FastUIBurstPositionJobs
 	[BurstCompile]
 	private unsafe struct OffsetSlotRangeJob : IJobParallelFor
 	{
-		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeDataECSList.BurstView mGeometry;
-		[NativeDisableUnsafePtrRestriction] public FastUIPositionDataECSList.BurstView mPosition;
+		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeData_ECSList.BurstView mGeometry;
+		[NativeDisableUnsafePtrRestriction] public FastUIPositionData_ECSList.BurstView mPosition;
 		public int mStartSlot;
 		public float mDeltaX;
 		public float mDeltaY;
@@ -43,8 +43,8 @@ public static class FastUIBurstPositionJobs
 	[BurstCompile]
 	private unsafe struct TransformSlotRangeJob : IJobParallelFor
 	{
-		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeDataECSList.BurstView mGeometry;
-		[NativeDisableUnsafePtrRestriction] public FastUIPositionDataECSList.BurstView mPosition;
+		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeData_ECSList.BurstView mGeometry;
+		[NativeDisableUnsafePtrRestriction] public FastUIPositionData_ECSList.BurstView mPosition;
 		public int mStartSlot;
 		public float m00;
 		public float m01;
@@ -82,9 +82,9 @@ public static class FastUIBurstPositionJobs
 	[BurstCompile]
 	private unsafe struct PositionDeltaQueueJob : IJobParallelFor
 	{
-		[NativeDisableUnsafePtrRestriction] public FastUIPositionDeltaDataECSList.BurstView mDelta;
-		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeDataECSList.BurstView mGeometry;
-		[NativeDisableUnsafePtrRestriction] public FastUIPositionDataECSList.BurstView mPosition;
+		[NativeDisableUnsafePtrRestriction] public FastUIPositionDeltaData_ECSList.BurstView mDelta;
+		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeData_ECSList.BurstView mGeometry;
+		[NativeDisableUnsafePtrRestriction] public FastUIPositionData_ECSList.BurstView mPosition;
 		public void Execute(int index)
 		{
 			if ((uint)index >= (uint)mDelta.Count) { return; }
@@ -107,28 +107,19 @@ public static class FastUIBurstPositionJobs
 	}
 	public static bool isAvailable()
 	{
-		return BurstCompiler.IsEnabled && SystemInfo.processorCount > 1 && FastUIPositionDataECSList.IsUnsafeBackend && FastUIGeometryRangeDataECSList.IsUnsafeBackend && FastUIPositionDeltaDataECSList.IsUnsafeBackend;
+		return BurstCompiler.IsEnabled && SystemInfo.processorCount > 1 && FastUIPositionData_ECSList.IsUnsafeBackend && FastUIGeometryRangeData_ECSList.IsUnsafeBackend && FastUIPositionDeltaData_ECSList.IsUnsafeBackend;
 	}
-	public static bool shouldUseOffset(int slotCount)
-	{
-		return slotCount >= OFFSET_MIN_SLOT_COUNT && isAvailable();
-	}
-	public static bool shouldUseTransform(int slotCount)
-	{
-		return slotCount >= TRANSFORM_MIN_SLOT_COUNT && isAvailable();
-	}
-	public static bool shouldUseDeltaQueue(int deltaCount)
-	{
-		return deltaCount >= DELTA_QUEUE_MIN_COUNT && isAvailable();
-	}
-	public static void applyOffsetSlotRange(FastUIGeometryRangeDataECSList geometry, FastUIPositionDataECSList position, int startSlot, int slotCount, Vector3 delta, int innerLoopBatchCount = OFFSET_INNER_LOOP_BATCH_COUNT)
+	public static bool shouldUseOffset(int slotCount) { return slotCount >= OFFSET_MIN_SLOT_COUNT && isAvailable(); }
+	public static bool shouldUseTransform(int slotCount) { return slotCount >= TRANSFORM_MIN_SLOT_COUNT && isAvailable(); }
+	public static bool shouldUseDeltaQueue(int deltaCount) { return deltaCount >= DELTA_QUEUE_MIN_COUNT && isAvailable(); }
+	public static void applyOffsetSlotRange(FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, int startSlot, int slotCount, Vector3 delta, int innerLoopBatchCount = OFFSET_INNER_LOOP_BATCH_COUNT)
 	{
 		if (geometry == null || position == null || slotCount <= 0) { return; }
 		int safeStart = Mathf.Max(startSlot, 0);
 		int safeCount = Mathf.Min(slotCount - (safeStart - startSlot), geometry.Count - safeStart);
 		if (safeCount <= 0) { return; }
-		FastUIGeometryRangeDataECSList.BurstView geometryView = geometry.GetBurstView();
-		FastUIPositionDataECSList.BurstView positionView = position.GetBurstView();
+		FastUIGeometryRangeData_ECSList.BurstView geometryView = geometry.GetBurstView();
+		FastUIPositionData_ECSList.BurstView positionView = position.GetBurstView();
 		JobHandle dependency = JobHandle.CombineDependencies(geometry.GetBurstDependency(), position.GetBurstDependency());
 		JobHandle handle = new OffsetSlotRangeJob
 		{
@@ -143,14 +134,14 @@ public static class FastUIBurstPositionJobs
 		position.RegisterBurstJob(handle);
 		complete(geometry, position);
 	}
-	public static void applyTransformSlotRange(FastUIGeometryRangeDataECSList geometry, FastUIPositionDataECSList position, int startSlot, int slotCount, Matrix4x4 matrix, int innerLoopBatchCount = TRANSFORM_INNER_LOOP_BATCH_COUNT)
+	public static void applyTransformSlotRange(FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, int startSlot, int slotCount, Matrix4x4 matrix, int innerLoopBatchCount = TRANSFORM_INNER_LOOP_BATCH_COUNT)
 	{
 		if (geometry == null || position == null || slotCount <= 0) { return; }
 		int safeStart = Mathf.Max(startSlot, 0);
 		int safeCount = Mathf.Min(slotCount - (safeStart - startSlot), geometry.Count - safeStart);
 		if (safeCount <= 0) { return; }
-		FastUIGeometryRangeDataECSList.BurstView geometryView = geometry.GetBurstView();
-		FastUIPositionDataECSList.BurstView positionView = position.GetBurstView();
+		FastUIGeometryRangeData_ECSList.BurstView geometryView = geometry.GetBurstView();
+		FastUIPositionData_ECSList.BurstView positionView = position.GetBurstView();
 		JobHandle dependency = JobHandle.CombineDependencies(geometry.GetBurstDependency(), position.GetBurstDependency());
 		JobHandle handle = new TransformSlotRangeJob
 		{
@@ -174,14 +165,14 @@ public static class FastUIBurstPositionJobs
 		position.RegisterBurstJob(handle);
 		complete(geometry, position);
 	}
-	public static void applyPositionDeltaQueue(FastUIPositionDeltaDataECSList delta, FastUIGeometryRangeDataECSList geometry, FastUIPositionDataECSList position, int deltaCount, int innerLoopBatchCount = DELTA_INNER_LOOP_BATCH_COUNT)
+	public static void applyPositionDeltaQueue(FastUIPositionDeltaData_ECSList delta, FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, int deltaCount, int innerLoopBatchCount = DELTA_INNER_LOOP_BATCH_COUNT)
 	{
 		if (delta == null || geometry == null || position == null || deltaCount <= 0) { return; }
 		int count = Mathf.Min(deltaCount, delta.Count);
 		if (count <= 0) { return; }
-		FastUIPositionDeltaDataECSList.BurstView deltaView = delta.GetBurstView();
-		FastUIGeometryRangeDataECSList.BurstView geometryView = geometry.GetBurstView();
-		FastUIPositionDataECSList.BurstView positionView = position.GetBurstView();
+		FastUIPositionDeltaData_ECSList.BurstView deltaView = delta.GetBurstView();
+		FastUIGeometryRangeData_ECSList.BurstView geometryView = geometry.GetBurstView();
+		FastUIPositionData_ECSList.BurstView positionView = position.GetBurstView();
 		JobHandle dependency = JobHandle.CombineDependencies(delta.GetBurstDependency(), geometry.GetBurstDependency());
 		dependency = JobHandle.CombineDependencies(dependency, position.GetBurstDependency());
 		JobHandle handle = new PositionDeltaQueueJob
@@ -197,7 +188,7 @@ public static class FastUIBurstPositionJobs
 		geometry.CompleteBurstJobs();
 		delta.CompleteBurstJobs();
 	}
-	private static void complete(FastUIGeometryRangeDataECSList geometry, FastUIPositionDataECSList position)
+	private static void complete(FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position)
 	{
 		position.CompleteBurstJobs();
 		geometry.CompleteBurstJobs();

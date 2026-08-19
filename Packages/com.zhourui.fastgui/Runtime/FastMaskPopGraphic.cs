@@ -15,14 +15,8 @@ public class FastMaskPopGraphic : FastRawImage
 		markVertexDirty(FastUIDirtyFlags.AllVertex);
 		mCanvas?.notifyElementBatchChanged(this);
 	}
-	public FastRawImage getSource()
-	{
-		return mSource;
-	}
-	public override Texture getRenderTexture()
-	{
-		return mSource != null ? mSource.getRenderTexture() : base.getRenderTexture();
-	}
+	public FastRawImage getSource() { return mSource; }
+	public override Texture getRenderTexture() { return mSource != null ? mSource.getRenderTexture() : base.getRenderTexture(); }
 	public override Material getSourceRenderMaterial(Material defaultMaterial)
 	{
 		return mSource != null ? mSource.getSourceRenderMaterial(defaultMaterial) : base.getSourceRenderMaterial(defaultMaterial);

@@ -6,19 +6,7 @@ using UnityEngine.Rendering;
 // FastUI运行时使用的基础ECS数据声明。
 // ECS结构只包含字段和必要构造逻辑，不添加实例Property，避免EasyECS Source Generator报错。
 
-// EasyECS数据声明。这里只定义[ECS] struct和无存储逻辑的值类型。
-// EasyECS生成代码依赖字段布局，结构中不添加实例Property或额外包装访问。
-[ECS]
-public struct FastUIIntData
-{
-	public int mValue;
-}
-// EasyECS生成代码依赖字段布局，结构中不添加实例Property或额外包装访问。
-[ECS]
-public struct FastUIBoolData
-{
-	public bool mValue;
-}
+// EasyECS 1.4.0 已内置 Int_ECSList/Bool_ECSList，FastGUI 不再声明单字段 int/bool 包装结构。
 // EasyECS生成代码依赖字段布局，结构中不添加实例Property或额外包装访问。
 [ECS]
 public struct FastUIRangeData
@@ -31,13 +19,15 @@ public struct FastUIRangeData
 		mEnd = end;
 	}
 }
-// EasyECS生成代码依赖字段布局，结构中不添加实例Property或额外包装访问。
+// 以下四个结构不是为了绕过 EasyECS 基础类型限制。
+// EasyECS 1.4.0 的 Color32/Vector2/Vector4 BuiltIn 会拆成 SoA 标量列，而 Mesh.SetVertexBufferData 需要
+// 连续打包的 Color32/Vector2/Vector4 Stream。这里保留单字段结构，是为了维持现有零拷贝 GPU 上传路径，
+// 避免每次 Dirty Upload 额外做 SoA -> Packed Array 重组。
 [ECS]
 public struct FastUIColorData
 {
 	public Color32 mColor;
 }
-// EasyECS生成代码依赖字段布局，结构中不添加实例Property或额外包装访问。
 [ECS]
 public struct FastUIUVData
 {
@@ -107,6 +97,7 @@ public struct FastUISpatialRunData
 {
 	public int mMemberStart;
 	public int mMemberCount;
+	public int mBarrierGroup;
 	public Material mMaterial;
 	public Texture mTexture;
 	public float mMinX;
@@ -115,10 +106,12 @@ public struct FastUISpatialRunData
 	public float mMaxY;
 	public float mCenterZ;
 	public bool mBoundsValid;
-	public FastUISpatialRunData(int memberStart, Material material, Texture texture, FastUISpatialBoundsData bounds, bool boundsValid)
+	public FastUISpatialRunData(int memberStart, int barrierGroup, Material material, Texture texture, FastUISpatialBoundsData bounds,
+		bool boundsValid)
 	{
 		mMemberStart = memberStart;
 		mMemberCount = 1;
+		mBarrierGroup = barrierGroup;
 		mMaterial = material;
 		mTexture = texture;
 		mMinX = bounds.mMinX;

@@ -9,10 +9,7 @@ public sealed class FastUIHierarchyOrderComparer
 	private readonly Transform mCanvasRoot;
 	private readonly List<Transform> mPathA = new();
 	private readonly List<Transform> mPathB = new();
-	public FastUIHierarchyOrderComparer(Transform canvasRoot)
-	{
-		mCanvasRoot = canvasRoot;
-	}
+	public FastUIHierarchyOrderComparer(Transform canvasRoot) { mCanvasRoot = canvasRoot; }
 	public int compare(Transform first, Transform second)
 	{
 		if (first == second)
@@ -26,6 +23,14 @@ public sealed class FastUIHierarchyOrderComparer
 		if (second == null)
 		{
 			return -1;
+		}
+		if (isClipWriterForSource(first, second))
+		{
+			return -1;
+		}
+		if (isClipWriterForSource(second, first))
+		{
+			return 1;
 		}
 		Transform firstParent = first.parent;
 		Transform secondParent = second.parent;
@@ -67,6 +72,14 @@ public sealed class FastUIHierarchyOrderComparer
 			return firstSibling2.CompareTo(secondSibling2);
 		}
 		return first.GetInstanceID().CompareTo(second.GetInstanceID());
+	}
+	private bool isClipWriterForSource(Transform candidate, Transform source)
+	{
+		if (candidate == null || source == null || candidate.parent != source || !candidate.TryGetComponent(out FastClipStencilGraphic graphic))
+		{
+			return false;
+		}
+		return graphic.isWriter() && graphic.getSource() != null && graphic.getSource().transform == source;
 	}
 	private void buildPath(Transform node, List<Transform> path)
 	{

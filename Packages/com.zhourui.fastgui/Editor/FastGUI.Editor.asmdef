@@ -1,7 +1,9 @@
 {
     "name": "FastGUI.Editor",
     "rootNamespace": "",
-    "references": [],
+    "references": [
+        "FastGUI.Runtime"
+    ],
     "includePlatforms": [
         "Editor"
     ],

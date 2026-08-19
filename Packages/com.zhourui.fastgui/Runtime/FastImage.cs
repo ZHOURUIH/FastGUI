@@ -31,42 +31,15 @@ public class FastImage : FastRawImage
 	[SerializeField] protected bool mFillClockwise = true;
 	[SerializeField] protected int mFillOrigin;
 	[SerializeField] protected float mPixelsPerUnitMultiplier = 1.0f;
-	public Sprite getSprite()
-	{
-		return mSprite;
-	}
-	public FastUIImageType getType()
-	{
-		return mType;
-	}
-	public bool getPreserveAspect()
-	{
-		return mPreserveAspect;
-	}
-	public bool getFillCenter()
-	{
-		return mFillCenter;
-	}
-	public FastUIImageFillMethod getFillMethod()
-	{
-		return mFillMethod;
-	}
-	public float getFillAmount()
-	{
-		return mFillAmount;
-	}
-	public bool getFillClockwise()
-	{
-		return mFillClockwise;
-	}
-	public int getFillOrigin()
-	{
-		return mFillOrigin;
-	}
-	public float getPixelsPerUnitMultiplier()
-	{
-		return mPixelsPerUnitMultiplier;
-	}
+	public Sprite getSprite() { return mSprite; }
+	public FastUIImageType getType() { return mType; }
+	public bool getPreserveAspect() { return mPreserveAspect; }
+	public bool getFillCenter() { return mFillCenter; }
+	public FastUIImageFillMethod getFillMethod() { return mFillMethod; }
+	public float getFillAmount() { return mFillAmount; }
+	public bool getFillClockwise() { return mFillClockwise; }
+	public int getFillOrigin() { return mFillOrigin; }
+	public float getPixelsPerUnitMultiplier() { return mPixelsPerUnitMultiplier; }
 	public void setSprite(Sprite sprite)
 	{
 		if (mSprite == sprite)

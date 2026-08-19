@@ -5,7 +5,7 @@
 
 public static class FastUIRangeUtility
 {
-	public static void addRange(FastUIRangeDataECSList ranges, int start, int count, int maxCount)
+	public static void addRange(FastUIRangeData_ECSList ranges, int start, int count, int maxCount)
 	{
 		if (ranges == null || count <= 0 || maxCount <= 0)
 		{
@@ -29,7 +29,7 @@ public static class FastUIRangeUtility
 		}
 		ranges.Add(new FastUIRangeData(rangeStart, rangeEnd));
 	}
-	public static void copy(FastUIRangeDataECSList source, FastUIRangeDataECSList target)
+	public static void copy(FastUIRangeData_ECSList source, FastUIRangeData_ECSList target)
 	{
 		target.Clear();
 		int count = source.Count;
@@ -44,7 +44,7 @@ public static class FastUIRangeUtility
 			target.Add(new FastUIRangeData(starts[i], ends[i]));
 		}
 	}
-	public static bool isSame(FastUIRangeDataECSList first, FastUIRangeDataECSList second)
+	public static bool isSame(FastUIRangeData_ECSList first, FastUIRangeData_ECSList second)
 	{
 		int count = first.Count;
 		if (count != second.Count)
@@ -64,7 +64,7 @@ public static class FastUIRangeUtility
 		}
 		return true;
 	}
-	public static void merge(FastUIRangeDataECSList ranges)
+	public static void merge(FastUIRangeData_ECSList ranges)
 	{
 		int count = ranges.Count;
 		if (count <= 1)

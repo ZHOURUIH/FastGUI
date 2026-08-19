@@ -1,10 +1,11 @@
-﻿using System;
+﻿using EasyECS;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 // FastUI底层Mesh渲染Facade。
-// 负责Unity Mesh/MeshRenderer生命周期，并组合VertexStream、Batch和DynamicSpatial三个独立子系统。
+// 负责Unity Mesh/MeshRenderer生命周期，并组合VertexStream、Batch和DrawOrder三个独立子系统。
 // 外部通过该类访问底层渲染能力，具体算法状态由各子系统自己持有。
 
 public enum FastUIBatchRefreshMode
@@ -23,7 +24,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 	protected MaterialPropertyBlock mPropertyBlock;
 	protected FastUIVertexStreamSystem mVertexStreams;
 	protected FastUIBatchSystem mBatchSystem;
-	protected FastUIDynamicSpatialSystem mDynamicSpatial;
+	protected FastUIDrawOrderSystem mDrawOrder;
 	protected int mCurrentActiveElementCount;
 	protected bool mInitialized;
 	protected bool mSystemsInitialized;
@@ -43,251 +44,126 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureInit();
 		return mMeshRenderer;
 	}
-	public string getPositionBackendName()
-	{
-		return FastUIPositionDataECSList.BackendName;
-	}
-	public string getPositionBackendReason()
-	{
-		return FastUIPositionDataECSList.BackendReason;
-	}
-	public bool isPositionUnsafeBackend()
-	{
-		return FastUIPositionDataECSList.IsUnsafeBackend;
-	}
-	public string getPositionDeltaBackendName()
-	{
-		return FastUIPositionDeltaDataECSList.BackendName;
-	}
-	public string getPositionDeltaBackendReason()
-	{
-		return FastUIPositionDeltaDataECSList.BackendReason;
-	}
-	public bool isPositionDeltaUnsafeBackend()
-	{
-		return FastUIPositionDeltaDataECSList.IsUnsafeBackend;
-	}
-	public string getDynamicRunDecisionBackendName()
-	{
-		return FastUIDynamicRunDecisionDataECSList.BackendName;
-	}
-	public string getDynamicRunDecisionBackendReason()
-	{
-		return FastUIDynamicRunDecisionDataECSList.BackendReason;
-	}
-	public bool isDynamicRunDecisionUnsafeBackend()
-	{
-		return FastUIDynamicRunDecisionDataECSList.IsUnsafeBackend;
-	}
-	public string getIntBackendName()
-	{
-		return FastUIIntDataECSList.BackendName;
-	}
-	public string getIntBackendReason()
-	{
-		return FastUIIntDataECSList.BackendReason;
-	}
-	public bool isIntUnsafeBackend()
-	{
-		return FastUIIntDataECSList.IsUnsafeBackend;
-	}
-	public string getBoolBackendName()
-	{
-		return FastUIBoolDataECSList.BackendName;
-	}
-	public string getBoolBackendReason()
-	{
-		return FastUIBoolDataECSList.BackendReason;
-	}
-	public bool isBoolUnsafeBackend()
-	{
-		return FastUIBoolDataECSList.IsUnsafeBackend;
-	}
-	public string getRangeBackendName()
-	{
-		return FastUIRangeDataECSList.BackendName;
-	}
-	public string getRangeBackendReason()
-	{
-		return FastUIRangeDataECSList.BackendReason;
-	}
-	public bool isRangeUnsafeBackend()
-	{
-		return FastUIRangeDataECSList.IsUnsafeBackend;
-	}
-	public string getColorBackendName()
-	{
-		return FastUIColorDataECSList.BackendName;
-	}
-	public string getColorBackendReason()
-	{
-		return FastUIColorDataECSList.BackendReason;
-	}
-	public bool isColorUnsafeBackend()
-	{
-		return FastUIColorDataECSList.IsUnsafeBackend;
-	}
-	public string getUVBackendName()
-	{
-		return FastUIUVDataECSList.BackendName;
-	}
-	public string getUVBackendReason()
-	{
-		return FastUIUVDataECSList.BackendReason;
-	}
-	public bool isUVUnsafeBackend()
-	{
-		return FastUIUVDataECSList.IsUnsafeBackend;
-	}
-	public string getGeometryRangeBackendName()
-	{
-		return FastUIGeometryRangeDataECSList.BackendName;
-	}
-	public string getGeometryRangeBackendReason()
-	{
-		return FastUIGeometryRangeDataECSList.BackendReason;
-	}
-	public bool isGeometryRangeUnsafeBackend()
-	{
-		return FastUIGeometryRangeDataECSList.IsUnsafeBackend;
-	}
-	public string getBatchRunBackendName()
-	{
-		return FastUIBatchRunDataECSList.BackendName;
-	}
-	public string getBatchRunBackendReason()
-	{
-		return FastUIBatchRunDataECSList.BackendReason;
-	}
-	public bool isBatchRunUnsafeBackend()
-	{
-		return FastUIBatchRunDataECSList.IsUnsafeBackend;
-	}
-	public string getSpatialRunBackendName()
-	{
-		return FastUISpatialRunDataECSList.BackendName;
-	}
-	public string getSpatialRunBackendReason()
-	{
-		return FastUISpatialRunDataECSList.BackendReason;
-	}
-	public bool isSpatialRunUnsafeBackend()
-	{
-		return FastUISpatialRunDataECSList.IsUnsafeBackend;
-	}
-	public string getDrawRunBackendName()
-	{
-		return FastUIDrawRunDataECSList.BackendName;
-	}
-	public string getDrawRunBackendReason()
-	{
-		return FastUIDrawRunDataECSList.BackendReason;
-	}
-	public bool isDrawRunUnsafeBackend()
-	{
-		return FastUIDrawRunDataECSList.IsUnsafeBackend;
-	}
-	public string getSubMeshDescriptorBackendName()
-	{
-		return FastUISubMeshDescriptorDataECSList.BackendName;
-	}
-	public string getSubMeshDescriptorBackendReason()
-	{
-		return FastUISubMeshDescriptorDataECSList.BackendReason;
-	}
-	public bool isSubMeshDescriptorUnsafeBackend()
-	{
-		return FastUISubMeshDescriptorDataECSList.IsUnsafeBackend;
-	}
-	public FastUIColorDataECSList getColorECS()
+	public string getPositionBackendName() { return FastUIPositionData_ECSList.BackendName; }
+	public string getPositionBackendReason() { return FastUIPositionData_ECSList.BackendReason; }
+	public bool isPositionUnsafeBackend() { return FastUIPositionData_ECSList.IsUnsafeBackend; }
+	public string getPositionDeltaBackendName() { return FastUIPositionDeltaData_ECSList.BackendName; }
+	public string getPositionDeltaBackendReason() { return FastUIPositionDeltaData_ECSList.BackendReason; }
+	public bool isPositionDeltaUnsafeBackend() { return FastUIPositionDeltaData_ECSList.IsUnsafeBackend; }
+	public string getDynamicRunDecisionBackendName() { return FastUIDynamicRunDecisionData_ECSList.BackendName; }
+	public string getDynamicRunDecisionBackendReason() { return FastUIDynamicRunDecisionData_ECSList.BackendReason; }
+	public bool isDynamicRunDecisionUnsafeBackend() { return FastUIDynamicRunDecisionData_ECSList.IsUnsafeBackend; }
+	public string getIntBackendName() { return Int_ECSList.BackendName; }
+	public string getIntBackendReason() { return Int_ECSList.BackendReason; }
+	public bool isIntUnsafeBackend() { return Int_ECSList.IsUnsafeBackend; }
+	public string getBoolBackendName() { return Bool_ECSList.BackendName; }
+	public string getBoolBackendReason() { return Bool_ECSList.BackendReason; }
+	public bool isBoolUnsafeBackend() { return Bool_ECSList.IsUnsafeBackend; }
+	public string getRangeBackendName() { return FastUIRangeData_ECSList.BackendName; }
+	public string getRangeBackendReason() { return FastUIRangeData_ECSList.BackendReason; }
+	public bool isRangeUnsafeBackend() { return FastUIRangeData_ECSList.IsUnsafeBackend; }
+	public string getColorBackendName() { return FastUIColorData_ECSList.BackendName; }
+	public string getColorBackendReason() { return FastUIColorData_ECSList.BackendReason; }
+	public bool isColorUnsafeBackend() { return FastUIColorData_ECSList.IsUnsafeBackend; }
+	public string getUVBackendName() { return FastUIUVData_ECSList.BackendName; }
+	public string getUVBackendReason() { return FastUIUVData_ECSList.BackendReason; }
+	public bool isUVUnsafeBackend() { return FastUIUVData_ECSList.IsUnsafeBackend; }
+	public string getGeometryRangeBackendName() { return FastUIGeometryRangeData_ECSList.BackendName; }
+	public string getGeometryRangeBackendReason() { return FastUIGeometryRangeData_ECSList.BackendReason; }
+	public bool isGeometryRangeUnsafeBackend() { return FastUIGeometryRangeData_ECSList.IsUnsafeBackend; }
+	public string getBatchRunBackendName() { return FastUIBatchRunData_ECSList.BackendName; }
+	public string getBatchRunBackendReason() { return FastUIBatchRunData_ECSList.BackendReason; }
+	public bool isBatchRunUnsafeBackend() { return FastUIBatchRunData_ECSList.IsUnsafeBackend; }
+	public string getSpatialRunBackendName() { return FastUISpatialRunData_ECSList.BackendName; }
+	public string getSpatialRunBackendReason() { return FastUISpatialRunData_ECSList.BackendReason; }
+	public bool isSpatialRunUnsafeBackend() { return FastUISpatialRunData_ECSList.IsUnsafeBackend; }
+	public string getDrawRunBackendName() { return FastUIDrawRunData_ECSList.BackendName; }
+	public string getDrawRunBackendReason() { return FastUIDrawRunData_ECSList.BackendReason; }
+	public bool isDrawRunUnsafeBackend() { return FastUIDrawRunData_ECSList.IsUnsafeBackend; }
+	public string getSubMeshDescriptorBackendName() { return FastUISubMeshDescriptorData_ECSList.BackendName; }
+	public string getSubMeshDescriptorBackendReason() { return FastUISubMeshDescriptorData_ECSList.BackendReason; }
+	public bool isSubMeshDescriptorUnsafeBackend() { return FastUISubMeshDescriptorData_ECSList.IsUnsafeBackend; }
+	public FastUIColorData_ECSList getColorECS()
 	{
 		ensureSystems();
 		return mVertexStreams.getColorECS();
 	}
-	public FastUIUVDataECSList getUVECS()
+	public FastUIUVData_ECSList getUVECS()
 	{
 		ensureSystems();
 		return mVertexStreams.getUVECS();
 	}
-	public FastUITMPUV0DataECSList getTMPUV0ECS()
+	public FastUITMPUV0Data_ECSList getTMPUV0ECS()
 	{
 		ensureSystems();
 		return mVertexStreams.getTMPUV0ECS();
 	}
-	public FastUITMPUV2DataECSList getTMPUV2ECS()
+	public FastUITMPUV2Data_ECSList getTMPUV2ECS()
 	{
 		ensureSystems();
 		return mVertexStreams.getTMPUV2ECS();
 	}
-	public bool isTMPVertexLayoutEnabled()
-	{
-		return mVertexStreams != null && mVertexStreams.isTMPVertexLayoutEnabled();
-	}
+	public bool isTMPVertexLayoutEnabled() { return mVertexStreams != null && mVertexStreams.isTMPVertexLayoutEnabled(); }
 	public void setTMPVertexLayoutEnabled(bool enabled)
 	{
 		ensureSystems();
 		mVertexStreams.setTMPVertexLayoutEnabled(enabled);
 	}
-	public int getAllocatedSlotCount()
-	{
-		return mVertexStreams != null ? mVertexStreams.getAllocatedSlotCount() : 0;
-	}
-	public int getSlotSpan()
-	{
-		return mVertexStreams != null ? mVertexStreams.getSlotSpan() : 0;
-	}
-	public int getVertexSlotCapacity()
-	{
-		return mVertexStreams != null ? mVertexStreams.getVertexSlotCapacity() : 0;
-	}
-	public int getBatchCount()
-	{
-		return mBatchSystem != null ? mBatchSystem.getBatchCount() : 0;
-	}
-	public int getSubMeshCapacity()
-	{
-		return mBatchSystem != null ? mBatchSystem.getSubMeshCapacity() : 1;
-	}
-	public int getMaxPartialSubMeshApplyCount()
-	{
-		return mBatchSystem != null ? mBatchSystem.getMaxPartialSubMeshApplyCount() : 1;
-	}
-	public int getActiveElementCount()
-	{
-		return mCurrentActiveElementCount;
-	}
-	public void setActiveElementCount(int count)
-	{
-		mCurrentActiveElementCount = Mathf.Max(count, 0);
-	}
-	public void setDynamicBatchMaxInterval(int interval)
+	public int getAllocatedSlotCount() { return mVertexStreams != null ? mVertexStreams.getAllocatedSlotCount() : 0; }
+	public int getSlotSpan() { return mVertexStreams != null ? mVertexStreams.getSlotSpan() : 0; }
+	public int getVertexSlotCapacity() { return mVertexStreams != null ? mVertexStreams.getVertexSlotCapacity() : 0; }
+	public int getBatchCount() { return mBatchSystem != null ? mBatchSystem.getBatchCount() : 0; }
+	public int getSubMeshCapacity() { return mBatchSystem != null ? mBatchSystem.getSubMeshCapacity() : 1; }
+	public int getMaxPartialSubMeshApplyCount() { return mBatchSystem != null ? mBatchSystem.getMaxPartialSubMeshApplyCount() : 1; }
+	public int getActiveElementCount() { return mCurrentActiveElementCount; }
+	public void setActiveElementCount(int count) { mCurrentActiveElementCount = Mathf.Max(count, 0); }
+	public bool isDrawOrderReordered() { return mDrawOrder != null && mDrawOrder.isReordered(); }
+	public int getMeshVertexCount() { return mMesh != null ? mMesh.vertexCount : 0; }
+	public int getVertexSpan() { return mVertexStreams != null ? mVertexStreams.getVertexSpan() : 0; }
+	public int getLiveVertexCount() { return mVertexStreams != null ? mVertexStreams.getLiveVertexCount() : 0; }
+	public int getCurrentIndexCount() { return mVertexStreams != null ? mVertexStreams.getCurrentIndexCount() : 0; }
+	public int getGPUIndexCapacity() { return mVertexStreams != null ? mVertexStreams.getGPUIndexCapacity() : 0; }
+	public int getGeometryVertexCapacity(int slot)
 	{
 		ensureSystems();
-		mDynamicSpatial.setDynamicBatchMaxInterval(interval);
+		return mVertexStreams.getGeometryVertexCapacity(slot);
 	}
-	public int getDynamicBatchMaxInterval()
+	public int getRenderIndexForDrawIndex(int drawIndex)
 	{
-		return mDynamicSpatial != null ? mDynamicSpatial.getDynamicBatchMaxInterval() : 0;
+		return mDrawOrder != null ? mDrawOrder.getRenderIndexForDrawIndex(drawIndex) : drawIndex;
 	}
-	public bool isDynamicSpatialBatchActive()
+	public int getDrawIndexForRenderIndex(int renderIndex)
 	{
-		return mDynamicSpatial != null && mDynamicSpatial.isDynamicSpatialBatchActive();
+		return mDrawOrder != null ? mDrawOrder.getDrawIndexForRenderIndex(renderIndex) : renderIndex;
 	}
-	public bool isDrawOrderReordered()
+	public int getBatchRunCount() { return mBatchSystem != null ? mBatchSystem.getBatchRunCount() : 0; }
+	public int getHiddenRenderRangeCount() { return mBatchSystem != null ? mBatchSystem.getHiddenRenderRangeCount() : 0; }
+	public int getIndexHiddenRenderRangeCount() { return mBatchSystem != null ? mBatchSystem.getIndexHiddenRenderRangeCount() : 0; }
+	public int getEffectiveDrawRunCount(int renderElementCount)
 	{
-		return mDynamicSpatial != null && mDynamicSpatial.isDrawOrderReordered();
+		return mBatchSystem != null ? mBatchSystem.getEffectiveDrawRunCount(renderElementCount) : 0;
 	}
-	public void beginDynamicSpatialRefresh()
+	public int getEffectiveDrawRunStart(int runIndex, int renderElementCount)
 	{
-		ensureSystems();
-		mDynamicSpatial.beginDynamicSpatialRefresh();
+		return mBatchSystem != null ? mBatchSystem.getEffectiveDrawRunStart(runIndex, renderElementCount) : -1;
 	}
-	public void appendDynamicSpatialRefreshRange(int renderStart, int renderCount)
+	public int getEffectiveDrawRunEnd(int runIndex, int renderElementCount)
 	{
-		ensureSystems();
-		mDynamicSpatial.appendDynamicSpatialRefreshRange(renderStart, renderCount);
+		return mBatchSystem != null ? mBatchSystem.getEffectiveDrawRunEnd(runIndex, renderElementCount) : -1;
 	}
-	public void setHiddenRenderRanges(FastUIRangeDataECSList drawHiddenRanges, FastUIRangeDataECSList indexHiddenRanges)
+	public Material getEffectiveDrawRunMaterial(int runIndex, int renderElementCount)
+	{
+		return mBatchSystem != null ? mBatchSystem.getEffectiveDrawRunMaterial(runIndex, renderElementCount) : null;
+	}
+	public Texture getEffectiveDrawRunTexture(int runIndex, int renderElementCount)
+	{
+		return mBatchSystem != null ? mBatchSystem.getEffectiveDrawRunTexture(runIndex, renderElementCount) : null;
+	}
+	public bool isIndexHiddenRenderIndex(int renderIndex)
+	{
+		return mBatchSystem != null && mBatchSystem.isIndexHiddenRenderIndex(renderIndex);
+	}
+	public void setHiddenRenderRanges(FastUIRangeData_ECSList drawHiddenRanges, FastUIRangeData_ECSList indexHiddenRanges)
 	{
 		ensureSystems();
 		mBatchSystem.setHiddenRenderRanges(drawHiddenRanges, indexHiddenRanges);
@@ -388,7 +264,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		mVertexStreams.offsetPositionSlotRange(startSlot, slotCount, canvasDelta);
 	}
-	public void applyPositionDeltaQueue(FastUIPositionDeltaDataECSList deltaECS, int deltaCount)
+	public void applyPositionDeltaQueue(FastUIPositionDeltaData_ECSList deltaECS, int deltaCount)
 	{
 		ensureSystems();
 		mVertexStreams.applyPositionDeltaQueue(deltaECS, deltaCount);
@@ -398,32 +274,55 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		mVertexStreams.transformPositionSlotRange(startSlot, slotCount, deltaMatrix);
 	}
+	public bool validateEditorGPUBufferState()
+	{
+		ensureSystems();
+		return mVertexStreams != null && mVertexStreams.validateEditorGPUBufferState();
+	}
 	public void syncVertexBufferCapacity(ref FastUIFrameStats stats)
 	{
 		ensureSystems();
 		mVertexStreams.syncVertexBufferCapacity(ref stats);
 	}
-	// Facade入口：完整DrawStructure重建由DynamicSpatial和Batch子系统协作完成。
-	public void rebuildFullDrawStructure(List<FastRawImage> renderElements, Material defaultMaterial, ref FastUIFrameStats stats)
+	// Full DrawStructure只在Hierarchy/SOA结构改变时执行；SOA只改变DrawOrder，不改变Logical RenderOrder和VertexSlot。
+	public void rebuildFullDrawStructure(List<FastRawImage> renderElements, Material defaultMaterial, Int_ECSList drawOrder, ref FastUIFrameStats stats)
 	{
 		ensureSystems();
-		mDynamicSpatial.rebuildFullDrawStructure(renderElements, defaultMaterial, ref stats);
-	}
-	// Facade入口：把Canvas收集的Dynamic Dirty范围交给DynamicSpatial执行增量更新。
-	public bool refreshDynamicSpatialOrder(List<FastRawImage> renderElements, Material defaultMaterial, ref FastUIFrameStats stats)
-	{
-		ensureSystems();
-		return mDynamicSpatial.refreshDynamicSpatialOrder(renderElements, defaultMaterial, ref stats);
+		mBatchSystem.getPendingRefreshRanges().Clear();
+		mBatchSystem.getExpandedRefreshRanges().Clear();
+		mBatchSystem.getMergeBuffer().Clear();
+		mDrawOrder.setDrawOrder(drawOrder, renderElements != null ? renderElements.Count : 0);
+		long indexBuildStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		int indexCount = mDrawOrder.writeFullIndexBuffer(renderElements);
+		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - indexBuildStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		long batchRunStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		mBatchSystem.rebuildBatchRunsFull(renderElements, defaultMaterial);
+		stats.mBatchPatchRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchRunStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		mVertexStreams.ensureGPUIndexCapacity(Mathf.Max(indexCount, 1), ref stats);
+		long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		if (indexCount > 0)
+		{
+			mVertexStreams.uploadIndexRangeDirect(0, 0, indexCount);
+			++stats.mIndexUploadCallCount;
+			stats.mUploadedIndexCount += indexCount;
+		}
+		stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		mVertexStreams.setCurrentIndexCount(indexCount);
+		stats.mIndexRebuilt = true;
+		long batchStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats, true);
+		stats.mBatchBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		stats.mBatchRebuilt = true;
 	}
 	public bool prepareStaticRenderSlotInsert(int renderIndex, int oldRenderCount)
 	{
 		ensureSystems();
-		return mDynamicSpatial.prepareStaticRenderSlotInsert(renderIndex, oldRenderCount);
+		return mDrawOrder.prepareStaticRenderSlotInsert(renderIndex, oldRenderCount);
 	}
 	public bool patchIndexRange(List<FastRawImage> renderElements, int renderStart, int renderCount, ref FastUIFrameStats stats)
 	{
 		ensureSystems();
-		return mDynamicSpatial.patchIndexRange(renderElements, renderStart, renderCount, ref stats);
+		return mDrawOrder.patchIndexRange(renderElements, renderStart, renderCount, ref stats);
 	}
 	// Index Prefix发生位移时BatchRun本身没有变化，只需要按现有Run重新计算SubMeshDescriptor。
 	public void refreshIndexLayoutDescriptors(Material defaultMaterial, int renderElementCount, ref FastUIFrameStats stats)
@@ -450,12 +349,32 @@ public class FastUIMeshRenderer : MonoBehaviour
 	public void finishBatchRefresh(List<FastRawImage> renderElements, Material defaultMaterial, ref FastUIFrameStats stats)
 	{
 		ensureSystems();
-		mDynamicSpatial.finishBatchRefresh(renderElements, defaultMaterial, ref stats);
+		long batchStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		if (mDrawOrder.isReordered())
+		{
+			mBatchSystem.rebuildBatchRunsFull(renderElements, defaultMaterial);
+		}
+		else
+		{
+			FastUIBatchRefreshMode actualMode = mBatchSystem.resolveBatchRefreshMode(ref stats);
+			if (actualMode == FastUIBatchRefreshMode.CursorLinearMerge)
+			{
+				++stats.mBatchCursorRefreshCount;
+				mBatchSystem.rebuildBatchRunsCursorLinear(renderElements, defaultMaterial, ref stats);
+			}
+			else
+			{
+				++stats.mBatchBoundaryRefreshCount;
+				mBatchSystem.rebuildBatchRunsIncremental(renderElements, defaultMaterial, ref stats);
+			}
+		}
+		stats.mBatchPatchRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats, true);
+		stats.mBatchBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		stats.mBatchRebuilt = true;
+		mBatchSystem.getPendingRefreshRanges().Clear();
 	}
-	public int getAdaptiveCursorMinRangeCount()
-	{
-		return mBatchSystem != null ? mBatchSystem.getAdaptiveCursorMinRangeCount() : 16;
-	}
+	public int getAdaptiveCursorMinRangeCount() { return mBatchSystem != null ? mBatchSystem.getAdaptiveCursorMinRangeCount() : 16; }
 	public int getAdaptiveCursorMinEstimatedScanCount()
 	{
 		return mBatchSystem != null ? mBatchSystem.getAdaptiveCursorMinEstimatedScanCount() : 64;
@@ -559,7 +478,8 @@ public class FastUIMeshRenderer : MonoBehaviour
 		{
 			mVertexStreams = new FastUIVertexStreamSystem(mMesh);
 			mBatchSystem = new FastUIBatchSystem(mOwner, mVertexStreams, mMesh, mMeshRenderer, mPropertyBlock);
-			mDynamicSpatial = new FastUIDynamicSpatialSystem(mOwner, mVertexStreams, mBatchSystem);
+			mDrawOrder = new FastUIDrawOrderSystem(mOwner, mVertexStreams, mBatchSystem);
+			mBatchSystem.setDrawOrderSystem(mDrawOrder);
 			mSystemsInitialized = true;
 			registerDomainUnloadHook();
 		}
@@ -571,10 +491,11 @@ public class FastUIMeshRenderer : MonoBehaviour
 	}
 	protected void disposeSystems()
 	{
-		if (mDynamicSpatial != null)
+		if (mDrawOrder != null)
 		{
-			mDynamicSpatial.dispose();
-			mDynamicSpatial = null;
+			mBatchSystem?.setDrawOrderSystem(null);
+			mDrawOrder.dispose();
+			mDrawOrder = null;
 		}
 		if (mBatchSystem != null)
 		{

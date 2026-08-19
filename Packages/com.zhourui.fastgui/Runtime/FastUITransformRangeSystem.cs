@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using EasyECS;
+using System.Collections.Generic;
 using UnityEngine;
 
 // Transform到RenderRange的独立状态系统。
@@ -6,26 +7,17 @@ using UnityEngine;
 
 public sealed class FastUITransformRangeSystem
 {
-	private readonly FastUITransformNodeECSList mNodes;
-	private readonly FastUIIntDataECSDictionary<Transform> mNodeMap;
+	private readonly FastUITransformNode_ECSList mNodes;
+	private readonly Int_ECSDictionary<Transform> mNodeMap;
 	private bool mDirty = true;
 	public FastUITransformRangeSystem(int capacity)
 	{
-		mNodes = new FastUITransformNodeECSList(Mathf.Max(capacity, 4));
-		mNodeMap = new FastUIIntDataECSDictionary<Transform>(Mathf.Max(capacity, 4));
+		mNodes = new FastUITransformNode_ECSList(Mathf.Max(capacity, 4));
+		mNodeMap = new Int_ECSDictionary<Transform>(Mathf.Max(capacity, 4));
 	}
-	public int getCount()
-	{
-		return mNodes.Count;
-	}
-	public bool isDirty()
-	{
-		return mDirty;
-	}
-	public void markDirty()
-	{
-		mDirty = true;
-	}
+	public int getCount() { return mNodes.Count; }
+	public bool isDirty() { return mDirty; }
+	public void markDirty() { mDirty = true; }
 	public bool tryGetRange(Transform root, out int renderStart, out int renderCount)
 	{
 		if (tryGetNodeIndex(root, out int nodeIndex))
@@ -42,17 +34,14 @@ public sealed class FastUITransformRangeSystem
 	public bool tryGetNodeIndex(Transform root, out int nodeIndex)
 	{
 		nodeIndex = -1;
-		if (root == null || !mNodeMap.TryGetValue(root, out FastUIIntDataRef value))
+		if (root == null || !mNodeMap.TryGetValue(root, out int value))
 		{
 			return false;
 		}
-		nodeIndex = value.mValue;
+		nodeIndex = value;
 		return true;
 	}
-	public FastUITransformNodeRef getNode(int index)
-	{
-		return mNodes[index];
-	}
+	public FastUITransformNodeRef getNode(int index) { return mNodes[index]; }
 	public void rebuild(List<FastRawImage> renderElements, FastCanvas owner, Transform canvasRoot)
 	{
 		mNodes.Clear();
@@ -103,7 +92,7 @@ public sealed class FastUITransformRangeSystem
 		if (!tryGetNodeIndex(target, out int nodeIndex))
 		{
 			nodeIndex = mNodes.Count;
-			mNodeMap.Add(target, new FastUIIntData { mValue = nodeIndex });
+			mNodeMap.Add(target, nodeIndex);
 			mNodes.Add(new FastUITransformNode(target, renderIndex, 1));
 			return;
 		}

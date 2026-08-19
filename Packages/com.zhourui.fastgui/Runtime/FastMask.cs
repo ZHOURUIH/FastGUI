@@ -80,14 +80,8 @@ public class FastMask : MonoBehaviour
 		ensureInit();
 		return mGraphic;
 	}
-	public FastMaskPopGraphic getPopGraphic()
-	{
-		return mPopGraphic;
-	}
-	public bool getShowMaskGraphic()
-	{
-		return mShowMaskGraphic;
-	}
+	public FastMaskPopGraphic getPopGraphic() { return mPopGraphic; }
+	public bool getShowMaskGraphic() { return mShowMaskGraphic; }
 	public void setShowMaskGraphic(bool show)
 	{
 		if (mShowMaskGraphic == show)
@@ -104,7 +98,13 @@ public class FastMask : MonoBehaviour
 	}
 	public int getDepth()
 	{
-		return FastMaskUtility.countActiveMasks(transform.parent);
+		FastCanvas canvas = mGraphic != null ? mGraphic.getCanvas() : null;
+		int depth = FastMaskUtility.countActiveMasks(transform.parent, canvas);
+		if (TryGetComponent(out FastClipRect clip) && clip.isClipActiveForCanvas(canvas))
+		{
+			++depth;
+		}
+		return depth;
 	}
 	public void refreshMaskStates()
 	{
@@ -234,13 +234,22 @@ public class FastMask : MonoBehaviour
 		{
 			return;
 		}
+		int targetIndex = transform.childCount - 1;
+		if (TryGetComponent(out FastClipRect clip))
+		{
+			FastClipStencilGraphic clipPop = clip.getPopGraphic();
+			if (clipPop != null && clipPop.gameObject.activeSelf)
+			{
+				targetIndex = Mathf.Max(0, targetIndex - 1);
+			}
+		}
 		Transform popTransform = mPopGraphic.transform;
-		if (popTransform.GetSiblingIndex() == transform.childCount - 1)
+		if (popTransform.GetSiblingIndex() == targetIndex)
 		{
 			return;
 		}
 		mChangingChildren = true;
-		popTransform.SetAsLastSibling();
+		popTransform.SetSiblingIndex(targetIndex);
 		mChangingChildren = false;
 		mPopGraphic.notifyHierarchyChanged();
 	}

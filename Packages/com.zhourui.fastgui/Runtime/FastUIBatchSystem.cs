@@ -1,14 +1,12 @@
-﻿using System.Collections.Generic;
+﻿using EasyECS;
+using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
-using BatchRun = FastUIBatchRunData;
-using DrawRun = FastUIDrawRunData;
-
 // FastUI批次构建与提交子系统。
-// 负责维护BatchRun/DrawRun、局部Batch边界修补，以及SubMesh、Material、Texture的最终提交。
-// 该类拥有批次相关状态，不负责DynamicSpatial排序本身。
+// 负责维护BatchRun/FastUIDrawRunData、局部Batch边界修补，以及SubMesh、Material、Texture的最终提交。
+// 该类拥有批次相关状态，不负责SOA DrawOrder投影本身。
 
 public sealed class FastUIBatchSystem
 {
@@ -27,22 +25,22 @@ public sealed class FastUIBatchSystem
 	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	private readonly FastCanvas mOwner;
 	private readonly FastUIVertexStreamSystem mVertexStreams;
-	private FastUIDynamicDrawOrderSystem mDrawOrder;
+	private FastUIDrawOrderSystem mDrawOrder;
 	private Mesh mMesh;
 	private MeshRenderer mMeshRenderer;
 	private MaterialPropertyBlock mPropertyBlock;
-	private FastUIBatchRunDataECSList mBatchRuns;
-	private readonly FastUIRangeDataECSList mPendingBatchRefreshRanges;
-	private readonly FastUIRangeDataECSList mExpandedBatchRefreshRanges;
-	private FastUIBatchRunDataECSList mBatchRunMergeBuffer;
-	private readonly FastUIDrawRunDataECSList mDrawRuns;
-	private readonly FastUIRangeDataECSList mHiddenRenderRanges;
-	private readonly FastUIRangeDataECSList mIndexHiddenRenderRanges;
+	private FastUIBatchRunData_ECSList mBatchRuns;
+	private readonly FastUIRangeData_ECSList mPendingBatchRefreshRanges;
+	private readonly FastUIRangeData_ECSList mExpandedBatchRefreshRanges;
+	private FastUIBatchRunData_ECSList mBatchRunMergeBuffer;
+	private readonly FastUIDrawRunData_ECSList mDrawRuns;
+	private readonly FastUIRangeData_ECSList mHiddenRenderRanges;
+	private readonly FastUIRangeData_ECSList mIndexHiddenRenderRanges;
 	private readonly List<Material> mSharedMaterials = new();
 	private readonly List<Texture> mAppliedTextures = new();
-	private readonly FastUISubMeshDescriptorDataECSList mSubMeshDescriptors;
-	private readonly FastUIIntDataECSList mChangedSubMeshSlots;
-	private readonly FastUIIntDataECSList mChangedTextureSlots;
+	private readonly FastUISubMeshDescriptorData_ECSList mSubMeshDescriptors;
+	private readonly Int_ECSList mChangedSubMeshSlots;
+	private readonly Int_ECSList mChangedTextureSlots;
 	private int mCurrentBatchCount;
 	private int mAppliedDrawRunCount;
 	private int mSubMeshCapacity = 1;
@@ -53,60 +51,123 @@ public sealed class FastUIBatchSystem
 		mMesh = mesh;
 		mMeshRenderer = meshRenderer;
 		mPropertyBlock = propertyBlock;
-		mBatchRuns = new FastUIBatchRunDataECSList(64);
-		mPendingBatchRefreshRanges = new FastUIRangeDataECSList(64);
-		mExpandedBatchRefreshRanges = new FastUIRangeDataECSList(64);
-		mBatchRunMergeBuffer = new FastUIBatchRunDataECSList(64);
-		mDrawRuns = new FastUIDrawRunDataECSList(64);
-		mHiddenRenderRanges = new FastUIRangeDataECSList(64);
-		mIndexHiddenRenderRanges = new FastUIRangeDataECSList(64);
-		mSubMeshDescriptors = new FastUISubMeshDescriptorDataECSList(64);
-		mChangedSubMeshSlots = new FastUIIntDataECSList(256);
-		mChangedTextureSlots = new FastUIIntDataECSList(256);
+		mBatchRuns = new FastUIBatchRunData_ECSList(64);
+		mPendingBatchRefreshRanges = new FastUIRangeData_ECSList(64);
+		mExpandedBatchRefreshRanges = new FastUIRangeData_ECSList(64);
+		mBatchRunMergeBuffer = new FastUIBatchRunData_ECSList(64);
+		mDrawRuns = new FastUIDrawRunData_ECSList(64);
+		mHiddenRenderRanges = new FastUIRangeData_ECSList(64);
+		mIndexHiddenRenderRanges = new FastUIRangeData_ECSList(64);
+		mSubMeshDescriptors = new FastUISubMeshDescriptorData_ECSList(64);
+		mChangedSubMeshSlots = new Int_ECSList(256);
+		mChangedTextureSlots = new Int_ECSList(256);
 	}
-	public void setDrawOrderSystem(FastUIDynamicDrawOrderSystem drawOrder)
-	{
-		mDrawOrder = drawOrder;
-	}
+	public void setDrawOrderSystem(FastUIDrawOrderSystem drawOrder) { mDrawOrder = drawOrder; }
 	private int getRenderIndexForDrawIndex(int drawIndex)
 	{
 		return mDrawOrder != null ? mDrawOrder.getRenderIndexForDrawIndex(drawIndex) : drawIndex;
 	}
-	public FastUIBatchRunDataECSList getBatchRuns()
+	public FastUIBatchRunData_ECSList getBatchRuns() { return mBatchRuns; }
+	public FastUIRangeData_ECSList getPendingRefreshRanges() { return mPendingBatchRefreshRanges; }
+	public FastUIRangeData_ECSList getExpandedRefreshRanges() { return mExpandedBatchRefreshRanges; }
+	public FastUIBatchRunData_ECSList getMergeBuffer() { return mBatchRunMergeBuffer; }
+	public FastUIRangeData_ECSList getHiddenRenderRanges() { return mHiddenRenderRanges; }
+	public FastUIRangeData_ECSList getIndexHiddenRenderRanges() { return mIndexHiddenRenderRanges; }
+	public int getBatchCount() { return mCurrentBatchCount; }
+	public int getSubMeshCapacity() { return mSubMeshCapacity; }
+	public int getMaxPartialSubMeshApplyCount() { return MAX_PARTIAL_SUBMESH_APPLY_COUNT; }
+	public int getBatchRunCount() { return mBatchRuns.Count; }
+	public int getHiddenRenderRangeCount() { return mHiddenRenderRanges.Count; }
+	public int getIndexHiddenRenderRangeCount() { return mIndexHiddenRenderRanges.Count; }
+	public int getBatchRunRenderStart(int runIndex)
 	{
-		return mBatchRuns;
+		return (uint)runIndex < (uint)mBatchRuns.Count ? mBatchRuns.getRenderStartColumn()[runIndex] : -1;
 	}
-	public FastUIRangeDataECSList getPendingRefreshRanges()
+	public Material getBatchRunMaterial(int runIndex)
 	{
-		return mPendingBatchRefreshRanges;
+		return (uint)runIndex < (uint)mBatchRuns.Count ? mBatchRuns.getMaterialColumn()[runIndex] : null;
 	}
-	public FastUIRangeDataECSList getExpandedRefreshRanges()
+	public Texture getBatchRunTexture(int runIndex)
 	{
-		return mExpandedBatchRefreshRanges;
+		return (uint)runIndex < (uint)mBatchRuns.Count ? mBatchRuns.getTextureColumn()[runIndex] : null;
 	}
-	public FastUIBatchRunDataECSList getMergeBuffer()
+	public int getEffectiveDrawRunCount(int renderElementCount)
 	{
-		return mBatchRunMergeBuffer;
+		if (mHiddenRenderRanges.Count > 0)
+		{
+			return mDrawRuns.Count;
+		}
+		int count = mBatchRuns.Count;
+		var starts = mBatchRuns.getRenderStartColumn();
+		while (count > 0 && starts[count - 1] >= renderElementCount)
+		{
+			--count;
+		}
+		return count;
 	}
-	public FastUIRangeDataECSList getHiddenRenderRanges()
+	public int getEffectiveDrawRunStart(int runIndex, int renderElementCount)
 	{
-		return mHiddenRenderRanges;
+		int count = getEffectiveDrawRunCount(renderElementCount);
+		if ((uint)runIndex >= (uint)count)
+		{
+			return -1;
+		}
+		return mHiddenRenderRanges.Count > 0 ? mDrawRuns.getRenderStartColumn()[runIndex] : mBatchRuns.getRenderStartColumn()[runIndex];
 	}
-	public FastUIRangeDataECSList getIndexHiddenRenderRanges()
+	public int getEffectiveDrawRunEnd(int runIndex, int renderElementCount)
 	{
-		return mIndexHiddenRenderRanges;
+		int count = getEffectiveDrawRunCount(renderElementCount);
+		if ((uint)runIndex >= (uint)count)
+		{
+			return -1;
+		}
+		if (mHiddenRenderRanges.Count > 0)
+		{
+			return mDrawRuns.getRenderEndColumn()[runIndex];
+		}
+		return runIndex + 1 < count ? mBatchRuns.getRenderStartColumn()[runIndex + 1] : renderElementCount;
 	}
-	public int getBatchCount()
+	public Material getEffectiveDrawRunMaterial(int runIndex, int renderElementCount)
 	{
-		return mCurrentBatchCount;
+		int count = getEffectiveDrawRunCount(renderElementCount);
+		if ((uint)runIndex >= (uint)count)
+		{
+			return null;
+		}
+		return mHiddenRenderRanges.Count > 0 ? mDrawRuns.getMaterialColumn()[runIndex] : mBatchRuns.getMaterialColumn()[runIndex];
 	}
-	public int getSubMeshCapacity()
+	public Texture getEffectiveDrawRunTexture(int runIndex, int renderElementCount)
 	{
-		return mSubMeshCapacity;
+		int count = getEffectiveDrawRunCount(renderElementCount);
+		if ((uint)runIndex >= (uint)count)
+		{
+			return null;
+		}
+		return mHiddenRenderRanges.Count > 0 ? mDrawRuns.getTextureColumn()[runIndex] : mBatchRuns.getTextureColumn()[runIndex];
 	}
-	public int getMaxPartialSubMeshApplyCount()
+	public bool isIndexHiddenRenderIndex(int renderIndex)
 	{
-		return MAX_PARTIAL_SUBMESH_APPLY_COUNT;
+		int low = 0;
+		int high = mIndexHiddenRenderRanges.Count - 1;
+		var starts = mIndexHiddenRenderRanges.getStartColumn();
+		var ends = mIndexHiddenRenderRanges.getEndColumn();
+		while (low <= high)
+		{
+			int mid = (low + high) >> 1;
+			if (renderIndex < starts[mid])
+			{
+				high = mid - 1;
+			}
+			else if (renderIndex >= ends[mid])
+			{
+				low = mid + 1;
+			}
+			else
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 	public void clearTransientRefreshState()
 	{
@@ -180,14 +241,8 @@ public sealed class FastUIBatchSystem
 		}
 		mPendingBatchRefreshRanges.Add(new FastUIRangeData(start, end));
 	}
-	public int getAdaptiveCursorMinRangeCount()
-	{
-		return ADAPTIVE_CURSOR_MIN_RANGE_COUNT;
-	}
-	public int getAdaptiveCursorMinEstimatedScanCount()
-	{
-		return ADAPTIVE_CURSOR_MIN_ESTIMATED_SCAN_COUNT;
-	}
+	public int getAdaptiveCursorMinRangeCount() { return ADAPTIVE_CURSOR_MIN_RANGE_COUNT; }
+	public int getAdaptiveCursorMinEstimatedScanCount() { return ADAPTIVE_CURSOR_MIN_ESTIMATED_SCAN_COUNT; }
 	// 根据Range数量和估算扫描量选择Boundary或Cursor算法，避免小更新承担全量Merge成本。
 	public FastUIBatchRefreshMode resolveBatchRefreshMode(ref FastUIFrameStats stats)
 	{
@@ -226,86 +281,12 @@ public sealed class FastUIBatchSystem
 			Texture texture = element.getRenderTexture();
 			if (!hasPrevious || previousMaterial != material || previousTexture != texture)
 			{
-				mBatchRuns.Add(new BatchRun(drawIndex, material, texture));
+				mBatchRuns.Add(new FastUIBatchRunData(drawIndex, material, texture));
 			}
 			hasPrevious = true;
 			previousMaterial = material;
 			previousTexture = texture;
 		}
-	}
-	// Full DynamicSpatial已经生成StrictRun和稳定RunOrder时，BatchRun直接复用Run级BatchKey，避免再次扫描全部DrawElement。
-	public bool rebuildBatchRunsFromDynamicRunOrder(FastUISpatialRunDataECSList strictRuns, FastUIDynamicRunOrderSystem runOrder, int renderElementCount, out int sourceRunCount)
-	{
-		sourceRunCount = 0;
-		if (strictRuns == null || runOrder == null || runOrder.getCount() <= 0 || runOrder.getCount() != strictRuns.Count)
-		{
-			return false;
-		}
-		mBatchRuns.Clear();
-		var memberStarts = strictRuns.getMemberStartColumn();
-		var memberCounts = strictRuns.getMemberCountColumn();
-		var materials = strictRuns.getMaterialColumn();
-		var textures = strictRuns.getTextureColumn();
-		bool hasPrevious = false;
-		Material previousMaterial = null;
-		Texture previousTexture = null;
-		int drawStart = 0;
-		int runKey = runOrder.getHeadKey();
-		int runVisitCount = 0;
-		while (runKey >= 0 && runVisitCount < runOrder.getCount())
-		{
-			int low = 0;
-			int high = strictRuns.Count - 1;
-			int runIndex = -1;
-			while (low <= high)
-			{
-				int middle = (low + high) >> 1;
-				int value = memberStarts[middle];
-				if (value == runKey)
-				{
-					runIndex = middle;
-					break;
-				}
-				if (value < runKey)
-				{
-					low = middle + 1;
-				}
-				else
-				{
-					high = middle - 1;
-				}
-			}
-			if (runIndex < 0)
-			{
-				mBatchRuns.Clear();
-				return false;
-			}
-			int memberCount = memberCounts[runIndex];
-			if (memberCount <= 0 || drawStart + memberCount > renderElementCount)
-			{
-				mBatchRuns.Clear();
-				return false;
-			}
-			Material material = materials[runIndex];
-			Texture texture = textures[runIndex];
-			if (!hasPrevious || previousMaterial != material || previousTexture != texture)
-			{
-				mBatchRuns.Add(new BatchRun(drawStart, material, texture));
-			}
-			drawStart += memberCount;
-			hasPrevious = true;
-			previousMaterial = material;
-			previousTexture = texture;
-			runKey = runOrder.getNext(runKey);
-			++runVisitCount;
-		}
-		if (runVisitCount != runOrder.getCount() || runKey >= 0)
-		{
-			mBatchRuns.Clear();
-			return false;
-		}
-		sourceRunCount = runVisitCount;
-		return true;
 	}
 	// Boundary增量算法只替换受影响Batch边界，保持未触及区间的Run不变。
 	public void rebuildBatchRunsIncremental(List<FastRawImage> renderElements, Material defaultMaterial, ref FastUIFrameStats stats)
@@ -415,7 +396,7 @@ public sealed class FastUIBatchSystem
 			int rangeEnd = expandedEnds[rangeIndex];
 			while (oldCursor < mBatchRuns.Count && batchStarts[oldCursor] < rangeStart)
 			{
-				mBatchRunMergeBuffer.Add(new BatchRun(batchStarts[oldCursor], batchMaterials[oldCursor], batchTextures[oldCursor]));
+				mBatchRunMergeBuffer.Add(new FastUIBatchRunData(batchStarts[oldCursor], batchMaterials[oldCursor], batchTextures[oldCursor]));
 				++oldCursor;
 				++stats.mBatchCursorAdvanceCount;
 				++stats.mBatchLinearMergeRunCount;
@@ -441,7 +422,7 @@ public sealed class FastUIBatchSystem
 				Texture texture = element.getRenderTexture();
 				if (!hasPrevious || previousMaterial != material || previousTexture != texture)
 				{
-					mBatchRunMergeBuffer.Add(new BatchRun(renderIndex, material, texture));
+					mBatchRunMergeBuffer.Add(new FastUIBatchRunData(renderIndex, material, texture));
 					++stats.mBatchBoundaryRebuildCount;
 					++stats.mBatchLinearMergeRunCount;
 				}
@@ -452,12 +433,12 @@ public sealed class FastUIBatchSystem
 		}
 		while (oldCursor < mBatchRuns.Count)
 		{
-			mBatchRunMergeBuffer.Add(new BatchRun(batchStarts[oldCursor], batchMaterials[oldCursor], batchTextures[oldCursor]));
+			mBatchRunMergeBuffer.Add(new FastUIBatchRunData(batchStarts[oldCursor], batchMaterials[oldCursor], batchTextures[oldCursor]));
 			++oldCursor;
 			++stats.mBatchCursorAdvanceCount;
 			++stats.mBatchLinearMergeRunCount;
 		}
-		FastUIBatchRunDataECSList oldRuns = mBatchRuns;
+		FastUIBatchRunData_ECSList oldRuns = mBatchRuns;
 		mBatchRuns = mBatchRunMergeBuffer;
 		mBatchRunMergeBuffer = oldRuns;
 		mBatchRunMergeBuffer.Clear();
@@ -512,7 +493,7 @@ public sealed class FastUIBatchSystem
 			++stats.mBatchBoundaryRebuildCount;
 			return;
 		}
-		mBatchRuns.Insert(listIndex, new BatchRun(renderIndex, material, texture));
+		mBatchRuns.Insert(listIndex, new FastUIBatchRunData(renderIndex, material, texture));
 		++stats.mBatchBoundaryRebuildCount;
 	}
 	private int findBoundaryListIndex(int renderIndex, out bool found)
@@ -570,7 +551,7 @@ public sealed class FastUIBatchSystem
 		}
 		return changed;
 	}
-	public void setHiddenRenderRanges(FastUIRangeDataECSList drawHiddenRanges, FastUIRangeDataECSList indexHiddenRanges)
+	public void setHiddenRenderRanges(FastUIRangeData_ECSList drawHiddenRanges, FastUIRangeData_ECSList indexHiddenRanges)
 	{
 		mHiddenRenderRanges.Clear();
 		mIndexHiddenRenderRanges.Clear();
@@ -679,7 +660,7 @@ public sealed class FastUIBatchSystem
 					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 					{
 						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(new FastUIIntData { mValue = i });
+						mChangedSubMeshSlots.Add(i);
 					}
 					Material material = batchMaterialColumn[i] != null ? batchMaterialColumn[i] : defaultMaterial;
 					if (mSharedMaterials[i] != material)
@@ -691,7 +672,7 @@ public sealed class FastUIBatchSystem
 					if (mAppliedTextures[i] != texture)
 					{
 						mAppliedTextures[i] = texture;
-						mChangedTextureSlots.Add(new FastUIIntData { mValue = i });
+						mChangedTextureSlots.Add(i);
 					}
 				}
 				int clearEnd = Mathf.Min(Mathf.Max(mAppliedDrawRunCount, drawRunCount), mSubMeshDescriptors.Count);
@@ -701,7 +682,7 @@ public sealed class FastUIBatchSystem
 					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 					{
 						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(new FastUIIntData { mValue = i });
+						mChangedSubMeshSlots.Add(i);
 					}
 				}
 			}
@@ -731,7 +712,7 @@ public sealed class FastUIBatchSystem
 					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 					{
 						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(new FastUIIntData { mValue = i });
+						mChangedSubMeshSlots.Add(i);
 					}
 				}
 				int clearEnd = Mathf.Min(Mathf.Max(mAppliedDrawRunCount, drawRunCount), mSubMeshDescriptors.Count);
@@ -741,7 +722,7 @@ public sealed class FastUIBatchSystem
 					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 					{
 						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(new FastUIIntData { mValue = i });
+						mChangedSubMeshSlots.Add(i);
 					}
 				}
 			}
@@ -930,7 +911,7 @@ public sealed class FastUIBatchSystem
 				int endRender = i + 1 < batchCount ? renderStarts[i + 1] : renderElementCount;
 				if (endRender > runStart)
 				{
-					mDrawRuns.Add(new DrawRun(runStart, endRender, materials[i], textures[i]));
+					mDrawRuns.Add(new FastUIDrawRunData(runStart, endRender, materials[i], textures[i]));
 				}
 			}
 			return;
@@ -972,7 +953,7 @@ public sealed class FastUIBatchSystem
 					int visibleEnd = Mathf.Min(hiddenStart, runEnd);
 					if (visibleEnd > cursor)
 					{
-						mDrawRuns.Add(new DrawRun(cursor, visibleEnd, runMaterial, runTexture));
+						mDrawRuns.Add(new FastUIDrawRunData(cursor, visibleEnd, runMaterial, runTexture));
 					}
 				}
 				cursor = Mathf.Max(cursor, hiddenEnd);
@@ -984,7 +965,7 @@ public sealed class FastUIBatchSystem
 			}
 			if (cursor < runEnd)
 			{
-				mDrawRuns.Add(new DrawRun(cursor, runEnd, runMaterial, runTexture));
+				mDrawRuns.Add(new FastUIDrawRunData(cursor, runEnd, runMaterial, runTexture));
 			}
 		}
 	}

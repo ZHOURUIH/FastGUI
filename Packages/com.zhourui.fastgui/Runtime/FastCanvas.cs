@@ -1,11 +1,10 @@
-﻿using System;
+﻿using EasyECS;
+using System;
 using System.Collections.Generic;
 using Unity.Profiling;
 using UnityEngine;
-using RenderRange = FastUIRangeData;
-
 // FastUI的顶层Canvas调度器。
-// 负责接收元素Dirty通知、维护RenderOrder，并按固定阶段驱动Visibility、DynamicSpatial、Batch和Mesh上传。
+// 负责接收元素Dirty通知、维护Logical RenderOrder，并按固定阶段驱动Visibility、SOA DrawOrder、Batch和Mesh上传。
 // 具体子职责通过独立System组合持有，Canvas本身保留一帧更新的核心编排。
 
 [DisallowMultipleComponent]
@@ -28,24 +27,23 @@ public class FastCanvas : MonoBehaviour
 	[SerializeField] protected int mSortingOrder;
 	[SerializeField] protected int mVisibilityIndexThreshold = 16;
 	[SerializeField] protected int mPositionDeltaPackedQueueMinCount = 768;
-	[SerializeField] protected int mDynamicBatchMaxInterval;
 	// RenderOrder主序列。删除元素使用Tombstone保持Slot稳定，避免大范围移动后续元素。
 	protected readonly List<FastRawImage> mRenderElements = new();
-	protected FastUIIntDataECSList mDirtyVertexSlots;
+	protected Int_ECSList mDirtyVertexSlots;
 	protected FastRawImage[] mVertexSlotElements = Array.Empty<FastRawImage>();
 	protected readonly FastUIGeometryBuilder mGeometryBuilder = new();
-	protected FastUIPositionDeltaDataECSList mLeafPositionDeltaECS;
+	protected FastUIPositionDeltaData_ECSList mLeafPositionDeltaECS;
 	protected int mLeafPositionDeltaStorageCount;
 	protected int mPendingLeafPositionDeltaCount;
-	protected FastUIRangeDataECSList mIndexDirtyRanges;
-	protected FastUIRangeDataECSList mBatchDirtyRanges;
-	protected FastUIRangeDataECSList mDynamicBatchSpatialDirtyRanges;
-	protected FastUIRangeDataECSList mMergedRenderRanges;
+	protected FastUIRangeData_ECSList mIndexDirtyRanges;
+	protected FastUIRangeData_ECSList mBatchDirtyRanges;
+	protected FastUIRangeData_ECSList mMergedRenderRanges;
 	// 从Canvas中拆出的独立状态职责。每个System只拥有自己的数据，Canvas负责一帧执行顺序。
 	protected FastUITransformRangeSystem mTransformRanges;
 	protected FastUIHierarchyOrderComparer mHierarchyComparer;
 	protected FastUIVisibilitySystem mVisibility;
 	protected FastUIClipSystem mClipSystem;
+	protected FastUISOARenderSystem mSOARenderSystem;
 	protected Transform mRenderRoot;
 	protected FastUIMeshRenderer mMeshRenderer;
 	protected Material mRuntimeDefaultMaterial;
@@ -70,7 +68,6 @@ public class FastCanvas : MonoBehaviour
 	protected int mTombstoneCount;
 	protected int mFastTextElementCount;
 	protected bool mFullDrawStructureDirty = true;
-	protected bool mDynamicBatchSpatialDirty;
 	protected bool mHierarchySuspended;
 	protected bool mHierarchyResumePending;
 	protected bool mInitialized;
@@ -78,6 +75,7 @@ public class FastCanvas : MonoBehaviour
 	protected bool mDestroying;
 #if UNITY_EDITOR
 	protected bool mDomainUnloadHookRegistered;
+	protected bool mEditorGPUBufferValidationPending;
 #endif
 	protected void Awake()
 	{
@@ -87,6 +85,9 @@ public class FastCanvas : MonoBehaviour
 	{
 		ensureInit();
 		mRenderRoot.gameObject.SetActive(true);
+#if UNITY_EDITOR
+		mEditorGPUBufferValidationPending = true;
+#endif
 		if (mHierarchySuspended)
 		{
 			mHierarchySuspended = false;
@@ -116,6 +117,16 @@ public class FastCanvas : MonoBehaviour
 			syncHierarchyResume(ref stats);
 			refreshFrameClipStructure(ref stats);
 			processDirtyElements(ref stats);
+#if UNITY_EDITOR
+			if (mEditorGPUBufferValidationPending)
+			{
+				mEditorGPUBufferValidationPending = false;
+				if (mMeshRenderer.validateEditorGPUBufferState())
+				{
+					mFullDrawStructureDirty = true;
+				}
+			}
+#endif
 			mMeshRenderer.syncVertexBufferCapacity(ref stats);
 			bool visibilityDrawChanged = refreshFrameVisibility(ref stats);
 			refreshFrameDrawStructure(visibilityDrawChanged, ref stats);
@@ -130,14 +141,20 @@ public class FastCanvas : MonoBehaviour
 			return;
 		}
 		mDefaultMaterial = material;
-		addBatchDirtyRange(0, mRenderElements.Count);
+		if (hasSOARenderGroups())
+		{
+			mFullDrawStructureDirty = true;
+		}
+		else
+		{
+			addBatchDirtyRange(0, mRenderElements.Count);
+		}
 	}
 	public Material getDefaultMaterial()
 	{
 		ensureInit();
 		return mDefaultMaterial != null ? mDefaultMaterial : mRuntimeDefaultMaterial;
 	}
-
 
 	public void refreshRendererSetting()
 	{
@@ -165,87 +182,40 @@ public class FastCanvas : MonoBehaviour
 		mSortingOrder = sortingOrder;
 		refreshRendererSetting();
 	}
-	public string getSortingLayer()
-	{
-		return mSortingLayerName;
-	}
-	public int getSortingOrder()
-	{
-		return mSortingOrder;
-	}
-	public int getRenderElementCount()
-	{
-		return mLiveRenderElementCount;
-	}
-	public int getRenderOrderSlotCount()
-	{
-		return mRenderElements.Count;
-	}
-	public int getTombstoneCount()
-	{
-		return mTombstoneCount;
-	}
-	public string getTransformNodeBackendName()
-	{
-		return FastUITransformNodeECSList.BackendName;
-	}
-	public string getTransformNodeBackendReason()
-	{
-		return FastUITransformNodeECSList.BackendReason;
-	}
-	public bool isTransformNodeUnsafeBackend()
-	{
-		return FastUITransformNodeECSList.IsUnsafeBackend;
-	}
-	public int getBatchCount()
-	{
-		return mMeshRenderer != null ? mMeshRenderer.getBatchCount() : 0;
-	}
-	public FastUIFrameStats getLastFrameStats()
-	{
-		return mLastFrameStats;
-	}
-	public int getVisibilityIndexThreshold()
-	{
-		return mVisibilityIndexThreshold;
-	}
+	public string getSortingLayer() { return mSortingLayerName; }
+	public int getSortingOrder() { return mSortingOrder; }
+	public int getRenderElementCount() { return mLiveRenderElementCount; }
+	public int getRenderOrderSlotCount() { return mRenderElements.Count; }
+	public int getTombstoneCount() { return mTombstoneCount; }
+	public string getTransformNodeBackendName() { return FastUITransformNode_ECSList.BackendName; }
+	public string getTransformNodeBackendReason() { return FastUITransformNode_ECSList.BackendReason; }
+	public bool isTransformNodeUnsafeBackend() { return FastUITransformNode_ECSList.IsUnsafeBackend; }
+	public int getBatchCount() { return mMeshRenderer != null ? mMeshRenderer.getBatchCount() : 0; }
+	public FastUIFrameStats getLastFrameStats() { return mLastFrameStats; }
+	public int getVisibilityIndexThreshold() { return mVisibilityIndexThreshold; }
 	public FastUIMeshRenderer getMeshRenderer()
 	{
 		ensureInit();
 		return mMeshRenderer;
 	}
-	public void setPositionDeltaPackedQueueMinCount(int count)
+	public void setPositionDeltaPackedQueueMinCount(int count) { mPositionDeltaPackedQueueMinCount = Mathf.Max(count, 1); }
+	public int getPositionDeltaPackedQueueMinCount() { return Mathf.Max(mPositionDeltaPackedQueueMinCount, 1); }
+	public int getSOAGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getGroupCount() : 0; }
+	public int getSOAConvertedGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getConvertedGroupCount() : 0; }
+	public int getSOARootGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getRootGroupCount() : 0; }
+	public int getSOANestedGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getNestedGroupCount() : 0; }
+	public int getSOAMaxNestedDepth() { return mSOARenderSystem != null ? mSOARenderSystem.getMaxNestedDepth() : 0; }
+	public int getSOAInvalidGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getInvalidGroupCount() : 0; }
+	public int getSOARecordCount() { return mSOARenderSystem != null ? mSOARenderSystem.getRecordCount() : 0; }
+	public int getSOALaneCount() { return mSOARenderSystem != null ? mSOARenderSystem.getLaneCount() : 0; }
+	public int getSOAProjectedElementCount() { return mSOARenderSystem != null ? mSOARenderSystem.getProjectedElementCount() : 0; }
+	public int getSOABatchKeyGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getBatchKeyGroupCount() : 0; }
+	public int getSOALaneIndexForRenderIndex(int renderIndex)
 	{
-		mPositionDeltaPackedQueueMinCount = Mathf.Max(count, 1);
+		return mSOARenderSystem != null ? mSOARenderSystem.getLaneIndexForRenderIndex(renderIndex) : -1;
 	}
-	public int getPositionDeltaPackedQueueMinCount()
-	{
-		return Mathf.Max(mPositionDeltaPackedQueueMinCount, 1);
-	}
-	public void setDynamicBatchMaxInterval(int interval)
-	{
-		interval = Mathf.Max(interval, 0);
-		if (mDynamicBatchMaxInterval == interval)
-		{
-			return;
-		}
-		mDynamicBatchMaxInterval = interval;
-		ensureInit();
-		mMeshRenderer.setDynamicBatchMaxInterval(interval);
-		mDynamicBatchSpatialDirty = false;
-		mDynamicBatchSpatialDirtyRanges.Clear();
-		mFullDrawStructureDirty = true;
-		mIndexDirtyRanges.Clear();
-		mBatchDirtyRanges.Clear();
-	}
-	public int getDynamicBatchMaxInterval()
-	{
-		return Mathf.Max(mDynamicBatchMaxInterval, 0);
-	}
-	public bool isRenderBoundaryRoot(Transform root)
-	{
-		return root != null && root == transform;
-	}
+	public bool isSOADrawOrderActive() { return mSOARenderSystem != null && mSOARenderSystem.isDrawOrderReordered(); }
+	public bool isRenderBoundaryRoot(Transform root) { return root != null && root == transform; }
 	public void copyRenderSettingsFrom(FastCanvas source, int sortingOrderOffset = 0)
 	{
 		if (source == null || source == this)
@@ -255,7 +225,6 @@ public class FastCanvas : MonoBehaviour
 		setDefaultMaterial(source.mDefaultMaterial);
 		setSortingLayer(source.getSortingLayer());
 		setSortingOrder(source.getSortingOrder() + sortingOrderOffset);
-		setDynamicBatchMaxInterval(source.getDynamicBatchMaxInterval());
 	}
 	// Canvas层级发生变化后重新绑定后代FastRawImage，保证元素仍然归属于正确的RenderBoundary。
 	public void refreshDescendantBindings()
@@ -292,6 +261,11 @@ public class FastCanvas : MonoBehaviour
 			{
 				clipList[i].refreshCanvas();
 			}
+		}
+		FastSOARenderGroup[] soaGroups = GetComponentsInChildren<FastSOARenderGroup>(true);
+		for (int i = 0; i < soaGroups.Length; ++i)
+		{
+			soaGroups[i]?.refreshCanvas();
 		}
 		for (int i = 0; i < previousCanvases.Count; ++i)
 		{
@@ -482,63 +456,64 @@ public class FastCanvas : MonoBehaviour
 			mHiddenRangeCount = mVisibility != null ? mVisibility.getHiddenRangeCount() : 0,
 			mClipRootCount = mClipSystem != null ? mClipSystem.getClipRootCount() : 0,
 			mClippedElementCount = mClipSystem != null ? mClipSystem.getClippedElementCount() : 0,
-			mDynamicBatchInterval = Mathf.Max(mDynamicBatchMaxInterval, 0),
+			mSOAGroupCount = mSOARenderSystem != null ? mSOARenderSystem.getGroupCount() : 0,
+			mSOAConvertedGroupCount = mSOARenderSystem != null ? mSOARenderSystem.getConvertedGroupCount() : 0,
+			mSOAInvalidGroupCount = mSOARenderSystem != null ? mSOARenderSystem.getInvalidGroupCount() : 0,
+			mSOARecordCount = mSOARenderSystem != null ? mSOARenderSystem.getRecordCount() : 0,
+			mSOALaneCount = mSOARenderSystem != null ? mSOARenderSystem.getLaneCount() : 0,
+			mSOAProjectedElementCount = mSOARenderSystem != null ? mSOARenderSystem.getProjectedElementCount() : 0,
+			mSOABatchKeyGroupCount = mSOARenderSystem != null ? mSOARenderSystem.getBatchKeyGroupCount() : 0,
+			mSOADrawOrderReordered = mSOARenderSystem != null && mSOARenderSystem.isDrawOrderReordered(),
 		};
 	}
-	// Visibility先于DrawStructure执行，因为HiddenRange变化会直接决定Index和Batch是否需要重建。
+	// SOA DrawOrder下Hierarchy HiddenRange不再对应连续DrawRange，因此统一退化为Index Hidden。
+	// 这样Visibility仍按Logical RenderOrder维护，DrawOrder只负责RenderIndex->DrawIndex映射。
 	protected bool refreshFrameVisibility(ref FastUIFrameStats stats)
 	{
 		if (mVisibility == null || !mVisibility.isDirty())
 		{
 			return false;
 		}
-		bool visibilityDrawChanged = rebuildVisibilityRanges(ref stats);
+		bool forceIndexMode = mSOARenderSystem != null && mSOARenderSystem.getGroupCount() > 0;
+		bool visibilityDrawChanged = rebuildVisibilityRanges(forceIndexMode, ref stats);
 		mMeshRenderer.setHiddenRenderRanges(mVisibility.getDrawHiddenRanges(), mVisibility.getIndexHiddenRanges());
-		if (visibilityDrawChanged && mDynamicBatchMaxInterval > 0)
-		{
-			mFullDrawStructureDirty = true;
-			mIndexDirtyRanges.Clear();
-			mBatchDirtyRanges.Clear();
-		}
 		return visibilityDrawChanged;
 	}
-	// 根据FullDirty、DynamicSpatialDirty和局部Range决定本帧使用Full还是Incremental结构更新。
+	// Full只用于Hierarchy/SOA结构变化。BatchKey变化只重排Dirty Lane；若Lane顺序变化，当前Candidate先复用Full Index/Batch提交路径。
 	protected void refreshFrameDrawStructure(bool visibilityDrawChanged, ref FastUIFrameStats stats)
 	{
 		Material defaultMaterial = getDefaultMaterial();
 		if (defaultMaterial == null)
 		{
-			clearDynamicSpatialDirtyState();
 			return;
 		}
-		mMeshRenderer.beginDynamicSpatialRefresh();
-		appendMergedDynamicSpatialRanges();
 		if (mFullDrawStructureDirty)
 		{
-			mMeshRenderer.rebuildFullDrawStructure(mRenderElements, defaultMaterial, ref stats);
+			ensureTransformRanges();
+			mSOARenderSystem.buildDrawOrder(mRenderElements, mTransformRanges, defaultMaterial, ref stats);
+			mMeshRenderer.rebuildFullDrawStructure(mRenderElements, defaultMaterial, mSOARenderSystem.getDrawOrder(), ref stats);
 			mFullDrawStructureDirty = false;
 			mIndexDirtyRanges.Clear();
 			mBatchDirtyRanges.Clear();
-			clearDynamicSpatialDirtyState();
 			return;
 		}
-		if (mDynamicBatchSpatialDirty && mMeshRenderer.isDynamicSpatialBatchActive())
+		bool soaLaneDirty = mSOARenderSystem != null && mSOARenderSystem.hasDirtyLanes();
+		if (soaLaneDirty && mSOARenderSystem.refreshDirtyLanes(mRenderElements, defaultMaterial, ref stats))
 		{
-			mMeshRenderer.refreshDynamicSpatialOrder(mRenderElements, defaultMaterial, ref stats);
+			mMeshRenderer.rebuildFullDrawStructure(mRenderElements, defaultMaterial, mSOARenderSystem.getDrawOrder(), ref stats);
+			mIndexDirtyRanges.Clear();
+			mBatchDirtyRanges.Clear();
+			return;
 		}
 		bool indexLayoutChanged = patchMergedIndexRanges(ref stats);
-		refreshMergedBatchRanges(defaultMaterial, visibilityDrawChanged, indexLayoutChanged, ref stats);
-		clearDynamicSpatialDirtyState();
-	}
-	protected void appendMergedDynamicSpatialRanges()
-	{
-		int rangeCount = buildMergedRenderRanges(mDynamicBatchSpatialDirtyRanges);
-		var rangeStarts = mMergedRenderRanges.getStartColumn();
-		var rangeEnds = mMergedRenderRanges.getEndColumn();
-		for (int i = 0; i < rangeCount; ++i)
+		if (soaLaneDirty)
 		{
-			mMeshRenderer.appendDynamicSpatialRefreshRange(rangeStarts[i], rangeEnds[i] - rangeStarts[i]);
+			// Lane顺序没变也可能是Material/Texture本身变化；SOA DrawOrder下BatchRun用一次线性Full Scan刷新即可。
+			mMeshRenderer.refreshBatchRange(mRenderElements, defaultMaterial, 0, mRenderElements.Count, ref stats);
+			mBatchDirtyRanges.Clear();
+			return;
 		}
+		refreshMergedBatchRanges(defaultMaterial, visibilityDrawChanged, indexLayoutChanged, ref stats);
 	}
 	protected bool patchMergedIndexRanges(ref FastUIFrameStats stats)
 	{
@@ -576,11 +551,6 @@ public class FastCanvas : MonoBehaviour
 			mMeshRenderer.refreshIndexLayoutDescriptors(defaultMaterial, mRenderElements.Count, ref stats);
 		}
 		mBatchDirtyRanges.Clear();
-	}
-	protected void clearDynamicSpatialDirtyState()
-	{
-		mDynamicBatchSpatialDirty = false;
-		mDynamicBatchSpatialDirtyRanges.Clear();
 	}
 	protected void finalizeFrameStats(long startTick, ref FastUIFrameStats stats)
 	{
@@ -629,7 +599,8 @@ public class FastCanvas : MonoBehaviour
 		int desiredIndex = findInsertIndex(element.transform);
 		int oldRenderSlotCount = mRenderElements.Count;
 		int insertIndex = prepareRenderSlotForInsert(desiredIndex, out int affectedStart, out int affectedCount, out bool renderSlotAdded);
-		bool staticStructurePatch = mDynamicBatchMaxInterval <= 0;
+		bool soaActive = hasSOARenderGroups();
+		bool staticStructurePatch = !soaActive;
 		if (staticStructurePatch && renderSlotAdded)
 		{
 			if (insertIndex < oldRenderSlotCount)
@@ -658,10 +629,9 @@ public class FastCanvas : MonoBehaviour
 			addBatchDirtyRange(affectedStart, affectedCount);
 		}
 		mTransformRanges?.markDirty();
-		if (mDynamicBatchMaxInterval > 0 || (renderSlotAdded && !staticStructurePatch))
+		if (soaActive || (renderSlotAdded && !staticStructurePatch))
 		{
 			mFullDrawStructureDirty = true;
-			mDynamicBatchSpatialDirty = false;
 		}
 		markVisibilityStructureChanged();
 		mClipSystem?.markStructureDirty();
@@ -669,7 +639,7 @@ public class FastCanvas : MonoBehaviour
 	// 注销元素优先留下Tombstone，真正压缩由独立策略延后执行。
 	public void unregister(FastRawImage element)
 	{
-		if (element == null)
+		if (mDestroying || element == null)
 		{
 			return;
 		}
@@ -713,10 +683,9 @@ public class FastCanvas : MonoBehaviour
 		element.setCanvasRenderRange(-1, 1);
 		element.clearVertexDirtyState();
 		mTransformRanges?.markDirty();
-		if (mDynamicBatchMaxInterval > 0)
+		if (hasSOARenderGroups())
 		{
 			mFullDrawStructureDirty = true;
-			mDynamicBatchSpatialDirty = false;
 		}
 		markVisibilityStructureChanged();
 		mClipSystem?.markStructureDirty();
@@ -776,9 +745,22 @@ public class FastCanvas : MonoBehaviour
 			return;
 		}
 		int renderIndex = element.getRenderOrderIndex();
-		if (renderIndex >= 0)
+		if (renderIndex < 0)
 		{
-			addBatchDirtyRange(renderIndex, 1);
+			return;
+		}
+		// 已成功转换的SOA元素直接O(1)定位Lane，不再扫描Group/Record，也不升级为Full SOA Build。
+		if (mSOARenderSystem != null && mSOARenderSystem.markBatchKeyDirty(renderIndex))
+		{
+			return;
+		}
+		addBatchDirtyRange(renderIndex, 1);
+	}
+	public void notifyStencilBarrierChanged()
+	{
+		if (hasSOARenderGroups())
+		{
+			mFullDrawStructureDirty = true;
 		}
 	}
 	public void notifyElementHierarchyOrderChanged(FastRawImage element)
@@ -792,10 +774,9 @@ public class FastCanvas : MonoBehaviour
 			return;
 		}
 		mTransformRanges?.markDirty();
-		if (mDynamicBatchMaxInterval > 0)
+		if (hasSOARenderGroups())
 		{
 			mFullDrawStructureDirty = true;
-			mDynamicBatchSpatialDirty = false;
 		}
 		markVisibilityStructureChanged();
 		mClipSystem?.markStructureDirty();
@@ -823,10 +804,9 @@ public class FastCanvas : MonoBehaviour
 			return;
 		}
 		mTransformRanges?.markDirty();
-		if (mDynamicBatchMaxInterval > 0)
+		if (hasSOARenderGroups())
 		{
 			mFullDrawStructureDirty = true;
-			mDynamicBatchSpatialDirty = false;
 		}
 		markVisibilityStructureChanged();
 		mClipSystem?.markStructureDirty();
@@ -844,12 +824,6 @@ public class FastCanvas : MonoBehaviour
 		{
 			return;
 		}
-		// Image类型、FillAmount、Sliced/Tiled等都可能在RectTransform不变时改变真实几何边界。
-		// Geometry Dirty因此也必须进入Dynamic Spatial脏区，否则排序系统会继续使用旧Bounds。
-		if ((flags & FastUIDirtyFlags.Geometry) != 0)
-		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
-		}
 		queueElementDirtySlot(element, slot, flags);
 	}
 	protected void queueElementDirtySlot(FastRawImage element, int slot, FastUIDirtyFlags flags)
@@ -866,7 +840,7 @@ public class FastCanvas : MonoBehaviour
 			return;
 		}
 		element.setVertexDirtyQueued(true);
-		mDirtyVertexSlots.Add(new FastUIIntData { mValue = slot });
+		mDirtyVertexSlots.Add(slot);
 		++mPendingDirtySlotQueueAppendCount;
 	}
 	protected void queueLeafPositionDeltaFast(FastRawImage element, int slot, Vector3 localDelta)
@@ -881,7 +855,7 @@ public class FastCanvas : MonoBehaviour
 			++mPendingDirtySlotDuplicateSkipCount;
 			return;
 		}
-		mDirtyVertexSlots.Add(new FastUIIntData { mValue = slot });
+		mDirtyVertexSlots.Add(slot);
 		++mPendingDirtySlotQueueAppendCount;
 	}
 	public void notifyElementPositionChanged(FastRawImage element, Vector3 oldLocalPosition, Vector3 newLocalPosition)
@@ -905,13 +879,6 @@ public class FastCanvas : MonoBehaviour
 		}
 		++mPendingTransformNotifyCallCount;
 		++mPendingFastPositionNotifyCallCount;
-		if (element.hasActiveClip())
-		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
-			++mPendingTransformRangeAffectedElementCount;
-			markElementDirty(element, FastUIDirtyFlags.Transform);
-			return;
-		}
 		if (element.tryAccumulateQueuedPositionDeltaFast(localDelta))
 		{
 			++mPendingDirtySlotDuplicateSkipCount;
@@ -920,7 +887,6 @@ public class FastCanvas : MonoBehaviour
 		}
 		if (!mTransformRanges.isDirty() && cachedRenderCount == 1)
 		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
 			++mPendingTransformRangeAffectedElementCount;
 			queueLeafPositionDeltaFast(element, vertexSlot, localDelta);
 			return;
@@ -930,14 +896,12 @@ public class FastCanvas : MonoBehaviour
 		int renderCount = element.getCanvasRenderCount();
 		if (renderStart < 0 || renderCount <= 0)
 		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
 			queueElementDirtySlot(element, vertexSlot, FastUIDirtyFlags.Transform);
 			return;
 		}
 		mPendingTransformRangeAffectedElementCount += renderCount;
 		if (renderCount == 1)
 		{
-			markDynamicBatchSpatialDirty(renderStart, 1);
 			queueLeafPositionDeltaFast(element, vertexSlot, localDelta);
 			return;
 		}
@@ -955,11 +919,9 @@ public class FastCanvas : MonoBehaviour
 		int renderCount = element.getCanvasRenderCount();
 		if (renderStart < 0 || renderCount <= 0)
 		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
 			markElementDirty(element, FastUIDirtyFlags.Transform);
 			return;
 		}
-		markDynamicBatchSpatialDirty(renderStart, renderCount);
 		mPendingTransformRangeAffectedElementCount += renderCount;
 		markRenderRangeDirty(renderStart, renderCount, FastUIDirtyFlags.Transform);
 	}
@@ -975,11 +937,9 @@ public class FastCanvas : MonoBehaviour
 		int renderCount = element.getCanvasRenderCount();
 		if (renderStart < 0 || renderCount <= 0)
 		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
 			markElementDirty(element, FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform);
 			return;
 		}
-		markDynamicBatchSpatialDirty(renderStart, renderCount);
 		mPendingTransformRangeAffectedElementCount += renderCount;
 		markElementDirty(element, FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform);
 		int renderEnd = Mathf.Min(renderStart + renderCount, mRenderElements.Count);
@@ -1030,7 +990,6 @@ public class FastCanvas : MonoBehaviour
 		int renderCount = element.getCanvasRenderCount();
 		if (renderStart < 0 || renderCount <= 1)
 		{
-			markDynamicBatchSpatialDirty(element.getRenderOrderIndex(), 1);
 			markElementDirty(element, FastUIDirtyFlags.Transform);
 			return;
 		}
@@ -1068,7 +1027,6 @@ public class FastCanvas : MonoBehaviour
 		{
 			return;
 		}
-		markDynamicBatchSpatialDirty(renderStart, renderCount);
 		mPendingTransformRangeAffectedElementCount += renderCount;
 		markRenderRangeDirty(renderStart, renderCount, FastUIDirtyFlags.Transform);
 	}
@@ -1132,8 +1090,7 @@ public class FastCanvas : MonoBehaviour
 						element.clearVertexDirtyState();
 						continue;
 					}
-					bool clipGeometryDirty = element.hasActiveClip() && (flags & (FastUIDirtyFlags.PositionDelta | FastUIDirtyFlags.UV)) != 0;
-					bool fullPositionDirty = (flags & (FastUIDirtyFlags.Transform | FastUIDirtyFlags.Geometry)) != 0 || clipGeometryDirty;
+					bool fullPositionDirty = (flags & (FastUIDirtyFlags.Transform | FastUIDirtyFlags.Geometry)) != 0;
 					bool positionDeltaDirty = !fullPositionDirty && (flags & FastUIDirtyFlags.PositionDelta) != 0;
 					bool positionUpdated = false;
 					bool colorDirty = (flags & FastUIDirtyFlags.Color) != 0;
@@ -1288,8 +1245,7 @@ public class FastCanvas : MonoBehaviour
 						element.clearVertexDirtyState();
 						continue;
 					}
-					bool clipGeometryDirty = element.hasActiveClip() && (flags & (FastUIDirtyFlags.PositionDelta | FastUIDirtyFlags.UV)) != 0;
-					bool fullPositionDirty = (flags & (FastUIDirtyFlags.Transform | FastUIDirtyFlags.Geometry)) != 0 || clipGeometryDirty;
+					bool fullPositionDirty = (flags & (FastUIDirtyFlags.Transform | FastUIDirtyFlags.Geometry)) != 0;
 					bool positionDeltaDirty = !fullPositionDirty && (flags & FastUIDirtyFlags.PositionDelta) != 0;
 					bool positionUpdated = false;
 					bool colorDirty = (flags & FastUIDirtyFlags.Color) != 0;
@@ -1407,15 +1363,6 @@ public class FastCanvas : MonoBehaviour
 		ref FastUIFrameStats stats)
 	{
 		element.buildGeometry(mGeometryBuilder, canvasWorldToLocal);
-		if (element.hasActiveClip())
-		{
-			int clipApplyCount = mClipSystem != null ? mClipSystem.applyClip(element, mGeometryBuilder, this) : 0;
-			if (clipApplyCount > 0)
-			{
-				++stats.mClipAppliedElementCount;
-				stats.mClipApplyCount += clipApplyCount;
-			}
-		}
 		FastUIGeometryUpdateResult result = mMeshRenderer.rebuildGeometrySlot(slot, mGeometryBuilder, (Color32)element.getColor());
 		int vertexCount = result.mVertexCount;
 		mMeshRenderer.markPositionSlotDirty(slot);
@@ -1438,15 +1385,6 @@ public class FastCanvas : MonoBehaviour
 		int oldVertexStart = mMeshRenderer.getGeometryVertexStart(slot);
 		int oldVertexCount = mMeshRenderer.getGeometryVertexCount(slot);
 		element.buildGeometry(mGeometryBuilder, canvasWorldToLocal);
-		if (element.hasActiveClip())
-		{
-			int clipApplyCount = mClipSystem != null ? mClipSystem.applyClip(element, mGeometryBuilder, this) : 0;
-			if (clipApplyCount > 0)
-			{
-				++stats.mClipAppliedElementCount;
-				stats.mClipApplyCount += clipApplyCount;
-			}
-		}
 		FastUIGeometryUpdateResult result = mMeshRenderer.rebuildGeometrySlot(slot, mGeometryBuilder, (Color32)element.getColor());
 		mMeshRenderer.markColorSlotDirty(slot);
 		stats.mRebuiltColorCount += result.mVertexCount;
@@ -1469,7 +1407,7 @@ public class FastCanvas : MonoBehaviour
 		int targetCount = Mathf.NextPowerOfTwo(Mathf.Max(requiredCount, 4));
 		if (mLeafPositionDeltaECS == null)
 		{
-			mLeafPositionDeltaECS = new FastUIPositionDeltaDataECSList(targetCount);
+			mLeafPositionDeltaECS = new FastUIPositionDeltaData_ECSList(targetCount);
 		}
 		if (mLeafPositionDeltaStorageCount >= requiredCount)
 		{
@@ -1531,7 +1469,6 @@ public class FastCanvas : MonoBehaviour
 	}
 	protected void applyPositionDelta(Transform root, int renderStart, int renderCount, Vector3 localDelta, bool addAffectedCount = true)
 	{
-		markDynamicBatchSpatialDirty(renderStart, renderCount);
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		int fastElementCount;
 		using (POSITION_FAST_PATH_MARKER.Auto())
@@ -1564,17 +1501,6 @@ public class FastCanvas : MonoBehaviour
 			int slot = element.getVertexSlot();
 			if (slot < 0)
 			{
-				continue;
-			}
-			if (element.hasActiveClip())
-			{
-				if (rangeStartSlot >= 0)
-				{
-					flushOffsetSlotRange(rangeStartSlot, lastSlot, canvasDelta);
-					rangeStartSlot = -1;
-					lastSlot = -2;
-				}
-				markElementDirty(element, FastUIDirtyFlags.Transform);
 				continue;
 			}
 			++fastElementCount;
@@ -1612,7 +1538,6 @@ public class FastCanvas : MonoBehaviour
 	}
 	protected void applyMatrixDelta(int renderStart, int renderCount, Matrix4x4 oldLocalToWorld, Matrix4x4 newLocalToWorld)
 	{
-		markDynamicBatchSpatialDirty(renderStart, renderCount);
 		if (Mathf.Abs(oldLocalToWorld.determinant) <= 0.0000001f)
 		{
 			markRenderRangeDirty(renderStart, renderCount, FastUIDirtyFlags.Transform);
@@ -1650,7 +1575,7 @@ public class FastCanvas : MonoBehaviour
 			{
 				continue;
 			}
-			if (element.hasActiveClip() || element.requiresGeometryRebuildForMatrixTransform())
+			if (element.requiresGeometryRebuildForMatrixTransform())
 			{
 				if (rangeStartSlot >= 0)
 				{
@@ -1904,7 +1829,7 @@ public class FastCanvas : MonoBehaviour
 	{
 		FastUIRangeUtility.addRange(mBatchDirtyRanges, start, count, mRenderElements.Count);
 	}
-	protected int buildMergedRenderRanges(FastUIRangeDataECSList source)
+	protected int buildMergedRenderRanges(FastUIRangeData_ECSList source)
 	{
 		mMergedRenderRanges.Clear();
 		int count = source.Count;
@@ -1945,21 +1870,6 @@ public class FastCanvas : MonoBehaviour
 			mMergedRenderRanges.RemoveRange(mergedCount, mMergedRenderRanges.Count - mergedCount);
 		}
 		return mergedCount;
-	}
-	protected void markDynamicBatchSpatialDirty(int renderStart, int renderCount)
-	{
-		if (mDynamicBatchMaxInterval <= 0 || renderCount <= 0)
-		{
-			return;
-		}
-		int start = Mathf.Max(renderStart, 0);
-		int end = Mathf.Min(renderStart + renderCount, mRenderElements.Count);
-		if (end <= start)
-		{
-			return;
-		}
-		mDynamicBatchSpatialDirty = true;
-		FastUIRangeUtility.addRange(mDynamicBatchSpatialDirtyRanges, start, end - start, mRenderElements.Count);
 	}
 	protected bool tryGetTransformRange(Transform root, out int renderStart, out int renderCount)
 	{
@@ -2009,6 +1919,10 @@ public class FastCanvas : MonoBehaviour
 	}
 	public void removeVisibilityRoot(Transform root)
 	{
+		if (mDestroying || root == null)
+		{
+			return;
+		}
 		ensureECSCollections();
 		mVisibility.removeRoot(root);
 	}
@@ -2021,10 +1935,59 @@ public class FastCanvas : MonoBehaviour
 	{
 		mVisibility?.markStructureChanged();
 	}
-	protected bool rebuildVisibilityRanges(ref FastUIFrameStats stats)
+	protected bool rebuildVisibilityRanges(bool forceIndexMode, ref FastUIFrameStats stats)
 	{
 		ensureTransformRanges();
-		return mVisibility.rebuild(this, transform, mRenderElements, mTransformRanges, mIndexDirtyRanges, mVisibilityIndexThreshold, ref stats);
+		return mVisibility.rebuild(this, transform, mRenderElements, mTransformRanges, mIndexDirtyRanges, forceIndexMode, mVisibilityIndexThreshold, ref stats);
+	}
+	protected bool hasSOARenderGroups() { return mSOARenderSystem != null && mSOARenderSystem.getGroupCount() > 0; }
+	public void registerSOARenderGroup(FastSOARenderGroup group)
+	{
+		if (mDestroying || group == null)
+		{
+			return;
+		}
+		ensureECSCollections();
+		int oldCount = mSOARenderSystem.getGroupCount();
+		mSOARenderSystem.register(group);
+		if (mSOARenderSystem.getGroupCount() != oldCount)
+		{
+			markSOAStructureDirty();
+		}
+	}
+	public void unregisterSOARenderGroup(FastSOARenderGroup group)
+	{
+		if (mDestroying || group == null || mSOARenderSystem == null)
+		{
+			return;
+		}
+		int oldCount = mSOARenderSystem.getGroupCount();
+		mSOARenderSystem.unregister(group);
+		if (mSOARenderSystem.getGroupCount() != oldCount)
+		{
+			markSOAStructureDirty();
+		}
+	}
+	public void markSOAStructureDirty()
+	{
+		if (mDestroying)
+		{
+			return;
+		}
+		mFullDrawStructureDirty = true;
+		mTransformRanges?.markDirty();
+		mVisibility?.markStructureChanged();
+	}
+	public bool tryGetTransformRenderRange(Transform root, out int renderStart, out int renderCount)
+	{
+		if (root == null)
+		{
+			renderStart = -1;
+			renderCount = 0;
+			return false;
+		}
+		ensureTransformRanges();
+		return mTransformRanges.tryGetRange(root, out renderStart, out renderCount);
 	}
 	public int getClipRootCount()
 	{
@@ -2054,21 +2017,7 @@ public class FastCanvas : MonoBehaviour
 		ensureECSCollections();
 		mClipSystem.unregister(clip);
 	}
-	public void notifyClipRectChanged(FastClipRect clip)
-	{
-		if (mDestroying || clip == null || clip.getCanvas() != this || !clip.isActiveAndEnabled)
-		{
-			return;
-		}
-		ensureECSCollections();
-		ensureTransformRanges();
-		if (!mTransformRanges.tryGetRange(clip.getRectTransform(), out int renderStart, out int renderCount) || renderCount <= 0)
-		{
-			return;
-		}
-		markDynamicBatchSpatialDirty(renderStart, renderCount);
-		markRenderRangeDirty(renderStart, renderCount, FastUIDirtyFlags.Geometry);
-	}
+	public void markClipStructureDirty() { mClipSystem?.markStructureDirty(); }
 	protected void refreshFrameClipStructure(ref FastUIFrameStats stats)
 	{
 		if (mClipSystem == null || !mClipSystem.isStructureDirty())
@@ -2101,11 +2050,6 @@ public class FastCanvas : MonoBehaviour
 		mTransformRanges?.markDirty();
 		mVisibility?.markStructureChanged();
 		mClipSystem?.markStructureDirty();
-		mDynamicBatchSpatialDirty = true;
-		if (mDynamicBatchSpatialDirtyRanges != null)
-		{
-			mDynamicBatchSpatialDirtyRanges.Clear();
-		}
 	}
 	// ECS容器延迟初始化，避免MonoBehaviour字段初始化阶段创建依赖Unity生命周期的资源。
 	protected void ensureECSCollections()
@@ -2116,15 +2060,15 @@ public class FastCanvas : MonoBehaviour
 		}
 		try
 		{
-			mDirtyVertexSlots = new FastUIIntDataECSList(256);
+			mDirtyVertexSlots = new Int_ECSList(256);
 			mTransformRanges = new FastUITransformRangeSystem(256);
 			mHierarchyComparer = new FastUIHierarchyOrderComparer(transform);
-			mIndexDirtyRanges = new FastUIRangeDataECSList(64);
-			mBatchDirtyRanges = new FastUIRangeDataECSList(64);
-			mDynamicBatchSpatialDirtyRanges = new FastUIRangeDataECSList(64);
-			mMergedRenderRanges = new FastUIRangeDataECSList(64);
+			mIndexDirtyRanges = new FastUIRangeData_ECSList(64);
+			mBatchDirtyRanges = new FastUIRangeData_ECSList(64);
+			mMergedRenderRanges = new FastUIRangeData_ECSList(64);
 			mVisibility = new FastUIVisibilitySystem(64);
 			mClipSystem = new FastUIClipSystem();
+			mSOARenderSystem = new FastUISOARenderSystem(this);
 			mECSCollectionsInitialized = true;
 			registerDomainUnloadHook();
 		}
@@ -2136,47 +2080,23 @@ public class FastCanvas : MonoBehaviour
 	}
 	protected void disposeECSCollections()
 	{
-		if (mDirtyVertexSlots != null)
-		{
-			mDirtyVertexSlots.Dispose();
-			mDirtyVertexSlots = null;
-		}
-		if (mTransformRanges != null)
-		{
-			mTransformRanges.dispose();
-			mTransformRanges = null;
-		}
+		mDirtyVertexSlots?.Dispose();
+		mDirtyVertexSlots = null;
+		mTransformRanges?.dispose();
+		mTransformRanges = null;
 		mHierarchyComparer = null;
-		if (mIndexDirtyRanges != null)
-		{
-			mIndexDirtyRanges.Dispose();
-			mIndexDirtyRanges = null;
-		}
-		if (mBatchDirtyRanges != null)
-		{
-			mBatchDirtyRanges.Dispose();
-			mBatchDirtyRanges = null;
-		}
-		if (mDynamicBatchSpatialDirtyRanges != null)
-		{
-			mDynamicBatchSpatialDirtyRanges.Dispose();
-			mDynamicBatchSpatialDirtyRanges = null;
-		}
-		if (mMergedRenderRanges != null)
-		{
-			mMergedRenderRanges.Dispose();
-			mMergedRenderRanges = null;
-		}
-		if (mVisibility != null)
-		{
-			mVisibility.dispose();
-			mVisibility = null;
-		}
-		if (mClipSystem != null)
-		{
-			mClipSystem.clear();
-			mClipSystem = null;
-		}
+		mIndexDirtyRanges?.Dispose();
+		mIndexDirtyRanges = null;
+		mBatchDirtyRanges?.Dispose();
+		mBatchDirtyRanges = null;
+		mMergedRenderRanges?.Dispose();
+		mMergedRenderRanges = null;
+		mVisibility?.dispose();
+		mVisibility = null;
+		mClipSystem?.clear();
+		mClipSystem = null;
+		mSOARenderSystem?.dispose();
+		mSOARenderSystem = null;
 		mECSCollectionsInitialized = false;
 	}
 	protected void OnDestroy()
@@ -2184,6 +2104,9 @@ public class FastCanvas : MonoBehaviour
 		mDestroying = true;
 		mHierarchySuspended = false;
 		mHierarchyResumePending = false;
+#if UNITY_EDITOR
+		mEditorGPUBufferValidationPending = false;
+#endif
 		unregisterDomainUnloadHook();
 		for (int i = 0; i < mRenderElements.Count; ++i)
 		{
@@ -2202,10 +2125,7 @@ public class FastCanvas : MonoBehaviour
 		mFastTextElementCount = 0;
 		disposeLeafPositionDeltaECS();
 		mPendingLeafPositionDeltaCount = 0;
-		if (mMeshRenderer != null)
-		{
-			mMeshRenderer.destroyRenderer();
-		}
+		mMeshRenderer?.destroyRenderer();
 		if (mRuntimeDefaultMaterial != null)
 		{
 			if (Application.isPlaying)
@@ -2252,7 +2172,6 @@ public class FastCanvas : MonoBehaviour
 		mRenderRoot.localScale = Vector3.one;
 		mMeshRenderer = rootObject.AddComponent<FastUIMeshRenderer>();
 		mMeshRenderer.init(this);
-		mMeshRenderer.setDynamicBatchMaxInterval(Mathf.Max(mDynamicBatchMaxInterval, 0));
 		if (mDefaultMaterial == null)
 		{
 			Shader shader = Shader.Find("Sprites/Default");
