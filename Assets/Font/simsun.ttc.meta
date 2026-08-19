@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: daaadf6c0dbb85447b514e5458c4524c
+TrueTypeFontImporter:
+  externalObjects: {}
+  serializedVersion: 4
+  fontSize: 20
+  forceTextureCase: -2
+  characterSpacing: 0
+  characterPadding: 1
+  includeFontData: 1
+  customCharacters: 1
+  fontRenderingMode: 2
+  ascentCalculationMode: 1
+  useLegacyBoundsCalculation: 0
+  shouldRoundAdvanceValue: 1
+  userData: 
+  assetBundleName: font.unity3d
+  assetBundleVariant: 
