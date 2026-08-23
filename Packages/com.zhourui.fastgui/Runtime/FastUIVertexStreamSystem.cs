@@ -7,6 +7,18 @@ using UnityEngine.Rendering;
 // FastUI Mesh顶点与索引流子系统。
 // 独立拥有Position/Color/UV/Index CPU数据、VertexSlot映射、Dirty Range和Mesh上传逻辑。
 
+public enum FastUIDirtyUploadMode
+{
+	LegacyRangeLimit,
+	AdaptiveCost,
+}
+public enum FastUIDirtyUploadChoice
+{
+	None,
+	Partial,
+	Envelope,
+	Full,
+}
 public sealed class FastUIVertexStreamSystem
 {
 	private static readonly ProfilerMarker UPLOAD_POSITION_MARKER = new("FastUI.Mesh.UploadPositionStream");
@@ -17,6 +29,28 @@ public sealed class FastUIVertexStreamSystem
 	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	// Mesh引用由Renderer注入。该System不负责创建或销毁Unity组件，只管理CPU Stream和上传。
 	private Mesh mMesh;
+	private FastUIVertexUploadBackend mVertexUploadBackend = FastUIVertexUploadBackend.DirectGPUBuffer;
+	private FastUIVertexUploadBackend mIndexUploadBackend = FastUIVertexUploadBackend.DirectGPUBuffer;
+	private GraphicsBuffer mPositionGPUBuffer;
+	private GraphicsBuffer mColorGPUBuffer;
+	private GraphicsBuffer mUV0GPUBuffer;
+	private GraphicsBuffer mUV2GPUBuffer;
+	private GraphicsBuffer mIndexGPUBuffer;
+	private bool mDirectGPUVertexFallbackSyncPending;
+	// Mesh.SetIndexBufferParams之后先通过CPU路径做一次Seed，确保Unity底层Index Buffer已经真正建立；
+	// 后续稳定帧再直接写GetIndexBuffer返回的GPU Buffer，避免首次访问失败后永久误降级。
+	private bool mDirectGPUIndexSeedRequired = true;
+	private int mDirectGPUIndexSeedUploadCount;
+	private int mDirectGPUIndexSetDataUploadCount;
+	private int mDirectGPUIndexLockUploadCount;
+	private int mDirectGPUIndexTransientRetryCount;
+	private int mDirectGPUIndexFallbackTotalCount;
+	private int mDirectGPUIndexBufferCount;
+	private int mDirectGPUIndexBufferStride;
+	private GraphicsBuffer.Target mDirectGPUIndexBufferTarget;
+	private GraphicsBuffer.UsageFlags mDirectGPUIndexBufferUsageFlags;
+	private string mDirectGPUIndexLastFailure = "None";
+	private string mDirectGPUIndexLastWriteMode = "None";
 	// VertexSlot只作为稳定元素ID，不再通过slot*4推导真实顶点地址。
 	// 每个Slot映射到GeometryRange；范围扩容时只搬当前元素，其他元素地址保持不变。
 	private readonly FastUIGeometryRangeData_ECSList mGeometryRanges;
@@ -44,12 +78,31 @@ public sealed class FastUIVertexStreamSystem
 	private int mAllocatedSlotCount;
 	private int mGPUVertexCapacity;
 	private int mGPUIndexCapacity;
+	private IndexFormat mGPUIndexFormat = IndexFormat.UInt16;
+	private bool mGPUIndexFormatInitialized;
+	private int mGPUIndexFormatUpgradeCount;
+	private ushort[] mIndex16Staging;
 	private int mCurrentIndexCount;
+	private const int POSITION_BYTES_PER_VERTEX = 12;
+	private const int COLOR_BYTES_PER_VERTEX = 4;
+	private const int IMAGE_UV_BYTES_PER_VERTEX = 8;
+	private const int TMP_UV_BYTES_PER_VERTEX = 24;
+	private const int FULL_UPLOAD_REASON_NONE = 0;
+	private const int FULL_UPLOAD_REASON_FORCE = 1;
+	private const int FULL_UPLOAD_REASON_BUFFER_RESIZE = 2;
 	private bool mForceFullPositionUpload;
 	private bool mForceFullColorUpload;
 	private bool mForceFullUVUpload;
+	private int mForceFullPositionReason;
+	private int mForceFullColorReason;
+	private int mForceFullUVReason;
 	private bool mTMPVertexLayoutEnabled;
 	private bool mVertexLayoutDirty;
+	private int mDirtyRangeMergeGap;
+	private FastUIDirtyUploadMode mDirtyUploadMode = FastUIDirtyUploadMode.AdaptiveCost;
+	// 把一次额外Mesh/GraphicsBuffer上传调用折算成等价字节成本。
+	// AdaptiveCost会按各Stream实际每顶点字节数自动换算允许跨越的Gap，不再使用统一“顶点个数阈值”。
+	private int mUploadCallPenaltyBytes = 1024;
 	public FastUIVertexStreamSystem(Mesh mesh)
 	{
 		mMesh = mesh;
@@ -62,6 +115,7 @@ public sealed class FastUIVertexStreamSystem
 		mMergedRanges = new FastUIRangeData_ECSList(64);
 	}
 	public FastUIPositionData_ECSList getPositionECS() { return mPositionECS; }
+	public FastUIGeometryRangeData_ECSList getGeometryRangeECS() { return mGeometryRanges; }
 	public FastUIColorData_ECSList getColorECS() { return mColorECS; }
 	public FastUIUVData_ECSList getUVECS() { return mUVECS; }
 	public FastUITMPUV0Data_ECSList getTMPUV0ECS() { return mTMPUV0ECS; }
@@ -74,6 +128,27 @@ public sealed class FastUIVertexStreamSystem
 	public int getVertexSlotCapacity() { return Mathf.NextPowerOfTwo(Mathf.Max(mNextSlot, 1)); }
 	public int getVertexSpan() { return mVertexSpan; }
 	public int getLiveVertexCount() { return mLiveVertexCount; }
+	// 只Reserve稳定VertexSlot的Geometry Range记录，不创建几何、不推进mNextSlot。
+	public void prewarmInitialVertexSlotStorage(int minimumSlotCount)
+	{
+		if (minimumSlotCount <= 0 || mNextSlot > 0)
+		{
+			return;
+		}
+		mGeometryRanges.EnsureCapacity(minimumSlotCount);
+	}
+	// 首次FullFlush只做容量预热，不改变VertexSpan/LiveVertexCount。
+	// RenderElement至少按4顶点作为保守下界，复杂Text/自定义Geometry不足部分仍由正常Range增长补齐。
+	public int prewarmInitialCPUVertexStorage(int minimumVertexCount)
+	{
+		if (minimumVertexCount <= 0 || mVertexSpan > 0 || mPositionDataCount > 0)
+		{
+			return mPositionECS != null ? mPositionECS.Capacity : 0;
+		}
+		int capacity = Mathf.NextPowerOfTwo(Mathf.Max(minimumVertexCount, 4));
+		ensureCPUVertexCapacity(capacity);
+		return mPositionECS != null ? mPositionECS.Capacity : 0;
+	}
 	public int getGeometryVertexStart(int slot)
 	{
 		return slot >= 0 && slot < mGeometryRanges.Count ? mGeometryRanges[slot].mVertexStart : -1;
@@ -91,9 +166,75 @@ public sealed class FastUIVertexStreamSystem
 	// 普通单Quad仍然只保留6个Index；复杂Image/TMP扩过一次后可在该容量内局部改变实际Quad数量。
 	public int getGeometryIndexCapacity(int slot) { return getGeometryVertexCapacity(slot) / 4 * 6; }
 	public int getGPUIndexCapacity() { return mGPUIndexCapacity; }
+	public IndexFormat getGPUIndexFormat() { return mGPUIndexFormat; }
+	public int getGPUIndexStride() { return mGPUIndexFormat == IndexFormat.UInt16 ? sizeof(ushort) : sizeof(int); }
 	public int getCurrentIndexCount() { return mCurrentIndexCount; }
 	public void setCurrentIndexCount(int count) { mCurrentIndexCount = count; }
-	public void setMesh(Mesh mesh) { mMesh = mesh; }
+	public FastUIVertexUploadBackend getVertexUploadBackend() { return mVertexUploadBackend; }
+	public FastUIVertexUploadBackend getIndexUploadBackend() { return mIndexUploadBackend; }
+	public string getDirectGPUIndexStatus()
+	{
+		return "Seed=" + mDirectGPUIndexSeedUploadCount +
+			"/SetData=" + mDirectGPUIndexSetDataUploadCount +
+			"/Lock=" + mDirectGPUIndexLockUploadCount +
+			"/Retry=" + mDirectGPUIndexTransientRetryCount +
+			"/Fallback=" + mDirectGPUIndexFallbackTotalCount +
+			"/LastWrite=" + mDirectGPUIndexLastWriteMode +
+			"/LastFailure=" + mDirectGPUIndexLastFailure +
+			"/Buffer=" + mDirectGPUIndexBufferCount + "x" + mDirectGPUIndexBufferStride +
+			"/Target=" + mDirectGPUIndexBufferTarget +
+			"/Usage=" + mDirectGPUIndexBufferUsageFlags +
+			"/Format=" + mGPUIndexFormat +
+			"/FormatUpgrades=" + mGPUIndexFormatUpgradeCount;
+	}
+	public int getDirtyRangeMergeGap() { return mDirtyRangeMergeGap; }
+	public void setDirtyRangeMergeGap(int gap) { mDirtyRangeMergeGap = Mathf.Max(gap, 0); }
+	public FastUIDirtyUploadMode getDirtyUploadMode() { return mDirtyUploadMode; }
+	public void setDirtyUploadMode(FastUIDirtyUploadMode mode) { mDirtyUploadMode = mode; }
+	public int getUploadCallPenaltyBytes() { return mUploadCallPenaltyBytes; }
+	public void setUploadCallPenaltyBytes(int bytes) { mUploadCallPenaltyBytes = Mathf.Max(bytes, 0); }
+	public void setVertexUploadBackend(FastUIVertexUploadBackend backend)
+	{
+		if (mVertexUploadBackend == backend)
+		{
+			return;
+		}
+		releaseDirectGPUBuffers();
+		mVertexUploadBackend = backend;
+		forceFullVertexStreams(FULL_UPLOAD_REASON_FORCE);
+	}
+	public void setIndexUploadBackend(FastUIVertexUploadBackend backend)
+	{
+		if (mIndexUploadBackend == backend)
+		{
+			return;
+		}
+		FastUIVertexUploadBackend oldBackend = mIndexUploadBackend;
+		disposeDirectGPUIndexBuffer();
+		mIndexUploadBackend = backend;
+		if (backend == FastUIVertexUploadBackend.DirectGPUBuffer)
+		{
+			mDirectGPUIndexSeedRequired = true;
+			mDirectGPUIndexTransientRetryCount = 0;
+			mDirectGPUIndexLastFailure = "RetryRequested";
+		}
+		else if (oldBackend == FastUIVertexUploadBackend.DirectGPUBuffer)
+		{
+			syncFullIndexCPUCopy();
+		}
+	}
+	public void setMesh(Mesh mesh)
+	{
+		if (mMesh == mesh)
+		{
+			return;
+		}
+		releaseDirectGPUBuffers();
+		mMesh = mesh;
+		mDirectGPUIndexSeedRequired = mIndexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer;
+		mDirectGPUIndexTransientRetryCount = 0;
+		forceFullVertexStreams(FULL_UPLOAD_REASON_FORCE);
+	}
 	// Unity Editor在PlayMode/Domain生命周期切换时可能保留FastGUI托管状态，但清空Mesh原生Buffer。
 	// 这里只在Canvas OnEnable后的首个LateUpdate调用；Player编译时整段检测被移除，不增加正式运行期开销。
 	public bool validateEditorGPUBufferState()
@@ -107,36 +248,38 @@ public sealed class FastUIVertexStreamSystem
 		{
 			return false;
 		}
+		releaseDirectGPUBuffers();
 		mGPUVertexCapacity = 0;
 		mGPUIndexCapacity = 0;
+		mGPUIndexFormatInitialized = false;
+		mGPUIndexFormat = IndexFormat.UInt16;
+		mGPUIndexFormatUpgradeCount = 0;
 		mVertexLayoutDirty = true;
-		mForceFullPositionUpload = true;
-		mForceFullColorUpload = true;
-		mForceFullUVUpload = true;
+		forceFullVertexStreams(FULL_UPLOAD_REASON_FORCE);
 		return true;
 #else
 		return false;
 #endif
 	}
+	// Canvas一旦进入TMP顶点布局后保持到Renderer销毁。
+	// IMAGE->TMP提升时需要把已有普通UV补到TMP Stream；若之后再降级并二次提升，
+	// copyBaseUVToTMPData会把已存在文字的SDF Scale/Character Mapping覆盖成普通图片默认值。
+	// 图片Shader只读取TexCoord0.xy，不受额外TMP Stream影响，因此这里使用单向提升换取稳定正确性。
 	public void setTMPVertexLayoutEnabled(bool enabled)
 	{
-		if (mTMPVertexLayoutEnabled == enabled)
+		if (!enabled || mTMPVertexLayoutEnabled)
 		{
 			return;
 		}
-		mTMPVertexLayoutEnabled = enabled;
+		mTMPVertexLayoutEnabled = true;
 		mVertexLayoutDirty = true;
-		if (enabled)
-		{
-			ensureTMPVertexCapacity(Mathf.Max(mPositionDataCount, Mathf.Max(mVertexSpan, 4)));
-			copyBaseUVToTMPData();
-		}
-		mForceFullPositionUpload = true;
-		mForceFullColorUpload = true;
-		mForceFullUVUpload = true;
+		ensureTMPVertexCapacity(Mathf.Max(mPositionDataCount, Mathf.Max(mVertexSpan, 4)));
+		copyBaseUVToTMPData();
+		forceFullVertexStreams(FULL_UPLOAD_REASON_FORCE);
 	}
 	public void dispose()
 	{
+		releaseDirectGPUBuffers();
 		mGeometryRanges.Dispose();
 		mFreeVertexRanges.Dispose();
 		mFreeSlots.Dispose();
@@ -174,6 +317,7 @@ public sealed class FastUIVertexStreamSystem
 			mIndexECS.Dispose();
 			mIndexECS = null;
 		}
+		mIndex16Staging = null;
 		mMesh = null;
 	}
 	// VertexSlot保持稳定，回收后的Slot可以复用，但不会因为RenderOrder变化重新编号。
@@ -229,6 +373,20 @@ public sealed class FastUIVertexStreamSystem
 			addSlotVertexRange(mDirtyPositionRanges, slot);
 		}
 	}
+	// Bulk PositionDelta 已经知道一整块顶点区域都会在本帧提交时保持CPU数据有效，直接记录物理Vertex Range，避免先拆成逐Slot DirtyRange再排序合并。
+	public void markPositionVertexRangeDirty(int startVertex, int vertexCount)
+	{
+		if (vertexCount <= 0 || startVertex < 0)
+		{
+			return;
+		}
+		int endVertex = Mathf.Min(startVertex + vertexCount, mVertexSpan);
+		if (endVertex <= startVertex)
+		{
+			return;
+		}
+		mDirtyPositionRanges.Add(new FastUIRangeData(startVertex, endVertex));
+	}
 
 	// 把Builder中的完整几何写入当前Slot。返回值用于上层判断是否需要重建Index布局。
 	public FastUIGeometryUpdateResult rebuildGeometrySlot(int slot, FastUIGeometryBuilder builder, Color32 color)
@@ -282,27 +440,248 @@ public sealed class FastUIVertexStreamSystem
 		return result;
 	}
 
-	// 兼容旧版单Quad调用入口。
-	// Slot尚未建立几何时允许初始化为4顶点；已经是多Quad的元素不能通过旧API截断GeometryRange。
-	public void setPositionSlot(int slot, Vector3 bottomLeft, Vector3 topLeft, Vector3 topRight, Vector3 bottomRight)
+	// 小批量Text使用直接路径，Glyph的Scale/Padding/UV已在Layout阶段预计算。
+	public FastUIGeometryUpdateResult rebuildSimpleTMPTextSlot(int slot, FastUITextSimpleGlyphData_ECSList glyphData, int glyphStart, int glyphCount,
+		float lineStartX, float baseline, bool translationOnly, Vector3 translation, Matrix4x4 geometryMatrix, Color32 color)
+	{
+		int safeGlyphCount = Mathf.Max(glyphCount, 0);
+		int vertexCount = safeGlyphCount * 4;
+		FastUIGeometryUpdateResult result = ensureGeometryRange(slot, vertexCount);
+		if (vertexCount <= 0 || glyphData == null)
+		{
+			return result;
+		}
+		if (!mTMPVertexLayoutEnabled)
+		{
+			setTMPVertexLayoutEnabled(true);
+		}
+		int vertexStart = getGeometryVertexStart(slot);
+		var positionColumn = mPositionECS.getPositionColumn();
+		var colorColumn = mColorECS.getColorColumn();
+		var uvColumn = mUVECS.getUVColumn();
+		var tmpUV0Column = mTMPUV0ECS.getUVColumn();
+		var tmpUV2Column = mTMPUV2ECS.getUVColumn();
+		var penXColumn = glyphData.getPenXColumn();
+		var leftOffsetColumn = glyphData.getLeftOffsetColumn();
+		var topOffsetColumn = glyphData.getTopOffsetColumn();
+		var rightOffsetColumn = glyphData.getRightOffsetColumn();
+		var bottomOffsetColumn = glyphData.getBottomOffsetColumn();
+		var uvLeftColumn = glyphData.getUVLeftColumn();
+		var uvBottomColumn = glyphData.getUVBottomColumn();
+		var uvRightColumn = glyphData.getUVRightColumn();
+		var uvTopColumn = glyphData.getUVTopColumn();
+		var sdfScaleColumn = glyphData.getSDFScaleColumn();
+		for (int i = 0; i < safeGlyphCount; ++i)
+		{
+			int source = glyphStart + i;
+			float penX = lineStartX + penXColumn[source];
+			float left = penX + leftOffsetColumn[source];
+			float top = baseline + topOffsetColumn[source];
+			float right = penX + rightOffsetColumn[source];
+			float bottom = baseline + bottomOffsetColumn[source];
+			Vector3 bottomLeft;
+			Vector3 topLeft;
+			Vector3 topRight;
+			Vector3 bottomRight;
+			if (translationOnly)
+			{
+				bottomLeft = new Vector3(left + translation.x, bottom + translation.y, translation.z);
+				topLeft = new Vector3(left + translation.x, top + translation.y, translation.z);
+				topRight = new Vector3(right + translation.x, top + translation.y, translation.z);
+				bottomRight = new Vector3(right + translation.x, bottom + translation.y, translation.z);
+			}
+			else
+			{
+				bottomLeft = geometryMatrix.MultiplyPoint3x4(new Vector3(left, bottom, 0.0f));
+				topLeft = geometryMatrix.MultiplyPoint3x4(new Vector3(left, top, 0.0f));
+				topRight = geometryMatrix.MultiplyPoint3x4(new Vector3(right, top, 0.0f));
+				bottomRight = geometryMatrix.MultiplyPoint3x4(new Vector3(right, bottom, 0.0f));
+			}
+			float uvLeft = uvLeftColumn[source];
+			float uvBottom = uvBottomColumn[source];
+			float uvRight = uvRightColumn[source];
+			float uvTop = uvTopColumn[source];
+			float sdfScale = sdfScaleColumn[source];
+			int target = vertexStart + i * 4;
+			positionColumn[target + 0] = bottomLeft;
+			positionColumn[target + 1] = topLeft;
+			positionColumn[target + 2] = topRight;
+			positionColumn[target + 3] = bottomRight;
+			colorColumn[target + 0] = color;
+			colorColumn[target + 1] = color;
+			colorColumn[target + 2] = color;
+			colorColumn[target + 3] = color;
+			uvColumn[target + 0] = new Vector2(uvLeft, uvBottom);
+			uvColumn[target + 1] = new Vector2(uvLeft, uvTop);
+			uvColumn[target + 2] = new Vector2(uvRight, uvTop);
+			uvColumn[target + 3] = new Vector2(uvRight, uvBottom);
+			tmpUV0Column[target + 0] = new Vector4(uvLeft, uvBottom, 0.0f, sdfScale);
+			tmpUV0Column[target + 1] = new Vector4(uvLeft, uvTop, 0.0f, sdfScale);
+			tmpUV0Column[target + 2] = new Vector4(uvRight, uvTop, 0.0f, sdfScale);
+			tmpUV0Column[target + 3] = new Vector4(uvRight, uvBottom, 0.0f, sdfScale);
+			tmpUV2Column[target + 0] = new Vector2(0.0f, 0.0f);
+			tmpUV2Column[target + 1] = new Vector2(0.0f, 1.0f);
+			tmpUV2Column[target + 2] = new Vector2(1.0f, 1.0f);
+			tmpUV2Column[target + 3] = new Vector2(1.0f, 0.0f);
+		}
+		return result;
+	}
+	public FastUIGeometryUpdateResult prepareSimpleTMPTextSlot(int slot, int glyphCount)
+	{
+		return ensureGeometryRange(slot, Mathf.Max(glyphCount, 0) * 4);
+	}
+	// Work ECS只保存Glyph Range引用；Glyph直接来自Canvas Persistent Glyph ECS。
+	// 不再存在Per-Text Glyph -> 临时Canvas Glyph的每帧搬运。
+	public void rebuildSimpleTMPTextBatch(FastUITextBatchWorkData_ECSList workECS, FastUITextSimpleGlyphData_ECSList glyphECS, int workCount)
+	{
+		if (workECS == null || glyphECS == null || workCount <= 0)
+		{
+			return;
+		}
+		if (!mTMPVertexLayoutEnabled)
+		{
+			setTMPVertexLayoutEnabled(true);
+		}
+		var slotColumn = workECS.getSlotColumn();
+		var vertexStartColumn = workECS.getVertexStartColumn();
+		var glyphStartColumn = workECS.getGlyphStartColumn();
+		var glyphCountColumn = workECS.getGlyphCountColumn();
+		var m00Column = workECS.getM00Column();
+		var m01Column = workECS.getM01Column();
+		var m03Column = workECS.getM03Column();
+		var m10Column = workECS.getM10Column();
+		var m11Column = workECS.getM11Column();
+		var m13Column = workECS.getM13Column();
+		var m20Column = workECS.getM20Column();
+		var m21Column = workECS.getM21Column();
+		var m23Column = workECS.getM23Column();
+		var workColorColumn = workECS.getColorColumn();
+		var writeUVColumn = workECS.getWriteUVColumn();
+		var writeColorColumn = workECS.getWriteColorColumn();
+		var penXColumn = glyphECS.getPenXColumn();
+		var leftOffsetColumn = glyphECS.getLeftOffsetColumn();
+		var topOffsetColumn = glyphECS.getTopOffsetColumn();
+		var rightOffsetColumn = glyphECS.getRightOffsetColumn();
+		var bottomOffsetColumn = glyphECS.getBottomOffsetColumn();
+		var uvLeftColumn = glyphECS.getUVLeftColumn();
+		var uvBottomColumn = glyphECS.getUVBottomColumn();
+		var uvRightColumn = glyphECS.getUVRightColumn();
+		var uvTopColumn = glyphECS.getUVTopColumn();
+		var sdfScaleColumn = glyphECS.getSDFScaleColumn();
+		var positionColumn = mPositionECS.getPositionColumn();
+		var colorColumn = mColorECS.getColorColumn();
+		var uvColumn = mUVECS.getUVColumn();
+		var tmpUV0Column = mTMPUV0ECS.getUVColumn();
+		var tmpUV2Column = mTMPUV2ECS.getUVColumn();
+		int safeWorkCount = Mathf.Min(workCount, workECS.Count);
+		for (int workIndex = 0; workIndex < safeWorkCount; ++workIndex)
+		{
+			int slot = slotColumn[workIndex];
+			int vertexStart = vertexStartColumn[workIndex];
+			int glyphStart = glyphStartColumn[workIndex];
+			int glyphCount = glyphCountColumn[workIndex];
+			float m00 = m00Column[workIndex];
+			float m01 = m01Column[workIndex];
+			float m03 = m03Column[workIndex];
+			float m10 = m10Column[workIndex];
+			float m11 = m11Column[workIndex];
+			float m13 = m13Column[workIndex];
+			float m20 = m20Column[workIndex];
+			float m21 = m21Column[workIndex];
+			float m23 = m23Column[workIndex];
+			Color32 color = workColorColumn[workIndex];
+			bool writeUV = writeUVColumn[workIndex] != 0;
+			bool writeColor = writeColorColumn[workIndex] != 0;
+			for (int glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex)
+			{
+				int source = glyphStart + glyphIndex;
+				int target = vertexStart + glyphIndex * 4;
+				float penX = penXColumn[source];
+				float left = penX + leftOffsetColumn[source];
+				float top = topOffsetColumn[source];
+				float right = penX + rightOffsetColumn[source];
+				float bottom = bottomOffsetColumn[source];
+				float xLeft0 = left * m00;
+				float xRight0 = right * m00;
+				float yBottom0 = bottom * m01;
+				float yTop0 = top * m01;
+				float xLeft1 = left * m10;
+				float xRight1 = right * m10;
+				float yBottom1 = bottom * m11;
+				float yTop1 = top * m11;
+				float xLeft2 = left * m20;
+				float xRight2 = right * m20;
+				float yBottom2 = bottom * m21;
+				float yTop2 = top * m21;
+				positionColumn[target + 0] = new Vector3(xLeft0 + yBottom0 + m03, xLeft1 + yBottom1 + m13, xLeft2 + yBottom2 + m23);
+				positionColumn[target + 1] = new Vector3(xLeft0 + yTop0 + m03, xLeft1 + yTop1 + m13, xLeft2 + yTop2 + m23);
+				positionColumn[target + 2] = new Vector3(xRight0 + yTop0 + m03, xRight1 + yTop1 + m13, xRight2 + yTop2 + m23);
+				positionColumn[target + 3] = new Vector3(xRight0 + yBottom0 + m03, xRight1 + yBottom1 + m13, xRight2 + yBottom2 + m23);
+				if (writeColor)
+				{
+					colorColumn[target + 0] = color;
+					colorColumn[target + 1] = color;
+					colorColumn[target + 2] = color;
+					colorColumn[target + 3] = color;
+				}
+				if (writeUV)
+				{
+					float uvLeft = uvLeftColumn[source];
+					float uvBottom = uvBottomColumn[source];
+					float uvRight = uvRightColumn[source];
+					float uvTop = uvTopColumn[source];
+					float sdfScale = sdfScaleColumn[source];
+					uvColumn[target + 0] = new Vector2(uvLeft, uvBottom);
+					uvColumn[target + 1] = new Vector2(uvLeft, uvTop);
+					uvColumn[target + 2] = new Vector2(uvRight, uvTop);
+					uvColumn[target + 3] = new Vector2(uvRight, uvBottom);
+					tmpUV0Column[target + 0] = new Vector4(uvLeft, uvBottom, 0.0f, sdfScale);
+					tmpUV0Column[target + 1] = new Vector4(uvLeft, uvTop, 0.0f, sdfScale);
+					tmpUV0Column[target + 2] = new Vector4(uvRight, uvTop, 0.0f, sdfScale);
+					tmpUV0Column[target + 3] = new Vector4(uvRight, uvBottom, 0.0f, sdfScale);
+					tmpUV2Column[target + 0] = new Vector2(0.0f, 0.0f);
+					tmpUV2Column[target + 1] = new Vector2(0.0f, 1.0f);
+					tmpUV2Column[target + 2] = new Vector2(1.0f, 1.0f);
+					tmpUV2Column[target + 3] = new Vector2(1.0f, 0.0f);
+				}
+			}
+			if (writeUV)
+			{
+				addSlotVertexRange(mDirtyUVRanges, slot);
+			}
+			if (writeColor)
+			{
+				addSlotVertexRange(mDirtyColorRanges, slot);
+			}
+		}
+	}
+
+	// SimpleQuad专用Position路径。首次创建时可直接从0顶点建立4顶点Range，避免先走GeometryBuilder再回写SOA。
+	public FastUIGeometryUpdateResult rebuildSimpleQuadPositionSlot(int slot, Vector3 bottomLeft, Vector3 topLeft, Vector3 topRight, Vector3 bottomRight)
 	{
 		if (slot < 0)
 		{
-			return;
+			return default;
 		}
 		ensureGeometrySlotRecord(slot);
 		int currentVertexCount = getGeometryVertexCount(slot);
 		if (currentVertexCount != 0 && currentVertexCount != 4)
 		{
-			return;
+			return new FastUIGeometryUpdateResult(getGeometryVertexStart(slot), currentVertexCount, false, false, false);
 		}
-		ensureGeometryRange(slot, 4);
-		int vertexStart = getGeometryVertexStart(slot);
+		FastUIGeometryUpdateResult result = ensureGeometryRange(slot, 4);
+		int vertexStart = result.mVertexStart;
 		var positionColumn = mPositionECS.getPositionColumn();
 		positionColumn[vertexStart + 0] = bottomLeft;
 		positionColumn[vertexStart + 1] = topLeft;
 		positionColumn[vertexStart + 2] = topRight;
 		positionColumn[vertexStart + 3] = bottomRight;
+		return result;
+	}
+	// 兼容旧版单Quad调用入口。
+	public void setPositionSlot(int slot, Vector3 bottomLeft, Vector3 topLeft, Vector3 topRight, Vector3 bottomRight)
+	{
+		rebuildSimpleQuadPositionSlot(slot, bottomLeft, topLeft, topRight, bottomRight);
 	}
 	public void setColorSlot(int slot, Color32 color)
 	{
@@ -382,8 +761,51 @@ public sealed class FastUIVertexStreamSystem
 			}
 		}
 	}
+	public int offsetPositionSlotRanges(FastUIRangeData_ECSList slotRanges, int rangeCount, Vector3 canvasDelta, out int dirtyVertexStart, out int dirtyVertexEnd)
+	{
+		dirtyVertexStart = int.MaxValue;
+		dirtyVertexEnd = -1;
+		if (slotRanges == null || rangeCount <= 0 || mPositionECS == null || canvasDelta == Vector3.zero)
+		{
+			return 0;
+		}
+		int count = Mathf.Min(rangeCount, slotRanges.Count);
+		if (count <= 0)
+		{
+			return 0;
+		}
+		var rangeStarts = slotRanges.getStartColumn();
+		var rangeEnds = slotRanges.getEndColumn();
+		var vertexStarts = mGeometryRanges.getVertexStartColumn();
+		var vertexCounts = mGeometryRanges.getVertexCountColumn();
+		var positions = mPositionECS.getPositionColumn();
+		int geometryCount = mGeometryRanges.Count;
+		int changedVertexCount = 0;
+		for (int rangeIndex = 0; rangeIndex < count; ++rangeIndex)
+		{
+			int startSlot = Mathf.Clamp(rangeStarts[rangeIndex], 0, geometryCount);
+			int endSlot = Mathf.Clamp(rangeEnds[rangeIndex], startSlot, geometryCount);
+			for (int slot = startSlot; slot < endSlot; ++slot)
+			{
+				int vertexStart = vertexStarts[slot];
+				int vertexCount = vertexCounts[slot];
+				if (vertexStart < 0 || vertexCount <= 0)
+				{
+					continue;
+				}
+				dirtyVertexStart = Mathf.Min(dirtyVertexStart, vertexStart);
+				dirtyVertexEnd = Mathf.Max(dirtyVertexEnd, vertexStart + vertexCount);
+				changedVertexCount += vertexCount;
+				for (int vertex = 0; vertex < vertexCount; ++vertex)
+				{
+					positions[vertexStart + vertex] += canvasDelta;
+				}
+			}
+		}
+		return changedVertexCount;
+	}
 
-	// PackedQueue批量应用PositionDelta。小规模继续Direct Column，大规模使用EasyECS 1.3.0 BurstView并行原地更新。
+	// PackedQueue批量应用PositionDelta。小规模继续Direct Column，大规模使用EasyECS BurstView并行原地更新。
 	public void applyPositionDeltaQueue(FastUIPositionDeltaData_ECSList deltaECS, int deltaCount)
 	{
 		if (deltaECS == null || deltaCount <= 0 || mPositionECS == null)
@@ -487,6 +909,7 @@ public sealed class FastUIVertexStreamSystem
 		{
 			mGPUVertexCapacity = requiredVertexCapacity;
 		}
+		releaseDirectGPUBuffers();
 		if (mTMPVertexLayoutEnabled)
 		{
 			ensureTMPVertexCapacity(Mathf.Max(mPositionDataCount, mGPUVertexCapacity));
@@ -497,9 +920,7 @@ public sealed class FastUIVertexStreamSystem
 			mMesh.SetVertexBufferParams(mGPUVertexCapacity, FastUIVertex.IMAGE_VERTEX_LAYOUT);
 		}
 		mMesh.bounds = FastUIMeshUtility.HUGE_BOUNDS;
-		mForceFullPositionUpload = true;
-		mForceFullColorUpload = true;
-		mForceFullUVUpload = true;
+		forceFullVertexStreams(capacityChanged ? FULL_UPLOAD_REASON_BUFFER_RESIZE : FULL_UPLOAD_REASON_FORCE);
 		mVertexLayoutDirty = false;
 		if (capacityChanged)
 		{
@@ -508,11 +929,17 @@ public sealed class FastUIVertexStreamSystem
 	}
 
 	// 仅上传本帧实际Dirty的Position/Color/UV顶点区间，未变化Stream不会产生Mesh API调用。
+	// DirectGPUBuffer会持续缓存GraphicsBuffer wrapper；只有已知会重建Mesh GPU Buffer的操作才主动失效缓存。
 	public void uploadDirtyVertexStreams(ref FastUIFrameStats stats)
 	{
 		uploadPositionStream(ref stats);
 		uploadColorStream(ref stats);
 		uploadUVStream(ref stats);
+		if (mDirectGPUVertexFallbackSyncPending)
+		{
+			syncFullVertexCPUCopyAfterDirectFallback(ref stats);
+			mDirectGPUVertexFallbackSyncPending = false;
+		}
 	}
 
 	public void clearDirtyVertexRanges()
@@ -525,32 +952,59 @@ public sealed class FastUIVertexStreamSystem
 
 	private void uploadPositionStream(ref FastUIFrameStats stats)
 	{
-		int mergedCount = buildMergedRanges(mDirtyPositionRanges, ref stats);
-		if (!mForceFullPositionUpload && mergedCount == 0)
+		int dirtyCount = mDirtyPositionRanges.Count;
+		int mergedCount = buildMergedRanges(mDirtyPositionRanges, POSITION_BYTES_PER_VERTEX, 1, ref stats, out int mergedVertexCount, out int gapMergeCount, out int gapExtraVertexCount);
+		stats.mPositionDirtyRangeCount += dirtyCount;
+		stats.mPositionMergedUploadRangeCount += mergedCount;
+		stats.mPositionMergedVertexCount += mergedVertexCount;
+		stats.mPositionGapMergeCount += gapMergeCount;
+		stats.mPositionGapExtraVertexCount += gapExtraVertexCount;
+		FastUIDirtyUploadChoice choice = chooseDirtyUploadChoice(mForceFullPositionUpload, mergedCount, mergedVertexCount, POSITION_BYTES_PER_VERTEX, 1);
+		if (choice == FastUIDirtyUploadChoice.None)
 		{
 			return;
 		}
 		if (!FastUIPositionData_ECSList.IsUnsafeBackend)
 		{
-			Debug.LogError("[FastUI] Position直接上传要求EasyECS Unsafe Backend,当前:" + FastUIPositionData_ECSList.BackendName + ",Reason:" +
-				FastUIPositionData_ECSList.BackendReason);
+			Debug.LogError("[FastUI] Position直接上传要求EasyECS Unsafe Backend,当前:" + FastUIPositionData_ECSList.BackendName + ",Reason:" + FastUIPositionData_ECSList.BackendReason);
 			mForceFullPositionUpload = false;
+			mForceFullPositionReason = FULL_UPLOAD_REASON_NONE;
 			mDirtyPositionRanges.Clear();
 			return;
 		}
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		using (UPLOAD_POSITION_MARKER.Auto())
 		{
-			if (mForceFullPositionUpload || mergedCount > FastUIMeshUtility.MAX_PARTIAL_UPLOAD_RANGE)
+			if (choice == FastUIDirtyUploadChoice.Full)
 			{
 				int vertexCount = mVertexSpan;
 				if (vertexCount > 0)
 				{
-					uploadPositionRangeDirect(0, vertexCount);
+					uploadPositionRangeDirect(0, vertexCount, ref stats);
 					++stats.mPositionUploadCallCount;
 					stats.mUploadedPositionCount += vertexCount;
 					++stats.mFullUploadCount;
+					if (mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost && !mForceFullPositionUpload)
+					{
+						++stats.mPositionAdaptiveFullCount;
+						++stats.mPositionFullUploadCount;
+					}
+					else
+					{
+						recordPositionFullUpload(mForceFullPositionUpload, mForceFullPositionReason, ref stats);
+					}
 				}
+			}
+			else if (choice == FastUIDirtyUploadChoice.Envelope)
+			{
+				getMergedEnvelope(mergedCount, out int startVertex, out int vertexCount);
+				if (vertexCount > 0)
+				{
+					uploadPositionRangeDirect(startVertex, vertexCount, ref stats);
+					++stats.mPositionUploadCallCount;
+					stats.mUploadedPositionCount += vertexCount;
+				}
+				++stats.mPositionAdaptiveEnvelopeCount;
 			}
 			else
 			{
@@ -559,14 +1013,18 @@ public sealed class FastUIVertexStreamSystem
 				for (int i = 0; i < mergedCount; ++i)
 				{
 					int startVertex = rangeStarts[i];
-					int vertexCount = rangeEnds[i] - rangeStarts[i];
+					int vertexCount = rangeEnds[i] - startVertex;
 					if (vertexCount <= 0)
 					{
 						continue;
 					}
-					uploadPositionRangeDirect(startVertex, vertexCount);
+					uploadPositionRangeDirect(startVertex, vertexCount, ref stats);
 					++stats.mPositionUploadCallCount;
 					stats.mUploadedPositionCount += vertexCount;
+				}
+				if (mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost)
+				{
+					++stats.mPositionAdaptivePartialCount;
 				}
 			}
 		}
@@ -574,9 +1032,10 @@ public sealed class FastUIVertexStreamSystem
 		stats.mPositionUploadCPUTimeMS += cost;
 		stats.mUploadCPUTimeMS += cost;
 		mForceFullPositionUpload = false;
+		mForceFullPositionReason = FULL_UPLOAD_REASON_NONE;
 		mDirtyPositionRanges.Clear();
 	}
-	private void uploadPositionRangeDirect(int startVertex, int vertexCount)
+	private void uploadPositionRangeDirect(int startVertex, int vertexCount, ref FastUIFrameStats stats)
 	{
 		if (vertexCount <= 0 || mPositionECS == null || startVertex < 0 || startVertex + vertexCount > mPositionDataCount)
 		{
@@ -585,243 +1044,830 @@ public sealed class FastUIVertexStreamSystem
 		var positionColumn = mPositionECS.getPositionColumn();
 		ref Vector3 firstPosition = ref positionColumn[startVertex];
 		NativeArray<Vector3> positionView = FastUINativeArrayBridge.createView(ref firstPosition, vertexCount);
-		mMesh.SetVertexBufferData(
-			positionView,
-			0,
-			startVertex,
-			vertexCount,
-			FastUIVertex.POSITION_STREAM,
-			MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
-		);
+		uploadVertexStreamData(positionView, startVertex, vertexCount, FastUIVertex.POSITION_STREAM, ref stats);
 	}
 	private void uploadColorStream(ref FastUIFrameStats stats)
 	{
-		int mergedCount = buildMergedRanges(mDirtyColorRanges, ref stats);
-		if (!mForceFullColorUpload && mergedCount == 0)
+		int dirtyCount = mDirtyColorRanges.Count;
+		int mergedCount = buildMergedRanges(mDirtyColorRanges, COLOR_BYTES_PER_VERTEX, 1, ref stats, out int mergedVertexCount, out int gapMergeCount, out int gapExtraVertexCount);
+		stats.mColorDirtyRangeCount += dirtyCount;
+		stats.mColorMergedUploadRangeCount += mergedCount;
+		stats.mColorMergedVertexCount += mergedVertexCount;
+		stats.mColorGapMergeCount += gapMergeCount;
+		stats.mColorGapExtraVertexCount += gapExtraVertexCount;
+		FastUIDirtyUploadChoice choice = chooseDirtyUploadChoice(mForceFullColorUpload, mergedCount, mergedVertexCount, COLOR_BYTES_PER_VERTEX, 1);
+		if (choice == FastUIDirtyUploadChoice.None)
 		{
 			return;
 		}
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		using (UPLOAD_COLOR_MARKER.Auto())
 		{
-			uploadColorStreamDirect(
-				mForceFullColorUpload,
-				mergedCount,
-				ref stats.mColorUploadCallCount,
-				ref stats.mUploadedColorCount,
-				ref stats.mFullUploadCount
-			);
+			if (choice == FastUIDirtyUploadChoice.Full)
+			{
+				uploadColorRangeDirect(0, mVertexSpan, ref stats);
+				++stats.mColorUploadCallCount;
+				stats.mUploadedColorCount += mVertexSpan;
+				++stats.mFullUploadCount;
+				if (mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost && !mForceFullColorUpload)
+				{
+					++stats.mColorAdaptiveFullCount;
+					++stats.mColorFullUploadCount;
+				}
+				else
+				{
+					recordColorFullUpload(mForceFullColorUpload, mForceFullColorReason, ref stats);
+				}
+			}
+			else if (choice == FastUIDirtyUploadChoice.Envelope)
+			{
+				getMergedEnvelope(mergedCount, out int startVertex, out int vertexCount);
+				uploadColorRangeDirect(startVertex, vertexCount, ref stats);
+				++stats.mColorUploadCallCount;
+				stats.mUploadedColorCount += vertexCount;
+				++stats.mColorAdaptiveEnvelopeCount;
+			}
+			else
+			{
+				var starts = mMergedRanges.getStartColumn();
+				var ends = mMergedRanges.getEndColumn();
+				for (int i = 0; i < mergedCount; ++i)
+				{
+					int startVertex = starts[i];
+					int vertexCount = ends[i] - startVertex;
+					if (vertexCount <= 0)
+					{
+						continue;
+					}
+					uploadColorRangeDirect(startVertex, vertexCount, ref stats);
+					++stats.mColorUploadCallCount;
+					stats.mUploadedColorCount += vertexCount;
+				}
+				if (mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost)
+				{
+					++stats.mColorAdaptivePartialCount;
+				}
+			}
 		}
 		double cost = (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		stats.mColorUploadCPUTimeMS += cost;
 		stats.mUploadCPUTimeMS += cost;
 		mForceFullColorUpload = false;
+		mForceFullColorReason = FULL_UPLOAD_REASON_NONE;
 		mDirtyColorRanges.Clear();
 	}
 	private void uploadUVStream(ref FastUIFrameStats stats)
 	{
-		int mergedCount = buildMergedRanges(mDirtyUVRanges, ref stats);
-		if (!mForceFullUVUpload && mergedCount == 0)
+		int dirtyCount = mDirtyUVRanges.Count;
+		int bytesPerVertex = mTMPVertexLayoutEnabled ? TMP_UV_BYTES_PER_VERTEX : IMAGE_UV_BYTES_PER_VERTEX;
+		int callsPerRange = mTMPVertexLayoutEnabled ? 2 : 1;
+		int mergedCount = buildMergedRanges(mDirtyUVRanges, bytesPerVertex, callsPerRange, ref stats, out int mergedVertexCount, out int gapMergeCount, out int gapExtraVertexCount);
+		stats.mUVDirtyRangeCount += dirtyCount;
+		stats.mUVMergedUploadRangeCount += mergedCount;
+		stats.mUVMergedVertexCount += mergedVertexCount;
+		stats.mUVGapMergeCount += gapMergeCount;
+		stats.mUVGapExtraVertexCount += gapExtraVertexCount;
+		FastUIDirtyUploadChoice choice = chooseDirtyUploadChoice(mForceFullUVUpload, mergedCount, mergedVertexCount, bytesPerVertex, callsPerRange);
+		if (choice == FastUIDirtyUploadChoice.None)
 		{
 			return;
 		}
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		using (UPLOAD_UV_MARKER.Auto())
 		{
-			uploadUVStreamDirect(mForceFullUVUpload, mergedCount, ref stats.mUVUploadCallCount, ref stats.mUploadedUVCount, ref stats.mFullUploadCount);
+			if (choice == FastUIDirtyUploadChoice.Full)
+			{
+				uploadUVRangeDirect(0, mVertexSpan, ref stats);
+				stats.mUVUploadCallCount += callsPerRange;
+				stats.mUploadedUVCount += mVertexSpan;
+				++stats.mFullUploadCount;
+				if (mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost && !mForceFullUVUpload)
+				{
+					++stats.mUVAdaptiveFullCount;
+					++stats.mUVFullUploadCount;
+				}
+				else
+				{
+					recordUVFullUpload(mForceFullUVUpload, mForceFullUVReason, ref stats);
+				}
+			}
+			else if (choice == FastUIDirtyUploadChoice.Envelope)
+			{
+				getMergedEnvelope(mergedCount, out int startVertex, out int vertexCount);
+				uploadUVRangeDirect(startVertex, vertexCount, ref stats);
+				stats.mUVUploadCallCount += callsPerRange;
+				stats.mUploadedUVCount += vertexCount;
+				++stats.mUVAdaptiveEnvelopeCount;
+			}
+			else
+			{
+				var starts = mMergedRanges.getStartColumn();
+				var ends = mMergedRanges.getEndColumn();
+				for (int i = 0; i < mergedCount; ++i)
+				{
+					int startVertex = starts[i];
+					int vertexCount = ends[i] - startVertex;
+					if (vertexCount <= 0)
+					{
+						continue;
+					}
+					uploadUVRangeDirect(startVertex, vertexCount, ref stats);
+					stats.mUVUploadCallCount += callsPerRange;
+					stats.mUploadedUVCount += vertexCount;
+				}
+				if (mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost)
+				{
+					++stats.mUVAdaptivePartialCount;
+				}
+			}
 		}
 		double cost = (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		stats.mUVUploadCPUTimeMS += cost;
 		stats.mUploadCPUTimeMS += cost;
 		mForceFullUVUpload = false;
+		mForceFullUVReason = FULL_UPLOAD_REASON_NONE;
 		mDirtyUVRanges.Clear();
 	}
 
-	private void uploadColorStreamDirect(bool forceFull, int mergedCount, ref int uploadCallCount, ref int uploadedCount, ref int fullUploadCount)
+	private void uploadColorRangeDirect(int startVertex, int vertexCount, ref FastUIFrameStats stats)
 	{
-		if (mColorECS == null || mColorDataCount <= 0)
+		if (vertexCount <= 0 || mColorECS == null || startVertex < 0 || startVertex + vertexCount > mColorDataCount)
 		{
 			return;
 		}
 		var colorColumn = mColorECS.getColorColumn();
-		if (forceFull || mergedCount > FastUIMeshUtility.MAX_PARTIAL_UPLOAD_RANGE)
-		{
-			int vertexCount = mVertexSpan;
-			if (vertexCount <= 0)
-			{
-				return;
-			}
-			ref Color32 first = ref colorColumn[0];
-			NativeArray<Color32> view = FastUINativeArrayBridge.createView(ref first, vertexCount);
-			mMesh.SetVertexBufferData(
-				view,
-				0,
-				0,
-				vertexCount,
-				FastUIVertex.COLOR_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
-			);
-			++uploadCallCount;
-			uploadedCount += vertexCount;
-			++fullUploadCount;
-			return;
-		}
-		var rangeStarts = mMergedRanges.getStartColumn();
-		var rangeEnds = mMergedRanges.getEndColumn();
-		for (int i = 0; i < mergedCount; ++i)
-		{
-			int startVertex = rangeStarts[i];
-			int vertexCount = rangeEnds[i] - rangeStarts[i];
-			if (vertexCount <= 0)
-			{
-				continue;
-			}
-			ref Color32 first = ref colorColumn[startVertex];
-			NativeArray<Color32> view = FastUINativeArrayBridge.createView(ref first, vertexCount);
-			mMesh.SetVertexBufferData(
-				view,
-				0,
-				startVertex,
-				vertexCount,
-				FastUIVertex.COLOR_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
-			);
-			++uploadCallCount;
-			uploadedCount += vertexCount;
-		}
+		ref Color32 first = ref colorColumn[startVertex];
+		NativeArray<Color32> view = FastUINativeArrayBridge.createView(ref first, vertexCount);
+		uploadVertexStreamData(view, startVertex, vertexCount, FastUIVertex.COLOR_STREAM, ref stats);
 	}
-	private void uploadUVStreamDirect(bool forceFull, int mergedCount, ref int uploadCallCount, ref int uploadedCount, ref int fullUploadCount)
+	private void uploadUVRangeDirect(int startVertex, int vertexCount, ref FastUIFrameStats stats)
 	{
-		if (mUVECS == null || mUVDataCount <= 0)
+		if (vertexCount <= 0 || startVertex < 0 || startVertex + vertexCount > mUVDataCount)
 		{
 			return;
 		}
 		if (mTMPVertexLayoutEnabled)
 		{
-			uploadTMPUVStreamDirect(forceFull, mergedCount, ref uploadCallCount, ref uploadedCount, ref fullUploadCount);
+			if (mTMPUV0ECS == null || mTMPUV2ECS == null)
+			{
+				return;
+			}
+			var uv0Column = mTMPUV0ECS.getUVColumn();
+			var uv2Column = mTMPUV2ECS.getUVColumn();
+			ref Vector4 firstUV0 = ref uv0Column[startVertex];
+			NativeArray<Vector4> uv0View = FastUINativeArrayBridge.createView(ref firstUV0, vertexCount);
+			uploadVertexStreamData(uv0View, startVertex, vertexCount, FastUIVertex.UV_STREAM, ref stats);
+			ref Vector2 firstUV2 = ref uv2Column[startVertex];
+			NativeArray<Vector2> uv2View = FastUINativeArrayBridge.createView(ref firstUV2, vertexCount);
+			uploadVertexStreamData(uv2View, startVertex, vertexCount, FastUIVertex.TMP_UV2_STREAM, ref stats);
+			return;
+		}
+		if (mUVECS == null)
+		{
 			return;
 		}
 		var uvColumn = mUVECS.getUVColumn();
-		if (forceFull || mergedCount > FastUIMeshUtility.MAX_PARTIAL_UPLOAD_RANGE)
-		{
-			int vertexCount = mVertexSpan;
-			if (vertexCount <= 0)
-			{
-				return;
-			}
-			ref Vector2 first = ref uvColumn[0];
-			NativeArray<Vector2> view = FastUINativeArrayBridge.createView(ref first, vertexCount);
-			mMesh.SetVertexBufferData(view, 0, 0, vertexCount, FastUIVertex.UV_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-			++uploadCallCount;
-			uploadedCount += vertexCount;
-			++fullUploadCount;
-			return;
-		}
-		var rangeStarts = mMergedRanges.getStartColumn();
-		var rangeEnds = mMergedRanges.getEndColumn();
-		for (int i = 0; i < mergedCount; ++i)
-		{
-			int startVertex = rangeStarts[i];
-			int vertexCount = rangeEnds[i] - rangeStarts[i];
-			if (vertexCount <= 0)
-			{
-				continue;
-			}
-			ref Vector2 first = ref uvColumn[startVertex];
-			NativeArray<Vector2> view = FastUINativeArrayBridge.createView(ref first, vertexCount);
-			mMesh.SetVertexBufferData(view, 0, startVertex, vertexCount, FastUIVertex.UV_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-			++uploadCallCount;
-			uploadedCount += vertexCount;
-		}
-	}
-	private void uploadTMPUVStreamDirect(bool forceFull, int mergedCount, ref int uploadCallCount, ref int uploadedCount, ref int fullUploadCount)
-	{
-		if (mTMPUV0ECS == null || mTMPUV2ECS == null)
-		{
-			return;
-		}
-		var uv0Column = mTMPUV0ECS.getUVColumn();
-		var uv2Column = mTMPUV2ECS.getUVColumn();
-		if (forceFull || mergedCount > FastUIMeshUtility.MAX_PARTIAL_UPLOAD_RANGE)
-		{
-			int vertexCount = mVertexSpan;
-			if (vertexCount <= 0)
-			{
-				return;
-			}
-			ref Vector4 firstUV0 = ref uv0Column[0];
-			NativeArray<Vector4> uv0View = FastUINativeArrayBridge.createView(ref firstUV0, vertexCount);
-			mMesh.SetVertexBufferData(uv0View, 0, 0, vertexCount, FastUIVertex.UV_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-			ref Vector2 firstUV2 = ref uv2Column[0];
-			NativeArray<Vector2> uv2View = FastUINativeArrayBridge.createView(ref firstUV2, vertexCount);
-			mMesh.SetVertexBufferData(uv2View, 0, 0, vertexCount, FastUIVertex.TMP_UV2_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-			uploadCallCount += 2;
-			uploadedCount += vertexCount;
-			++fullUploadCount;
-			return;
-		}
-		var rangeStarts = mMergedRanges.getStartColumn();
-		var rangeEnds = mMergedRanges.getEndColumn();
-		for (int i = 0; i < mergedCount; ++i)
-		{
-			int startVertex = rangeStarts[i];
-			int vertexCount = rangeEnds[i] - rangeStarts[i];
-			if (vertexCount <= 0)
-			{
-				continue;
-			}
-			ref Vector4 firstUV0 = ref uv0Column[startVertex];
-			NativeArray<Vector4> uv0View = FastUINativeArrayBridge.createView(ref firstUV0, vertexCount);
-			mMesh.SetVertexBufferData(uv0View, 0, startVertex, vertexCount, FastUIVertex.UV_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-			ref Vector2 firstUV2 = ref uv2Column[startVertex];
-			NativeArray<Vector2> uv2View = FastUINativeArrayBridge.createView(ref firstUV2, vertexCount);
-			mMesh.SetVertexBufferData(uv2View, 0, startVertex, vertexCount, FastUIVertex.TMP_UV2_STREAM,
-				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
-			uploadCallCount += 2;
-			uploadedCount += vertexCount;
-		}
+		ref Vector2 first = ref uvColumn[startVertex];
+		NativeArray<Vector2> view = FastUINativeArrayBridge.createView(ref first, vertexCount);
+		uploadVertexStreamData(view, startVertex, vertexCount, FastUIVertex.UV_STREAM, ref stats);
 	}
 
-	public void uploadIndexRangeDirect(int sourceStart, int destinationStart, int indexCount)
+
+
+
+	private void uploadVertexStreamData<T>(NativeArray<T> view, int startVertex, int vertexCount, int stream, ref FastUIFrameStats stats) where T : struct
+	{
+		if (mVertexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer)
+		{
+			try
+			{
+				GraphicsBuffer buffer = getDirectGPUVertexBuffer(stream, ref stats);
+				if (buffer != null && buffer.IsValid())
+				{
+					buffer.SetData(view, 0, startVertex, vertexCount);
+					++stats.mDirectGPUVertexUploadCallCount;
+					return;
+				}
+			}
+			catch (System.Exception)
+			{
+				releaseDirectGPUVertexBuffers();
+			}
+			++stats.mDirectGPUBufferFallbackCount;
+		}
+		mMesh.SetVertexBufferData(
+			view,
+			0,
+			startVertex,
+			vertexCount,
+			stream,
+			MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
+		);
+		++stats.mMeshVertexUploadCallCount;
+		if (mVertexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer)
+		{
+			// Direct Vertex在当前平台/当前Mesh不可用时稳定降级到MeshCPUCopy。
+			// 不按场景、顶点数量或Dirty规模反复切换；本帧结束前完整同步一次CPU Mesh副本，确保此前Direct写入不会留下分叉状态。
+			releaseDirectGPUVertexBuffers();
+			mVertexUploadBackend = FastUIVertexUploadBackend.MeshCPUCopy;
+			mDirectGPUVertexFallbackSyncPending = true;
+		}
+	}
+	private void syncFullVertexCPUCopyAfterDirectFallback(ref FastUIFrameStats stats)
+	{
+		int vertexCount = mVertexSpan;
+		if (vertexCount <= 0)
+		{
+			return;
+		}
+		uploadPositionRangeDirect(0, vertexCount, ref stats);
+		++stats.mPositionUploadCallCount;
+		stats.mUploadedPositionCount += vertexCount;
+		uploadColorRangeDirect(0, vertexCount, ref stats);
+		++stats.mColorUploadCallCount;
+		stats.mUploadedColorCount += vertexCount;
+		uploadUVRangeDirect(0, vertexCount, ref stats);
+		stats.mUVUploadCallCount += mTMPVertexLayoutEnabled ? 2 : 1;
+		stats.mUploadedUVCount += vertexCount;
+	}
+	private GraphicsBuffer getDirectGPUVertexBuffer(int stream, ref FastUIFrameStats stats)
+	{
+		GraphicsBuffer buffer = getCachedDirectGPUVertexBuffer(stream);
+		if (buffer != null && buffer.IsValid())
+		{
+			++stats.mDirectGPUBufferCacheHitCount;
+			return buffer;
+		}
+		disposeDirectGPUVertexBuffer(stream);
+		if (mMesh == null || stream < 0 || stream >= mMesh.vertexBufferCount)
+		{
+			return null;
+		}
+		buffer = mMesh.GetVertexBuffer(stream);
+		setCachedDirectGPUVertexBuffer(stream, buffer);
+		++stats.mDirectGPUBufferAcquireCount;
+		return buffer;
+	}
+	private GraphicsBuffer getCachedDirectGPUVertexBuffer(int stream)
+	{
+		if (stream == FastUIVertex.POSITION_STREAM)
+		{
+			return mPositionGPUBuffer;
+		}
+		if (stream == FastUIVertex.COLOR_STREAM)
+		{
+			return mColorGPUBuffer;
+		}
+		if (stream == FastUIVertex.UV_STREAM)
+		{
+			return mUV0GPUBuffer;
+		}
+		if (stream == FastUIVertex.TMP_UV2_STREAM)
+		{
+			return mUV2GPUBuffer;
+		}
+		return null;
+	}
+	private void setCachedDirectGPUVertexBuffer(int stream, GraphicsBuffer buffer)
+	{
+		if (stream == FastUIVertex.POSITION_STREAM)
+		{
+			mPositionGPUBuffer = buffer;
+		}
+		else if (stream == FastUIVertex.COLOR_STREAM)
+		{
+			mColorGPUBuffer = buffer;
+		}
+		else if (stream == FastUIVertex.UV_STREAM)
+		{
+			mUV0GPUBuffer = buffer;
+		}
+		else if (stream == FastUIVertex.TMP_UV2_STREAM)
+		{
+			mUV2GPUBuffer = buffer;
+		}
+	}
+	private void disposeDirectGPUVertexBuffer(int stream)
+	{
+		GraphicsBuffer buffer = getCachedDirectGPUVertexBuffer(stream);
+		if (buffer != null)
+		{
+			buffer.Dispose();
+		}
+		setCachedDirectGPUVertexBuffer(stream, null);
+	}
+	private GraphicsBuffer getDirectGPUIndexBuffer(ref FastUIFrameStats stats)
+	{
+		if (mIndexGPUBuffer != null && mIndexGPUBuffer.IsValid())
+		{
+			++stats.mDirectGPUIndexBufferCacheHitCount;
+			captureDirectGPUIndexBufferState(mIndexGPUBuffer);
+			return mIndexGPUBuffer;
+		}
+		disposeDirectGPUIndexBuffer();
+		if (mMesh == null || mGPUIndexCapacity <= 0)
+		{
+			return null;
+		}
+		mIndexGPUBuffer = mMesh.GetIndexBuffer();
+		++stats.mDirectGPUIndexBufferAcquireCount;
+		captureDirectGPUIndexBufferState(mIndexGPUBuffer);
+		return mIndexGPUBuffer;
+	}
+	private void captureDirectGPUIndexBufferState(GraphicsBuffer buffer)
+	{
+		if (buffer == null)
+		{
+			mDirectGPUIndexBufferCount = 0;
+			mDirectGPUIndexBufferStride = 0;
+			mDirectGPUIndexBufferTarget = default;
+			mDirectGPUIndexBufferUsageFlags = default;
+			return;
+		}
+		mDirectGPUIndexBufferCount = buffer.count;
+		mDirectGPUIndexBufferStride = buffer.stride;
+		mDirectGPUIndexBufferTarget = buffer.target;
+		mDirectGPUIndexBufferUsageFlags = buffer.usageFlags;
+	}
+	private void disposeDirectGPUIndexBuffer()
+	{
+		if (mIndexGPUBuffer != null)
+		{
+			mIndexGPUBuffer.Dispose();
+			mIndexGPUBuffer = null;
+		}
+		captureDirectGPUIndexBufferState(null);
+	}
+	private void releaseDirectGPUVertexBuffers()
+	{
+		disposeDirectGPUVertexBuffer(FastUIVertex.POSITION_STREAM);
+		disposeDirectGPUVertexBuffer(FastUIVertex.COLOR_STREAM);
+		disposeDirectGPUVertexBuffer(FastUIVertex.UV_STREAM);
+		disposeDirectGPUVertexBuffer(FastUIVertex.TMP_UV2_STREAM);
+	}
+	private void releaseDirectGPUBuffers()
+	{
+		releaseDirectGPUVertexBuffers();
+		disposeDirectGPUIndexBuffer();
+	}
+	private bool seedDirectGPUIndexBuffer(int requiredCount, ref FastUIFrameStats stats)
+	{
+		disposeDirectGPUIndexBuffer();
+		if (!syncFullIndexCPUCopy(requiredCount))
+		{
+			if (mGPUIndexFormatInitialized && mGPUIndexFormat == IndexFormat.UInt16)
+			{
+				upgradeGPUIndexFormatToUInt32(ref stats);
+				if (!syncFullIndexCPUCopy(requiredCount))
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+		}
+		++stats.mMeshIndexUploadCallCount;
+		++mDirectGPUIndexSeedUploadCount;
+		mDirectGPUIndexSeedRequired = false;
+		mDirectGPUIndexTransientRetryCount = 0;
+		mDirectGPUIndexLastWriteMode = mGPUIndexFormat == IndexFormat.UInt16 ? "SeedCPU16" : "SeedCPU32";
+		mDirectGPUIndexLastFailure = "None";
+		return true;
+	}
+	private bool tryDirectGPUIndexSetData(GraphicsBuffer buffer, NativeArray<int> view, int destinationStart, int indexCount, out System.Exception failure)
+	{
+		failure = null;
+		try
+		{
+			buffer.SetData(view, 0, destinationStart, indexCount);
+			++mDirectGPUIndexSetDataUploadCount;
+			mDirectGPUIndexLastWriteMode = "SetData32";
+			return true;
+		}
+		catch (System.Exception exception)
+		{
+			failure = exception;
+			return false;
+		}
+	}
+	private bool tryDirectGPUIndexSetData16(GraphicsBuffer buffer, ushort[] data, int destinationStart, int indexCount, out System.Exception failure)
+	{
+		failure = null;
+		try
+		{
+			buffer.SetData(data, 0, destinationStart, indexCount);
+			++mDirectGPUIndexSetDataUploadCount;
+			mDirectGPUIndexLastWriteMode = "SetData16";
+			return true;
+		}
+		catch (System.Exception exception)
+		{
+			failure = exception;
+			return false;
+		}
+	}
+	private bool tryDirectGPUIndexLockWrite(GraphicsBuffer buffer, NativeArray<int> view, int destinationStart, int indexCount, out System.Exception failure)
+	{
+		failure = null;
+		if ((buffer.usageFlags & GraphicsBuffer.UsageFlags.LockBufferForWrite) == 0)
+		{
+			return false;
+		}
+		NativeArray<int> writeView = default;
+		bool locked = false;
+		try
+		{
+			writeView = buffer.LockBufferForWrite<int>(destinationStart, indexCount);
+			locked = true;
+			NativeArray<int>.Copy(view, 0, writeView, 0, indexCount);
+			buffer.UnlockBufferAfterWrite<int>(indexCount);
+			locked = false;
+			++mDirectGPUIndexLockUploadCount;
+			mDirectGPUIndexLastWriteMode = "LockBufferForWrite32";
+			return true;
+		}
+		catch (System.Exception exception)
+		{
+			failure = exception;
+			if (locked)
+			{
+				try
+				{
+					buffer.UnlockBufferAfterWrite<int>(0);
+				}
+				catch (System.Exception)
+				{
+				}
+			}
+			return false;
+		}
+	}
+	private bool tryDirectGPUIndexLockWrite16(GraphicsBuffer buffer, ushort[] data, int destinationStart, int indexCount, out System.Exception failure)
+	{
+		failure = null;
+		if ((buffer.usageFlags & GraphicsBuffer.UsageFlags.LockBufferForWrite) == 0)
+		{
+			return false;
+		}
+		NativeArray<ushort> writeView = default;
+		bool locked = false;
+		try
+		{
+			writeView = buffer.LockBufferForWrite<ushort>(destinationStart, indexCount);
+			locked = true;
+			for (int i = 0; i < indexCount; ++i)
+			{
+				writeView[i] = data[i];
+			}
+			buffer.UnlockBufferAfterWrite<ushort>(indexCount);
+			locked = false;
+			++mDirectGPUIndexLockUploadCount;
+			mDirectGPUIndexLastWriteMode = "LockBufferForWrite16";
+			return true;
+		}
+		catch (System.Exception exception)
+		{
+			failure = exception;
+			if (locked)
+			{
+				try
+				{
+					buffer.UnlockBufferAfterWrite<ushort>(0);
+				}
+				catch (System.Exception)
+				{
+				}
+			}
+			return false;
+		}
+	}
+	private string formatDirectGPUIndexFailure(string stage, System.Exception exception)
+	{
+		if (exception == null)
+		{
+			return stage;
+		}
+		string message = exception.Message ?? string.Empty;
+		message = message.Replace('|', '/').Replace('\r', ' ').Replace('\n', ' ');
+		if (message.Length > 160)
+		{
+			message = message.Substring(0, 160);
+		}
+		return stage + ":" + exception.GetType().Name + (message.Length > 0 ? ":" + message : string.Empty);
+	}
+	private void fallbackDirectGPUIndexToMeshCPUCopy(string reason, int requiredSyncCount, ref FastUIFrameStats stats)
+	{
+		++stats.mDirectGPUIndexBufferFallbackCount;
+		++mDirectGPUIndexFallbackTotalCount;
+		mDirectGPUIndexLastFailure = reason;
+		mDirectGPUIndexLastWriteMode = "MeshFallback";
+		disposeDirectGPUIndexBuffer();
+		mIndexUploadBackend = FastUIVertexUploadBackend.MeshCPUCopy;
+		mDirectGPUIndexSeedRequired = false;
+		if (syncFullIndexCPUCopy(requiredSyncCount))
+		{
+			++stats.mMeshIndexUploadCallCount;
+		}
+	}
+	public void uploadIndexRangeDirect(int sourceStart, int destinationStart, int indexCount, ref FastUIFrameStats stats)
 	{
 		if (indexCount <= 0 || mIndexECS == null || sourceStart < 0 || sourceStart + indexCount > mIndexDataCount)
 		{
 			return;
 		}
+		bool use16 = mGPUIndexFormatInitialized && mGPUIndexFormat == IndexFormat.UInt16;
+		if (use16 && !fillIndex16Staging(sourceStart, indexCount))
+		{
+			upgradeGPUIndexFormatToUInt32(ref stats);
+			use16 = false;
+		}
 		var indexColumn = mIndexECS.getValueColumn();
-		ref int first = ref indexColumn[sourceStart];
+		NativeArray<int> view32 = default;
+		if (!use16)
+		{
+			ref int first = ref indexColumn[sourceStart];
+			view32 = FastUINativeArrayBridge.createView(ref first, indexCount);
+		}
+		if (mIndexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer)
+		{
+			int requiredSyncCount = Mathf.Max(mCurrentIndexCount, destinationStart + indexCount);
+			if (mDirectGPUIndexSeedRequired)
+			{
+				if (seedDirectGPUIndexBuffer(requiredSyncCount, ref stats))
+				{
+					return;
+				}
+				fallbackDirectGPUIndexToMeshCPUCopy("SeedFailed", requiredSyncCount, ref stats);
+				return;
+			}
+			GraphicsBuffer buffer = null;
+			try
+			{
+				buffer = getDirectGPUIndexBuffer(ref stats);
+			}
+			catch (System.Exception exception)
+			{
+				fallbackDirectGPUIndexToMeshCPUCopy(formatDirectGPUIndexFailure("Acquire", exception), requiredSyncCount, ref stats);
+				return;
+			}
+			if (buffer == null || !buffer.IsValid())
+			{
+				if (mDirectGPUIndexSetDataUploadCount == 0 && mDirectGPUIndexLockUploadCount == 0 && mDirectGPUIndexTransientRetryCount < 2 && syncFullIndexCPUCopy(requiredSyncCount))
+				{
+					++stats.mMeshIndexUploadCallCount;
+					++mDirectGPUIndexTransientRetryCount;
+					mDirectGPUIndexLastWriteMode = "TransientCPU";
+					mDirectGPUIndexLastFailure = "AcquireDeferred";
+					disposeDirectGPUIndexBuffer();
+					return;
+				}
+				fallbackDirectGPUIndexToMeshCPUCopy("AcquireInvalid", requiredSyncCount, ref stats);
+				return;
+			}
+			captureDirectGPUIndexBufferState(buffer);
+			int expectedStride = use16 ? sizeof(ushort) : sizeof(int);
+			if (destinationStart < 0 || destinationStart + indexCount > buffer.count || buffer.stride != expectedStride)
+			{
+				fallbackDirectGPUIndexToMeshCPUCopy("RangeOrStrideMismatch:" + destinationStart + "+" + indexCount + "/" + buffer.count + "x" + buffer.stride + "/ExpectedStride=" + expectedStride, requiredSyncCount, ref stats);
+				return;
+			}
+			System.Exception setDataFailure;
+			bool setDataOK = use16 ?
+				tryDirectGPUIndexSetData16(buffer, mIndex16Staging, destinationStart, indexCount, out setDataFailure) :
+				tryDirectGPUIndexSetData(buffer, view32, destinationStart, indexCount, out setDataFailure);
+			if (setDataOK)
+			{
+				++stats.mDirectGPUIndexUploadCallCount;
+				mDirectGPUIndexTransientRetryCount = 0;
+				mDirectGPUIndexLastFailure = "None";
+				return;
+			}
+			System.Exception lockFailure;
+			bool lockOK = use16 ?
+				tryDirectGPUIndexLockWrite16(buffer, mIndex16Staging, destinationStart, indexCount, out lockFailure) :
+				tryDirectGPUIndexLockWrite(buffer, view32, destinationStart, indexCount, out lockFailure);
+			if (lockOK)
+			{
+				++stats.mDirectGPUIndexUploadCallCount;
+				mDirectGPUIndexTransientRetryCount = 0;
+				mDirectGPUIndexLastFailure = "SetDataRecoveredByLock";
+				return;
+			}
+			string failure = formatDirectGPUIndexFailure("SetData", setDataFailure);
+			if (lockFailure != null)
+			{
+				failure += "/" + formatDirectGPUIndexFailure("Lock", lockFailure);
+			}
+			fallbackDirectGPUIndexToMeshCPUCopy(failure, requiredSyncCount, ref stats);
+			return;
+		}
+		if (use16)
+		{
+			mMesh.SetIndexBufferData(
+				mIndex16Staging,
+				0,
+				destinationStart,
+				indexCount,
+				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
+			);
+		}
+		else
+		{
+			mMesh.SetIndexBufferData(
+				view32,
+				0,
+				destinationStart,
+				indexCount,
+				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
+			);
+		}
+		++stats.mMeshIndexUploadCallCount;
+	}
+
+	private void syncFullIndexCPUCopy() { syncFullIndexCPUCopy(mCurrentIndexCount); }
+	private bool syncFullIndexCPUCopy(int indexCount)
+	{
+		if (mMesh == null || mIndexECS == null || indexCount <= 0 || indexCount > mIndexDataCount)
+		{
+			return false;
+		}
+		if (mGPUIndexFormatInitialized && mGPUIndexFormat == IndexFormat.UInt16)
+		{
+			if (!fillIndex16Staging(0, indexCount))
+			{
+				return false;
+			}
+			mMesh.SetIndexBufferData(
+				mIndex16Staging,
+				0,
+				0,
+				indexCount,
+				MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
+			);
+			return true;
+		}
+		var indexColumn = mIndexECS.getValueColumn();
+		ref int first = ref indexColumn[0];
 		NativeArray<int> view = FastUINativeArrayBridge.createView(ref first, indexCount);
 		mMesh.SetIndexBufferData(
 			view,
 			0,
-			destinationStart,
+			0,
 			indexCount,
 			MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers
 		);
+		return true;
 	}
-	// 合并相邻Dirty Range，减少SetVertexBufferData调用次数和Native边界切换。
-	private int buildMergedRanges(FastUIRangeData_ECSList source, ref FastUIFrameStats stats)
+	private bool fillIndex16Staging(int sourceStart, int indexCount)
+	{
+		if (mIndexECS == null || sourceStart < 0 || indexCount <= 0 || sourceStart + indexCount > mIndexDataCount)
+		{
+			return false;
+		}
+		if (mIndex16Staging == null || mIndex16Staging.Length < indexCount)
+		{
+			mIndex16Staging = new ushort[Mathf.NextPowerOfTwo(Mathf.Max(indexCount, 64))];
+		}
+		var indexColumn = mIndexECS.getValueColumn();
+		for (int i = 0; i < indexCount; ++i)
+		{
+			int value = indexColumn[sourceStart + i];
+			if ((uint)value >= ushort.MaxValue)
+			{
+				return false;
+			}
+			mIndex16Staging[i] = (ushort)value;
+		}
+		return true;
+	}
+	private IndexFormat chooseGPUIndexFormat()
+	{
+		// 16位索引限制的是最大顶点地址，不是Index数量。VertexSpan<=65535时最大索引<=65534，避开部分图形API把0xFFFF作为特殊索引值的兼容风险。
+		if (mGPUIndexFormatInitialized && mGPUIndexFormat == IndexFormat.UInt32)
+		{
+			return IndexFormat.UInt32;
+		}
+		return mVertexSpan <= ushort.MaxValue ? IndexFormat.UInt16 : IndexFormat.UInt32;
+	}
+	private void upgradeGPUIndexFormatToUInt32(ref FastUIFrameStats stats)
+	{
+		if (mGPUIndexFormatInitialized && mGPUIndexFormat == IndexFormat.UInt32)
+		{
+			return;
+		}
+		disposeDirectGPUIndexBuffer();
+		mGPUIndexFormat = IndexFormat.UInt32;
+		mGPUIndexFormatInitialized = true;
+		++mGPUIndexFormatUpgradeCount;
+		if (mMesh != null && mGPUIndexCapacity > 0)
+		{
+			mMesh.SetIndexBufferParams(mGPUIndexCapacity, IndexFormat.UInt32);
+			mDirectGPUIndexSeedRequired = mIndexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer;
+			mDirectGPUIndexTransientRetryCount = 0;
+			stats.mIndexBufferResized = true;
+		}
+	}
+
+	private void forceFullVertexStreams(int reason)
+	{
+		mForceFullPositionUpload = true;
+		mForceFullColorUpload = true;
+		mForceFullUVUpload = true;
+		mForceFullPositionReason = mergeFullUploadReason(mForceFullPositionReason, reason);
+		mForceFullColorReason = mergeFullUploadReason(mForceFullColorReason, reason);
+		mForceFullUVReason = mergeFullUploadReason(mForceFullUVReason, reason);
+	}
+	private int mergeFullUploadReason(int currentReason, int newReason)
+	{
+		if (currentReason == FULL_UPLOAD_REASON_BUFFER_RESIZE || newReason == FULL_UPLOAD_REASON_BUFFER_RESIZE)
+		{
+			return FULL_UPLOAD_REASON_BUFFER_RESIZE;
+		}
+		return newReason != FULL_UPLOAD_REASON_NONE ? newReason : currentReason;
+	}
+	private void recordPositionFullUpload(bool forced, int forceReason, ref FastUIFrameStats stats)
+	{
+		++stats.mPositionFullUploadCount;
+		if (!forced)
+		{
+			++stats.mPositionFullUploadRangeLimitCount;
+			return;
+		}
+		if (forceReason == FULL_UPLOAD_REASON_BUFFER_RESIZE)
+		{
+			++stats.mPositionFullUploadBufferResizeCount;
+		}
+		else
+		{
+			++stats.mPositionFullUploadForceCount;
+		}
+	}
+	private void recordColorFullUpload(bool forced, int forceReason, ref FastUIFrameStats stats)
+	{
+		++stats.mColorFullUploadCount;
+		if (!forced)
+		{
+			++stats.mColorFullUploadRangeLimitCount;
+			return;
+		}
+		if (forceReason == FULL_UPLOAD_REASON_BUFFER_RESIZE)
+		{
+			++stats.mColorFullUploadBufferResizeCount;
+		}
+		else
+		{
+			++stats.mColorFullUploadForceCount;
+		}
+	}
+	private void recordUVFullUpload(bool forced, int forceReason, ref FastUIFrameStats stats)
+	{
+		++stats.mUVFullUploadCount;
+		if (!forced)
+		{
+			++stats.mUVFullUploadRangeLimitCount;
+			return;
+		}
+		if (forceReason == FULL_UPLOAD_REASON_BUFFER_RESIZE)
+		{
+			++stats.mUVFullUploadBufferResizeCount;
+		}
+		else
+		{
+			++stats.mUVFullUploadForceCount;
+		}
+	}
+	// 合并重叠、相邻或小Gap Dirty Range；允许少量冗余顶点换取更少的上传区间与Native边界切换。
+	// 先得到严格有序区间，再按“额外上传字节 vs 省一次Upload调用”做成本型Gap合并。
+	// LegacyRangeLimit保留旧行为用于同进程A/B；AdaptiveCost不再依赖统一的顶点Gap阈值。
+	private int buildMergedRanges(FastUIRangeData_ECSList source, int bytesPerVertex, int uploadCallsPerRange, ref FastUIFrameStats stats, out int mergedVertexCount, out int gapMergeCount, out int gapExtraVertexCount)
 	{
 		mMergedRanges.Clear();
+		mergedVertexCount = 0;
+		gapMergeCount = 0;
+		gapExtraVertexCount = 0;
 		int count = source.Count;
 		stats.mDirtyVertexRangeCount += count;
 		if (count == 0)
 		{
 			return 0;
 		}
-		// MergedRanges是追加式临时缓冲，不主动修改Capacity；Add会按EasyECS规则自动resize。
 		var sourceStarts = source.getStartColumn();
 		var sourceEnds = source.getEndColumn();
+		bool ordered = true;
+		int previousStart = sourceStarts[0];
 		for (int i = 0; i < count; ++i)
 		{
-			mMergedRanges.Add(new FastUIRangeData(sourceStarts[i], sourceEnds[i]));
+			int currentStart = sourceStarts[i];
+			if (i > 0 && currentStart < previousStart)
+			{
+				ordered = false;
+			}
+			previousStart = currentStart;
+			mMergedRanges.Add(new FastUIRangeData(currentStart, sourceEnds[i]));
 		}
-		if (count > 1)
+		if (count > 1 && !ordered)
 		{
 			long sortStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			using (SORT_RANGE_MARKER.Auto())
@@ -833,13 +1879,32 @@ public sealed class FastUIVertexStreamSystem
 		var starts = mMergedRanges.getStartColumn();
 		var ends = mMergedRanges.getEndColumn();
 		int writeIndex = 0;
+		int safeBytesPerVertex = Mathf.Max(bytesPerVertex, 1);
+		int safeCallsPerRange = Mathf.Max(uploadCallsPerRange, 1);
+		long savedCallCostBytes = (long)Mathf.Max(mUploadCallPenaltyBytes, 0) * safeCallsPerRange;
 		for (int readIndex = 1; readIndex < count; ++readIndex)
 		{
 			int previousEnd = ends[writeIndex];
 			int currentStart = starts[readIndex];
 			int currentEnd = ends[readIndex];
-			if (currentStart <= previousEnd)
+			int gap = currentStart - previousEnd;
+			bool merge = gap <= 0;
+			if (!merge && gap <= mDirtyRangeMergeGap)
 			{
+				merge = true;
+			}
+			if (!merge && mDirtyUploadMode == FastUIDirtyUploadMode.AdaptiveCost)
+			{
+				long extraUploadBytes = (long)gap * safeBytesPerVertex;
+				merge = extraUploadBytes <= savedCallCostBytes;
+			}
+			if (merge)
+			{
+				if (gap > 0)
+				{
+					++gapMergeCount;
+					gapExtraVertexCount += gap;
+				}
 				if (currentEnd > previousEnd)
 				{
 					ends[writeIndex] = currentEnd;
@@ -851,12 +1916,68 @@ public sealed class FastUIVertexStreamSystem
 			ends[writeIndex] = currentEnd;
 		}
 		int mergedCount = writeIndex + 1;
+		for (int i = 0; i < mergedCount; ++i)
+		{
+			mergedVertexCount += ends[i] - starts[i];
+		}
 		if (mMergedRanges.Count > mergedCount)
 		{
 			mMergedRanges.RemoveRange(mergedCount, mMergedRanges.Count - mergedCount);
 		}
 		stats.mMergedUploadRangeCount += mergedCount;
 		return mergedCount;
+	}
+	private FastUIDirtyUploadChoice chooseDirtyUploadChoice(bool forceFull, int mergedCount, int mergedVertexCount, int bytesPerVertex, int uploadCallsPerRange)
+	{
+		if (forceFull)
+		{
+			return FastUIDirtyUploadChoice.Full;
+		}
+		if (mergedCount <= 0)
+		{
+			return FastUIDirtyUploadChoice.None;
+		}
+		if (mDirtyUploadMode == FastUIDirtyUploadMode.LegacyRangeLimit)
+		{
+			return mergedCount > FastUIMeshUtility.MAX_PARTIAL_UPLOAD_RANGE ? FastUIDirtyUploadChoice.Full : FastUIDirtyUploadChoice.Partial;
+		}
+		if (mergedCount == 1)
+		{
+			return FastUIDirtyUploadChoice.Partial;
+		}
+		var starts = mMergedRanges.getStartColumn();
+		var ends = mMergedRanges.getEndColumn();
+		int envelopeStart = starts[0];
+		int envelopeEnd = ends[mergedCount - 1];
+		int envelopeVertexCount = Mathf.Max(envelopeEnd - envelopeStart, 0);
+		int safeBytesPerVertex = Mathf.Max(bytesPerVertex, 1);
+		int safeCallsPerRange = Mathf.Max(uploadCallsPerRange, 1);
+		long callPenalty = Mathf.Max(mUploadCallPenaltyBytes, 0);
+		long partialCost = (long)mergedVertexCount * safeBytesPerVertex + (long)mergedCount * safeCallsPerRange * callPenalty;
+		long envelopeCost = (long)envelopeVertexCount * safeBytesPerVertex + (long)safeCallsPerRange * callPenalty;
+		long fullCost = (long)mVertexSpan * safeBytesPerVertex + (long)safeCallsPerRange * callPenalty;
+		if (partialCost <= envelopeCost && partialCost <= fullCost)
+		{
+			return FastUIDirtyUploadChoice.Partial;
+		}
+		if (envelopeCost < fullCost || envelopeStart > 0 || envelopeEnd < mVertexSpan)
+		{
+			return FastUIDirtyUploadChoice.Envelope;
+		}
+		return FastUIDirtyUploadChoice.Full;
+	}
+	private void getMergedEnvelope(int mergedCount, out int startVertex, out int vertexCount)
+	{
+		startVertex = 0;
+		vertexCount = 0;
+		if (mergedCount <= 0)
+		{
+			return;
+		}
+		var starts = mMergedRanges.getStartColumn();
+		var ends = mMergedRanges.getEndColumn();
+		startVertex = starts[0];
+		vertexCount = Mathf.Max(ends[mergedCount - 1] - startVertex, 0);
 	}
 	private void addSlotVertexRange(FastUIRangeData_ECSList list, int slot)
 	{
@@ -908,6 +2029,9 @@ public sealed class FastUIVertexStreamSystem
 			mUVECS = new FastUIUVData_ECSList(capacity);
 			mUVDataCount = 0;
 		}
+		mPositionECS.EnsureCapacity(capacity);
+		mColorECS.EnsureCapacity(capacity);
+		mUVECS.EnsureCapacity(capacity);
 		while (mPositionDataCount < capacity)
 		{
 			mPositionECS.Add(new FastUIPositionData { mPosition = Vector3.zero });
@@ -945,6 +2069,8 @@ public sealed class FastUIVertexStreamSystem
 			mTMPUV2ECS = new FastUITMPUV2Data_ECSList(capacity);
 			mTMPUV2DataCount = 0;
 		}
+		mTMPUV0ECS.EnsureCapacity(capacity);
+		mTMPUV2ECS.EnsureCapacity(capacity);
 		while (mTMPUV0DataCount < capacity)
 		{
 			mTMPUV0ECS.Add(new FastUITMPUV0Data { mUV = default });
@@ -988,13 +2114,15 @@ public sealed class FastUIVertexStreamSystem
 	private FastUIGeometryUpdateResult ensureGeometryRange(int slot, int requiredVertexCount)
 	{
 		ensureGeometrySlotRecord(slot);
-		FastUIGeometryRangeDataRef range = mGeometryRanges[slot];
-		int oldStart = range.mVertexStart;
-		int oldCount = range.mVertexCount;
-		int oldCapacity = range.mVertexCapacity;
+		var vertexStarts = mGeometryRanges.getVertexStartColumn();
+		var vertexCounts = mGeometryRanges.getVertexCountColumn();
+		var vertexCapacities = mGeometryRanges.getVertexCapacityColumn();
+		int oldStart = vertexStarts[slot];
+		int oldCount = vertexCounts[slot];
+		int oldCapacity = vertexCapacities[slot];
 		if (requiredVertexCount <= oldCapacity)
 		{
-			range.mVertexCount = requiredVertexCount;
+			vertexCounts[slot] = requiredVertexCount;
 			mLiveVertexCount += requiredVertexCount - oldCount;
 			return new FastUIGeometryUpdateResult(oldStart, requiredVertexCount, false, oldCount != requiredVertexCount, false);
 		}
@@ -1005,10 +2133,9 @@ public sealed class FastUIVertexStreamSystem
 		{
 			releaseVertexRange(oldStart, oldCapacity);
 		}
-		range = mGeometryRanges[slot];
-		range.mVertexStart = newStart;
-		range.mVertexCount = requiredVertexCount;
-		range.mVertexCapacity = newCapacity;
+		vertexStarts[slot] = newStart;
+		vertexCounts[slot] = requiredVertexCount;
+		vertexCapacities[slot] = newCapacity;
 		mLiveVertexCount += requiredVertexCount - oldCount;
 		return new FastUIGeometryUpdateResult(
 			newStart,
@@ -1022,10 +2149,11 @@ public sealed class FastUIVertexStreamSystem
 	{
 		int bestIndex = -1;
 		int bestSize = int.MaxValue;
+		var freeStarts = mFreeVertexRanges.getStartColumn();
+		var freeEnds = mFreeVertexRanges.getEndColumn();
 		for (int i = 0; i < mFreeVertexRanges.Count; ++i)
 		{
-			FastUIRangeDataRef free = mFreeVertexRanges[i];
-			int size = free.mEnd - free.mStart;
+			int size = freeEnds[i] - freeStarts[i];
 			if (size >= capacity && size < bestSize)
 			{
 				bestIndex = i;
@@ -1034,15 +2162,14 @@ public sealed class FastUIVertexStreamSystem
 		}
 		if (bestIndex >= 0)
 		{
-			FastUIRangeDataRef free = mFreeVertexRanges[bestIndex];
-			int start = free.mStart;
+			int start = freeStarts[bestIndex];
 			if (bestSize == capacity)
 			{
 				mFreeVertexRanges.RemoveAt(bestIndex);
 			}
 			else
 			{
-				free.mStart += capacity;
+				freeStarts[bestIndex] = start + capacity;
 			}
 			return start;
 		}
@@ -1056,15 +2183,20 @@ public sealed class FastUIVertexStreamSystem
 		{
 			return;
 		}
-		FastUIGeometryRangeDataRef range = mGeometryRanges[slot];
-		if (range.mVertexStart >= 0 && range.mVertexCapacity > 0)
+		var vertexStarts = mGeometryRanges.getVertexStartColumn();
+		var vertexCounts = mGeometryRanges.getVertexCountColumn();
+		var vertexCapacities = mGeometryRanges.getVertexCapacityColumn();
+		int vertexStart = vertexStarts[slot];
+		int vertexCount = vertexCounts[slot];
+		int vertexCapacity = vertexCapacities[slot];
+		if (vertexStart >= 0 && vertexCapacity > 0)
 		{
-			releaseVertexRange(range.mVertexStart, range.mVertexCapacity);
+			releaseVertexRange(vertexStart, vertexCapacity);
 		}
-		mLiveVertexCount = Mathf.Max(0, mLiveVertexCount - range.mVertexCount);
-		range.mVertexStart = -1;
-		range.mVertexCount = 0;
-		range.mVertexCapacity = 0;
+		mLiveVertexCount = Mathf.Max(0, mLiveVertexCount - vertexCount);
+		vertexStarts[slot] = -1;
+		vertexCounts[slot] = 0;
+		vertexCapacities[slot] = 0;
 	}
 	private void releaseVertexRange(int start, int capacity)
 	{
@@ -1095,13 +2227,15 @@ public sealed class FastUIVertexStreamSystem
 		}
 		while (mFreeVertexRanges.Count > 0)
 		{
-			FastUIRangeDataRef last = mFreeVertexRanges[mFreeVertexRanges.Count - 1];
-			if (last.mEnd != mVertexSpan)
+			int lastIndex = mFreeVertexRanges.Count - 1;
+			var tailStarts = mFreeVertexRanges.getStartColumn();
+			var tailEnds = mFreeVertexRanges.getEndColumn();
+			if (tailEnds[lastIndex] != mVertexSpan)
 			{
 				break;
 			}
-			mVertexSpan = last.mStart;
-			mFreeVertexRanges.RemoveAt(mFreeVertexRanges.Count - 1);
+			mVertexSpan = tailStarts[lastIndex];
+			mFreeVertexRanges.RemoveAt(lastIndex);
 		}
 	}
 	public bool tryGetGeometryBounds(int slot, out FastUISpatialBoundsData bounds)
@@ -1156,15 +2290,41 @@ public sealed class FastUIVertexStreamSystem
 		mIndexECS.EnsureCount(capacity);
 		mIndexDataCount = capacity;
 	}
+	private int calculateGPUIndexCapacity(int requiredIndexCount)
+	{
+		// Index走MeshCPUCopy fallback时，Unity可能按整个GPU Index Buffer提交；PowerOfTwo会把当前约17万Index放大到26万。
+		// 保留6.25%增长空间并按256个Index对齐，在降低整Buffer上传/显存的同时避免小幅Geometry增长频繁重建。
+		int required = Mathf.Max(requiredIndexCount, 6);
+		long spare = Mathf.Max(1024, required >> 4);
+		long wanted = (long)required + spare;
+		long aligned = (wanted + 255L) & ~255L;
+		return aligned >= int.MaxValue ? int.MaxValue : (int)aligned;
+	}
 	public void ensureGPUIndexCapacity(int requiredIndexCount, ref FastUIFrameStats stats)
 	{
-		int capacity = Mathf.NextPowerOfTwo(Mathf.Max(requiredIndexCount, 6));
-		if (capacity <= mGPUIndexCapacity)
+		IndexFormat desiredFormat = chooseGPUIndexFormat();
+		bool formatChanged = !mGPUIndexFormatInitialized || desiredFormat != mGPUIndexFormat;
+		if (requiredIndexCount <= mGPUIndexCapacity && !formatChanged)
 		{
 			return;
 		}
+		int capacity = requiredIndexCount > mGPUIndexCapacity ? calculateGPUIndexCapacity(requiredIndexCount) : mGPUIndexCapacity;
+		if (capacity <= 0)
+		{
+			capacity = calculateGPUIndexCapacity(requiredIndexCount);
+		}
+		if (mGPUIndexFormatInitialized && mGPUIndexFormat == IndexFormat.UInt16 && desiredFormat == IndexFormat.UInt32)
+		{
+			++mGPUIndexFormatUpgradeCount;
+		}
 		mGPUIndexCapacity = capacity;
-		mMesh.SetIndexBufferParams(mGPUIndexCapacity, IndexFormat.UInt32);
+		mGPUIndexFormat = desiredFormat;
+		mGPUIndexFormatInitialized = true;
+		disposeDirectGPUIndexBuffer();
+		mMesh.SetIndexBufferParams(mGPUIndexCapacity, mGPUIndexFormat);
+		mDirectGPUIndexSeedRequired = mIndexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer;
+		mDirectGPUIndexTransientRetryCount = 0;
 		stats.mIndexBufferResized = true;
 	}
+
 }

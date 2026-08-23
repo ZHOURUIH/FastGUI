@@ -1,45 +1,60 @@
-# Changelog
+﻿# Changelog
 
-## [1.1.0] - 2026-08-20
+FastGUI 只在这里记录正式发布节点。内部开发版本、Benchmark 调参版本和补丁迭代统一汇总到对应正式版本，不单独列出。
+
+## [1.3.0] - 2026-08-23
 
 ### Added
 
-- 新增基于 Stencil 的 UI 裁剪系统，`FastClipRect` 不再通过 CPU 修改子节点几何数据完成矩形裁剪。
-- 新增 `FastMask`、Stencil Writer / Reader / Pop 渲染流程，支持 FastGUI 层级中的嵌套裁剪。
-- 新增 `FastSOARenderGroup`，允许将重复 UI Record 从逻辑 AoS 层级投影为 SOA 渲染顺序，显著减少 Material / Texture 交替导致的 Batch。
-- 新增 Fixed-Structure SOA 支持，可将大量结构一致的重复 UI 元素按 Lane 合并渲染，同时保持原始 GameObject 层级不变。
-- 新增 Nested SOA 支持，允许 `FastSOARenderGroup` 嵌套使用；Nested Group 会在 Full Build 阶段递归展开为最终扁平 Lane。
-- 新增 SOA Dirty Lane 更新机制，Texture / Material 等 BatchKey 变化时只重排受影响的 Lane，不再重新构建整个 SOA Group。
-- 新增 Editor SOA Advisor，可自动检测明显适合使用 SOA、但尚未添加 `FastSOARenderGroup` 的重复 Record 结构并输出警告。
-- SOA Advisor 同时支持 Edit Mode 与 Editor Play Mode，可检测运行时动态创建的 UI 层级。
-- 新增 `Tools/FastGUI/Scan SOA Suggestions` 菜单，可主动扫描当前场景中的 SOA 优化候选。
-- 新增 SOA Root Group、Nested Group、最大嵌套深度、Lane、BatchKey Group 等运行时诊断信息。
+- 新增显式静态视觉节点虚拟化。只有挂载 `FastUIVirtualizeStaticRawImage` 且通过安全校验的静态 `FastRawImage` 叶子参与 Bake。
+- 新增 Editor Bake 工作流，生成独立 `.FastGUIBaked.prefab`；Player 只使用 Bake 结果，不在运行时删除节点。
+- 新增 `FastUIVirtualRawImageGroup`，将可虚拟化静态 Quad 合并到保留的父节点上，同时保持原始 RenderOrder。
+- 新增自动 GPU Index Format：小 Canvas 使用 UInt16，大 Canvas跨过安全 VertexSpan 后自动升级 UInt32。
+- Direct GPU Index、CPU Seed、Mesh CPU Copy fallback、`SetData` 与 `LockBufferForWrite` 全路径支持 UInt16 / UInt32。
+- 新增独立 Seal Validation Benchmark，用于验证静态视觉虚拟化和同一 Canvas 的 UInt16 → UInt32 升级。
 
 ### Changed
 
-- `FastClipRect` 从 CPU Geometry Clip 架构切换为 Stencil Clip，普通子节点移动不再触发裁剪几何重建。
-- SOA 只改变最终 RenderOrder，不修改 FastGUI 原有逻辑 Hierarchy，业务代码仍按照普通树形 UI 结构访问节点。
-- Nested SOA 的递归分析仅发生在结构 Full Build 阶段，完成后仍使用扁平的 `RenderIndex -> LaneIndex` 映射。
-- SOA Group 注册容器改为 HashSet，降低大量 Nested Group Enable / Disable 时的注册和注销成本。
-- Editor SOA Advisor 只负责给出优化建议，不会自动修改用户 UI 层级或添加 `FastSOARenderGroup`。
+- `FastUIGraphicElement` 支持虚拟 Group 在同一父节点形成多个独立 RenderElement；具体 Graphic 组件继续限制重复挂载。
+- Sparse SOA Hierarchy Role 支持同一 Transform 上多个 RenderElement。
+- GPU Index Format 依据 VertexSpan 而不是 IndexCount 决策，并避开 `0xFFFF` 索引兼容风险。
+
+### Validation
+
+- 静态视觉虚拟化验证：12 Rect Item 精简为 8 Rect；2000 Item TotalReady `78.089 ms → 73.542 ms`，提升约 `5.8%`，正确性验证通过。
+- AutoIndex 同 Canvas 验证：`VertexSpan=64000` 使用 `UInt16/2B + SetData16`；扩展到 `72192` 后自动升级 `UInt32/4B + SetData32`，升级次数为 1，GPU Index fallback 为 0。
+
+## [1.1.0] - 2026-08-20
+
+> 本节汇总 1.1 系列开发周期最终进入正式生产路径的主要能力，不单独列出内部补丁版本。
+
+### Added
+
+- 建立 FastGUI 的集中式增量渲染体系，Position、Color、UV、Visibility、BatchKey、Geometry 与 Index 更新按 Dirty Range 局部处理。
+- 引入 EasyECS SoA / Direct Column 热路径，并逐步将 VertexSlot、Batch、DrawOrder、TransformRange、Text Work 等热点状态迁移到连续数据结构。
+- 新增 `FastSOARenderGroup`，支持 Fixed Structure、Sparse Structure、Nested SOA、Dirty Lane 与局部 BatchKey 重排。
+- 新增 `FastRectMask2D` / `FastMask` Stencil 裁剪流程，支持 Writer、Reader、Pop 与嵌套 Mask。
+- 新增 FastText 生产路径，包括 Simple Text 快路径、Persistent Glyph、Multi-Atlas / Fallback 与批量 Geometry 更新。
+- 新增 `FastInputField` 与外部输入适配接口。
+- 新增 Direct GPU Vertex / Index Buffer 上传、局部 Dirty Upload、Position Delta、批量 Position 与 Burst Position 计算。
+- 新增生产 Benchmark / Regression 体系，覆盖 CPU、GPU、End-to-End、SOA、Mask、Text、InputField、ECS 与创建成本。
 
 ### Optimized
 
-- 优化大量重复 UI 元素的 Batch 合并能力，避免 Image / Text 等不同 BatchKey 在 Record 之间反复切换。
-- 优化 SOA BatchKey 更新路径，Dirty Lane 可以直接通过 RenderIndex 定位，不扫描整个 SOA Group。
-- 为普通单层 Fixed-Structure SOA 增加独立 Fast Path，没有 Nested SOA 时不会承担递归展开、Nested Group 搜索和额外临时容器成本。
-- Nested SOA Fast Path 恢复了普通 SOA Full Build 的原有性能水平。
-- 优化位置修改路径，使用 FastGUI 已维护的本地位置缓存，避免重复读取原生 `RectTransform.localPosition`。
-- 保持稳定 Vertex / Index Capacity 与局部 Dirty Upload 设计，避免为了压缩几何统计数据引入额外的运行时重排和内存搬移。
-- SOA、Nested SOA 和 Editor Advisor 均不会给普通 Scroll、Position、Color、Text、Visibility 等高频更新路径增加额外层级扫描。
+- 父节点或 Content 整体移动优先使用 Position Delta，不重新生成全部子节点 Geometry。
+- Text、Batch、DrawOrder、Clip 与 TransformRange 共享稳定数据，减少重复 Hierarchy 扫描和对象跳转。
+- 稳定 Vertex / Index Capacity 配合局部 Patch，避免为了压缩统计顶点数而引入运行时搬移。
+- 根据不同 Position 工作负载使用独立 Burst 阈值，避免统一阈值带来的小规模 Job 开销。
 
 ### Fixed
 
-- 修复 Unity Editor Play Mode / Domain 生命周期切换后，Mesh 原生 Vertex / Index Buffer 被清空，但 FastGUI GPU Capacity 缓存仍保留旧值的问题。
-- 修复上述状态不同步可能导致的 `SetVertexBufferData` / `SetIndexBufferData` 越界、0 Byte Buffer、Invalid AABB 和 NaN Mesh Bounds 错误。
+- 修复 Editor Play Mode / Domain 生命周期变化后 GPU Buffer Capacity 与原生 Buffer 状态不同步的问题。
+- 修复 SOA、Mask、Text、多 Atlas、Visibility、Index Patch 等生产路径中在长期回归测试发现的正确性问题。
 
 ## [1.0.0] - 2026-08-19
 
 ### Added
 
-- 首个 FastGUI UPM 正式封版。
+- FastGUI 首个 Unity UPM 正式版本。
+- 提供 `FastCanvas`、`FastRawImage`、基础 Geometry / Batch / Dirty 更新和 MeshRenderer 渲染框架。
+- 建立以替代 UGUI 高频运行时开销为目标的基础架构。

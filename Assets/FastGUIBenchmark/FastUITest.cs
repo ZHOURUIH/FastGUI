@@ -86,7 +86,7 @@ public class FastUITest : MonoBehaviour
 	protected FastUIVisibility mWindowVisibility;
 	protected RectTransform[] mGroups;
 	protected FastUIVisibility[] mGroupVisibility;
-	protected FastRawImage[] mImages;
+	protected FastUIGraphicElement[] mImages;
 	protected Vector3[] mImageBasePositions;
 	protected RectTransform[] mImageRects;
 	protected Vector3[] mMutationOldPositions;
@@ -263,7 +263,7 @@ public class FastUITest : MonoBehaviour
 		mTotalImageCount = mGroupCount * mItemsPerGroup;
 		mGroups = new RectTransform[mGroupCount];
 		mGroupVisibility = new FastUIVisibility[mGroupCount];
-		mImages = new FastRawImage[mTotalImageCount];
+		mImages = new FastUIGraphicElement[mTotalImageCount];
 		mImageBasePositions = new Vector3[mTotalImageCount];
 		mImageRects = new RectTransform[mTotalImageCount];
 		mMutationOldPositions = new Vector3[mTotalImageCount];
@@ -389,9 +389,18 @@ public class FastUITest : MonoBehaviour
 				int itemY = itemIndex / mItemColumnCount;
 				Vector3 itemPosition = new(itemX * mInterval.x, -itemY * mInterval.y, 0.0f);
 				rect.localPosition = itemPosition;
-				// 中部元素使用FastImage子类。普通Case下它仍是Simple固定Quad，不改变旧基线；专项拓扑Case可以真实覆盖后半段Index搬移。
-				FastRawImage image = imageIndex == fastImageIndex ? itemObject.AddComponent<FastImage>() : itemObject.AddComponent<FastRawImage>();
-				image.setTexture(mTextureA);
+				// 中部元素使用独立FastImage。FastImage不再伪装成RawImage，RawImage专属Texture/UV测试不会调用它。
+				FastUIGraphicElement image;
+				if (imageIndex == fastImageIndex)
+				{
+					image = itemObject.AddComponent<FastImage>();
+				}
+				else
+				{
+					FastRawImage rawImage = itemObject.AddComponent<FastRawImage>();
+					rawImage.setTexture(mTextureA);
+					image = rawImage;
+				}
 				mImages[imageIndex] = image;
 				mImageRects[imageIndex] = rect;
 				mImageBasePositions[imageIndex] = itemPosition;
@@ -401,7 +410,7 @@ public class FastUITest : MonoBehaviour
 	// V72生产冻结回归：FastUI API负责同步现有位置缓存；外部直接修改RectTransform时必须显式notifyPositionChanged。
 	protected void validateCachedPositionProductionContract()
 	{
-		FastRawImage image = mImages[0];
+		FastRawImage image = mImages[0] as FastRawImage;
 		RectTransform rect = mImageRects[0];
 		Vector3 originalPosition = rect.localPosition;
 		image.setLocalPosition(originalPosition + new Vector3(3.25f, -1.75f, 0.0f));

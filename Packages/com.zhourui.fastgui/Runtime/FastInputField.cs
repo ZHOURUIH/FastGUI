@@ -82,7 +82,7 @@ public class FastInputField : MonoBehaviour
 	[SerializeField] protected string mRegexValue = string.Empty;
 	[SerializeField] protected FastText mTextComponent;
 	[SerializeField] protected FastText mPlaceholderComponent;
-	[SerializeField] protected FastClipRect mViewportClip;
+	[SerializeField] protected FastRectMask2D mViewportClip;
 	[SerializeField] protected FastInputFieldSelectionGraphic mSelectionGraphic;
 	[SerializeField] protected FastInputFieldSelectionGraphic mCaretGraphic;
 	[SerializeField] protected FastInputFieldStringEvent mOnValueChanged = new();
@@ -105,6 +105,7 @@ public class FastInputField : MonoBehaviour
 	protected float mBlinkStartTime;
 	protected bool mCaretVisible;
 	protected Vector2 mScrollOffset;
+	// 多行选择时数量可超过4；这是一次选择重建期间复用的完整Rect Scratch，按需扩容，不机械改为ECS。
 	protected Rect[] mSelectionRects = new Rect[4];
 	protected TouchScreenKeyboard mKeyboard;
 	protected Event mProcessingEvent = new();
@@ -120,7 +121,10 @@ public class FastInputField : MonoBehaviour
 	public static bool hasRegisteredInput() { return sInput != null; }
 	public static void registerInput(IFastInputFieldInput input)
 	{
-		if (sInput == input) return;
+		if (sInput == input)
+		{
+			return;
+		}
 		IFastInputFieldInput oldInput = sInput;
 		sInput = null;
 		if (oldInput != null)
@@ -129,7 +133,10 @@ public class FastInputField : MonoBehaviour
 			sActiveInputFields.CopyTo(inputFields);
 			for (int i = 0; i < inputFields.Length; ++i)
 			{
-				if (inputFields[i] == null) continue;
+				if (inputFields[i] == null)
+				{
+					continue;
+				}
 				inputFields[i].resetDefaultPointerState();
 				oldInput.unregisterInputField(inputFields[i]);
 			}
@@ -141,7 +148,10 @@ public class FastInputField : MonoBehaviour
 			sActiveInputFields.CopyTo(inputFields);
 			for (int i = 0; i < inputFields.Length; ++i)
 			{
-				if (inputFields[i] == null) continue;
+				if (inputFields[i] == null)
+				{
+					continue;
+				}
 				inputFields[i].resetDefaultPointerState();
 				sInput.registerInputField(inputFields[i]);
 			}
@@ -149,26 +159,38 @@ public class FastInputField : MonoBehaviour
 	}
 	public static void unregisterInput(IFastInputFieldInput input)
 	{
-		if (sInput != input) return;
+		if (sInput != input)
+		{
+			return;
+		}
 		unregisterInput();
 	}
 	public static void unregisterInput()
 	{
-		if (sInput == null) return;
+		if (sInput == null)
+		{
+			return;
+		}
 		IFastInputFieldInput oldInput = sInput;
 		sInput = null;
 		FastInputField[] inputFields = new FastInputField[sActiveInputFields.Count];
 		sActiveInputFields.CopyTo(inputFields);
 		for (int i = 0; i < inputFields.Length; ++i)
 		{
-			if (inputFields[i] == null) continue;
+			if (inputFields[i] == null)
+			{
+				continue;
+			}
 			inputFields[i].resetDefaultPointerState();
 			oldInput.unregisterInputField(inputFields[i]);
 		}
 	}
 	public static void deactivateFocusedInputField(bool submit = false)
 	{
-		if (sFocusedInputField != null) sFocusedInputField.deactivateInputField(submit);
+		if (sFocusedInputField != null)
+		{
+			sFocusedInputField.deactivateInputField(submit);
+		}
 	}
 	public TMP_FontAsset getFont() { return mFont; }
 	public string getText() { return mText; }
@@ -195,7 +217,7 @@ public class FastInputField : MonoBehaviour
 	public TouchScreenKeyboardType getKeyboardType() { return mKeyboardType; }
 	public FastText getTextComponent() { ensureHierarchy(); return mTextComponent; }
 	public FastText getPlaceholderComponent() { ensureHierarchy(); return mPlaceholderComponent; }
-	public FastClipRect getViewportClip() { ensureHierarchy(); return mViewportClip; }
+	public FastRectMask2D getViewportClip() { ensureHierarchy(); return mViewportClip; }
 	public FastInputFieldSelectionGraphic getSelectionGraphic() { ensureHierarchy(); return mSelectionGraphic; }
 	public FastInputFieldSelectionGraphic getCaretGraphic() { ensureHierarchy(); return mCaretGraphic; }
 	public FastInputFieldStringEvent getOnValueChanged() { return mOnValueChanged; }
@@ -246,13 +268,19 @@ public class FastInputField : MonoBehaviour
 	}
 	protected void Update()
 	{
-		if (sInput == null) processDefaultPointerInput();
+		if (sInput == null)
+		{
+			processDefaultPointerInput();
+		}
 		if (!mFocused || !isActiveAndEnabled)
 		{
 			return;
 		}
 		processTouchScreenKeyboard();
-		if (mKeyboard == null) processKeyboardEvents();
+		if (mKeyboard == null)
+		{
+			processKeyboardEvents();
+		}
 		updateCompositionString();
 		updateCaretBlink();
 	}
@@ -332,9 +360,15 @@ public class FastInputField : MonoBehaviour
 	}
 	public void setAsteriskChar(char character)
 	{
-		if (mAsteriskChar == character) return;
+		if (mAsteriskChar == character)
+		{
+			return;
+		}
 		mAsteriskChar = character;
-		if (mInputType == FastInputFieldInputType.Password) refreshTextDisplay();
+		if (mInputType == FastInputFieldInputType.Password)
+		{
+			refreshTextDisplay();
+		}
 	}
 	public void setCaretWidth(float width)
 	{
@@ -364,7 +398,10 @@ public class FastInputField : MonoBehaviour
 	public void setCharacterLimit(int limit)
 	{
 		mCharacterLimit = Mathf.Max(limit, 0);
-		if (mKeyboard != null) mKeyboard.characterLimit = mCharacterLimit;
+		if (mKeyboard != null)
+		{
+			mKeyboard.characterLimit = mCharacterLimit;
+		}
 		if (mCharacterLimit > 0 && mText.Length > mCharacterLimit)
 		{
 			setTextInternal(mText.Substring(0, mCharacterLimit), true);
@@ -435,7 +472,10 @@ public class FastInputField : MonoBehaviour
 		}
 		if (mFocused)
 		{
-			if (mKeyboard != null && !mKeyboard.active) mKeyboard.active = true;
+			if (mKeyboard != null && !mKeyboard.active)
+			{
+				mKeyboard.active = true;
+			}
 			return;
 		}
 		if (sFocusedInputField != null && sFocusedInputField != this)
@@ -450,7 +490,10 @@ public class FastInputField : MonoBehaviour
 		resetCaretBlink();
 		openTouchScreenKeyboard();
 		refreshVisualState(true);
-		if (mOnFocusSelectAll && !string.IsNullOrEmpty(mText)) selectAll();
+		if (mOnFocusSelectAll && !string.IsNullOrEmpty(mText))
+		{
+			selectAll();
+		}
 		mOnSelect?.Invoke();
 	}
 	public void deactivateInputField(bool submit)
@@ -559,14 +602,29 @@ public class FastInputField : MonoBehaviour
 			char character = value[i];
 			if (character == '\r')
 			{
-				if (i + 1 < value.Length && value[i + 1] == '\n') ++i;
+				if (i + 1 < value.Length && value[i + 1] == '\n')
+				{
+					++i;
+				}
 				character = '\n';
 			}
-			if (character == '\n' && mLineType != FastInputFieldLineType.MultiLineNewline) continue;
-			if (insertValidatedCharacter(character, false)) ++inserted;
-			if (mCharacterLimit > 0 && mText.Length >= mCharacterLimit) break;
+			if (character == '\n' && mLineType != FastInputFieldLineType.MultiLineNewline)
+			{
+				continue;
+			}
+			if (insertValidatedCharacter(character, false))
+			{
+				++inserted;
+			}
+			if (mCharacterLimit > 0 && mText.Length >= mCharacterLimit)
+			{
+				break;
+			}
 		}
-		if (inserted > 0) onTextEdited();
+		if (inserted > 0)
+		{
+			onTextEdited();
+		}
 		return inserted;
 	}
 	public bool backspace()
@@ -620,7 +678,10 @@ public class FastInputField : MonoBehaviour
 	}
 	public void copy()
 	{
-		if (!hasSelection()) return;
+		if (!hasSelection())
+		{
+			return;
+		}
 		if (mInputType == FastInputFieldInputType.Password)
 		{
 			GUIUtility.systemCopyBuffer = string.Empty;
@@ -663,13 +724,26 @@ public class FastInputField : MonoBehaviour
 			case KeyCode.PageDown: movePage(1, shift); return true;
 			case KeyCode.Home: moveLineBoundary(false, shift, action); return true;
 			case KeyCode.End: moveLineBoundary(true, shift, action); return true;
-			case KeyCode.Backspace: if (!mReadOnly) backspace(); return true;
-			case KeyCode.Delete: if (!mReadOnly) deleteForward(); return true;
+			case KeyCode.Backspace:
+				if (!mReadOnly)
+				{
+					backspace();
+				}
+				return true;
+			case KeyCode.Delete:
+				if (!mReadOnly)
+				{
+					deleteForward();
+				}
+				return true;
 			case KeyCode.Return:
 			case KeyCode.KeypadEnter:
 				if (mLineType == FastInputFieldLineType.MultiLineNewline && !action)
 				{
-					if (!mReadOnly) insert('\n');
+					if (!mReadOnly)
+					{
+						insert('\n');
+					}
 				}
 				else
 				{
@@ -678,16 +752,32 @@ public class FastInputField : MonoBehaviour
 				return true;
 			case KeyCode.Escape: cancelInput(); return true;
 			case KeyCode.A:
-				if (action) { selectAll(); return true; }
+				if (action)
+				{
+					selectAll();
+					return true;
+				}
 				break;
 			case KeyCode.C:
-				if (action) { copy(); return true; }
+				if (action)
+				{
+					copy();
+					return true;
+				}
 				break;
 			case KeyCode.V:
-				if (action) { paste(); return true; }
+				if (action)
+				{
+					paste();
+					return true;
+				}
 				break;
 			case KeyCode.X:
-				if (action) { cut(); return true; }
+				if (action)
+				{
+					cut();
+					return true;
+				}
 				break;
 		}
 		if (!action && evt.character != '\0' && !char.IsControl(evt.character))
@@ -706,11 +796,23 @@ public class FastInputField : MonoBehaviour
 	}
 	protected bool setCaretFromScreenPositionInternal(Vector2 screenPosition, Camera camera, bool keepSelection, bool requireInsideViewport)
 	{
-		if (!mInteractable) return false;
+		if (!mInteractable)
+		{
+			return false;
+		}
 		ensureHierarchy();
-		if (requireInsideViewport && !RectTransformUtility.RectangleContainsScreenPoint(mViewportRectTransform, screenPosition, camera)) return false;
-		if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(mTextRectTransform, screenPosition, camera, out Vector2 localPosition)) return false;
-		if (!mFocused) activateInputField();
+		if (requireInsideViewport && !RectTransformUtility.RectangleContainsScreenPoint(mViewportRectTransform, screenPosition, camera))
+		{
+			return false;
+		}
+		if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(mTextRectTransform, screenPosition, camera, out Vector2 localPosition))
+		{
+			return false;
+		}
+		if (!mFocused)
+		{
+			activateInputField();
+		}
 		int index = displayIndexToTextIndex(mTextComponent.getStringIndexFromLocalPosition(localPosition));
 		setCaretPosition(index, keepSelection);
 		return true;
@@ -736,29 +838,47 @@ public class FastInputField : MonoBehaviour
 	public void endPointerDrag() { mDragging = false; }
 	public bool onPointerDown(Vector2 screenPosition, Camera camera = null)
 	{
-		if (!mInteractable || !isActiveAndEnabled) return false;
-		if (!setCaretFromScreenPositionInternal(screenPosition, resolvePointerCamera(camera), false, false)) return false;
+		if (!mInteractable || !isActiveAndEnabled)
+		{
+			return false;
+		}
+		if (!setCaretFromScreenPositionInternal(screenPosition, resolvePointerCamera(camera), false, false))
+		{
+			return false;
+		}
 		mDragging = true;
 		mSelectionAnchorPosition = mCaretPosition;
 		return true;
 	}
 	public bool onPointerDrag(Vector2 screenPosition, Camera camera = null)
 	{
-		if (!mDragging || !mInteractable || !isActiveAndEnabled) return false;
+		if (!mDragging || !mInteractable || !isActiveAndEnabled)
+		{
+			return false;
+		}
 		return setCaretFromScreenPositionInternal(screenPosition, resolvePointerCamera(camera), true, false);
 	}
 	public void onPointerUp(Vector2 screenPosition, Camera camera = null)
 	{
-		if (!mDragging) return;
+		if (!mDragging)
+		{
+			return;
+		}
 		onPointerDrag(screenPosition, camera);
 		mDragging = false;
 	}
 	public void onPointerCancel() { mDragging = false; }
 	public bool onPointerDownLocal(Vector2 localPosition)
 	{
-		if (!mInteractable || !isActiveAndEnabled) return false;
+		if (!mInteractable || !isActiveAndEnabled)
+		{
+			return false;
+		}
 		ensureHierarchy();
-		if (!mFocused) activateInputField();
+		if (!mFocused)
+		{
+			activateInputField();
+		}
 		int index = displayIndexToTextIndex(mTextComponent.getStringIndexFromLocalPosition(localPosition));
 		setCaretPosition(index, false);
 		mDragging = true;
@@ -767,27 +887,45 @@ public class FastInputField : MonoBehaviour
 	}
 	public bool onPointerDragLocal(Vector2 localPosition)
 	{
-		if (!mDragging || !mInteractable || !isActiveAndEnabled) return false;
+		if (!mDragging || !mInteractable || !isActiveAndEnabled)
+		{
+			return false;
+		}
 		int index = displayIndexToTextIndex(mTextComponent.getStringIndexFromLocalPosition(localPosition));
 		setCaretPosition(index, true);
 		return true;
 	}
 	public void onPointerUpLocal(Vector2 localPosition)
 	{
-		if (!mDragging) return;
+		if (!mDragging)
+		{
+			return;
+		}
 		onPointerDragLocal(localPosition);
 		mDragging = false;
 	}
 	protected Camera resolvePointerCamera(Camera camera) { return camera != null ? camera : mEventCamera; }
 	protected void registerActiveInputField()
 	{
-		if (!sActiveInputFields.Add(this)) return;
-		if (sInput != null) sInput.registerInputField(this);
+		if (!sActiveInputFields.Add(this))
+		{
+			return;
+		}
+		if (sInput != null)
+		{
+			sInput.registerInputField(this);
+		}
 	}
 	protected void unregisterActiveInputField()
 	{
-		if (!sActiveInputFields.Remove(this)) return;
-		if (sInput != null) sInput.unregisterInputField(this);
+		if (!sActiveInputFields.Remove(this))
+		{
+			return;
+		}
+		if (sInput != null)
+		{
+			sInput.unregisterInputField(this);
+		}
 	}
 	protected void resetDefaultPointerState()
 	{
@@ -812,8 +950,14 @@ public class FastInputField : MonoBehaviour
 		{
 			if (mDefaultTouchFingerId >= 0)
 			{
-				if (Input.touchCount > 0) processDefaultTouchInput();
-				else resetDefaultPointerState();
+				if (Input.touchCount > 0)
+				{
+					processDefaultTouchInput();
+				}
+				else
+				{
+					resetDefaultPointerState();
+				}
 				return;
 			}
 			if (Input.touchCount > 0)
@@ -841,7 +985,10 @@ public class FastInputField : MonoBehaviour
 			else
 			{
 				mDefaultPointerPressed = false;
-				if (mFocused) deactivateInputField(false);
+				if (mFocused)
+				{
+					deactivateInputField(false);
+				}
 			}
 		}
 		if (mDefaultPointerPressed && Input.GetMouseButton(0) && screenPosition != mDefaultPointerPosition)
@@ -862,7 +1009,10 @@ public class FastInputField : MonoBehaviour
 			for (int i = 0; i < Input.touchCount; ++i)
 			{
 				Touch touch = Input.GetTouch(i);
-				if (touch.phase != TouchPhase.Began) continue;
+				if (touch.phase != TouchPhase.Began)
+				{
+					continue;
+				}
 				if (defaultPointerContains(touch.position))
 				{
 					if (onPointerDown(touch.position, mEventCamera))
@@ -883,7 +1033,10 @@ public class FastInputField : MonoBehaviour
 		for (int i = 0; i < Input.touchCount; ++i)
 		{
 			Touch touch = Input.GetTouch(i);
-			if (touch.fingerId != mDefaultTouchFingerId) continue;
+			if (touch.fingerId != mDefaultTouchFingerId)
+			{
+				continue;
+			}
 			if (touch.phase == TouchPhase.Moved)
 			{
 				onPointerDrag(touch.position, mEventCamera);
@@ -914,7 +1067,7 @@ public class FastInputField : MonoBehaviour
 		{
 			GameObject viewport = createChild("Viewport", mRectTransform);
 			mViewportRectTransform = (RectTransform)viewport.transform;
-			mViewportClip = viewport.AddComponent<FastClipRect>();
+			mViewportClip = viewport.AddComponent<FastRectMask2D>();
 		}
 		else
 		{
@@ -1053,9 +1206,15 @@ public class FastInputField : MonoBehaviour
 	protected string getDisplayText()
 	{
 		string display = mInputType == FastInputFieldInputType.Password ? new string(mAsteriskChar, mText.Length) : mText;
-		if (!mFocused || string.IsNullOrEmpty(mCompositionString)) return display;
+		if (!mFocused || string.IsNullOrEmpty(mCompositionString))
+		{
+			return display;
+		}
 		int compositionStart = getCompositionInsertionPosition();
-		if (hasSelection()) display = display.Remove(getSelectionStart(), getSelectionEnd() - getSelectionStart());
+		if (hasSelection())
+		{
+			display = display.Remove(getSelectionStart(), getSelectionEnd() - getSelectionStart());
+		}
 		compositionStart = Mathf.Clamp(compositionStart, 0, display.Length);
 		string composition = mInputType == FastInputFieldInputType.Password ? new string(mAsteriskChar, mCompositionString.Length) : mCompositionString;
 		return display.Insert(compositionStart, composition);
@@ -1287,7 +1446,10 @@ public class FastInputField : MonoBehaviour
 		if (onValidateInput != null)
 		{
 			char callbackCharacter = onValidateInput(baseText, basePosition, character);
-			if (callbackCharacter == '\0') return false;
+			if (callbackCharacter == '\0')
+			{
+				return false;
+			}
 			return commitValidatedCharacter(baseText, basePosition, callbackCharacter, notify);
 		}
 		if (mCharacterValidation == FastInputFieldCharacterValidation.CustomValidator && mInputValidator != null)
@@ -1295,33 +1457,57 @@ public class FastInputField : MonoBehaviour
 			string validatedText = baseText;
 			int validatedPosition = basePosition;
 			char validated = mInputValidator.Validate(ref validatedText, ref validatedPosition, character);
-			if (validated == '\0') return false;
+			if (validated == '\0')
+			{
+				return false;
+			}
 			if (validatedText == baseText)
 			{
 				validatedText = validatedText.Insert(Mathf.Clamp(validatedPosition, 0, validatedText.Length), validated.ToString());
 				validatedPosition = Mathf.Clamp(validatedPosition + 1, 0, validatedText.Length);
 			}
-			if (mCharacterLimit > 0 && validatedText.Length > mCharacterLimit) return false;
-			if (mLineLimit > 0 && countExplicitLines(validatedText) > mLineLimit) return false;
+			if (mCharacterLimit > 0 && validatedText.Length > mCharacterLimit)
+			{
+				return false;
+			}
+			if (mLineLimit > 0 && countExplicitLines(validatedText) > mLineLimit)
+			{
+				return false;
+			}
 			mText = validatedText;
 			mCaretPosition = normalizeTextIndex(validatedPosition);
 			mSelectionAnchorPosition = mCaretPosition;
-			if (notify) onTextEdited();
+			if (notify)
+			{
+				onTextEdited();
+			}
 			return true;
 		}
 		char validatedCharacter = validateCharacter(baseText, basePosition, character);
-		if (validatedCharacter == '\0') return false;
+		if (validatedCharacter == '\0')
+		{
+			return false;
+		}
 		return commitValidatedCharacter(baseText, basePosition, validatedCharacter, notify);
 	}
 	protected bool commitValidatedCharacter(string baseText, int basePosition, char validatedCharacter, bool notify)
 	{
 		string candidate = baseText.Insert(basePosition, validatedCharacter.ToString());
-		if (mCharacterLimit > 0 && candidate.Length > mCharacterLimit) return false;
-		if (mLineLimit > 0 && countExplicitLines(candidate) > mLineLimit) return false;
+		if (mCharacterLimit > 0 && candidate.Length > mCharacterLimit)
+		{
+			return false;
+		}
+		if (mLineLimit > 0 && countExplicitLines(candidate) > mLineLimit)
+		{
+			return false;
+		}
 		mText = candidate;
 		mCaretPosition = basePosition + 1;
 		mSelectionAnchorPosition = mCaretPosition;
-		if (notify) onTextEdited();
+		if (notify)
+		{
+			onTextEdited();
+		}
 		return true;
 	}
 
@@ -1335,13 +1521,28 @@ public class FastInputField : MonoBehaviour
 			case FastInputFieldCharacterValidation.Decimal:
 			{
 				bool cursorBeforeDash = position == 0 && text.Length > 0 && text[0] == '-';
-				if (cursorBeforeDash) return '\0';
-				if (character >= '0' && character <= '9') return character;
-				if (character == '-' && position == 0 && !text.Contains("-")) return character;
+				if (cursorBeforeDash)
+				{
+					return '\0';
+				}
+				if (character >= '0' && character <= '9')
+				{
+					return character;
+				}
+				if (character == '-' && position == 0 && !text.Contains("-"))
+				{
+					return character;
+				}
 				string separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
 				char decimalCharacter = !string.IsNullOrEmpty(separator) ? separator[0] : '.';
-				if (mCharacterValidation == FastInputFieldCharacterValidation.Decimal && character == decimalCharacter && !text.Contains(decimalCharacter.ToString())) return character;
-				if (mCharacterValidation == FastInputFieldCharacterValidation.Integer && character == '.' && position == 0 && !text.Contains("-")) return '-';
+				if (mCharacterValidation == FastInputFieldCharacterValidation.Decimal && character == decimalCharacter && !text.Contains(decimalCharacter.ToString()))
+				{
+					return character;
+				}
+				if (mCharacterValidation == FastInputFieldCharacterValidation.Integer && character == '.' && position == 0 && !text.Contains("-"))
+				{
+					return '-';
+				}
 				return '\0';
 			}
 			case FastInputFieldCharacterValidation.Digit:
@@ -1353,9 +1554,18 @@ public class FastInputField : MonoBehaviour
 			case FastInputFieldCharacterValidation.EmailAddress:
 				return validateEmailCharacter(text, position, character);
 			case FastInputFieldCharacterValidation.Regex:
-				if (string.IsNullOrEmpty(mRegexValue)) return character;
-				try { return Regex.IsMatch(character.ToString(), mRegexValue) ? character : '\0'; }
-				catch (ArgumentException) { return '\0'; }
+				if (string.IsNullOrEmpty(mRegexValue))
+				{
+					return character;
+				}
+				try
+				{
+					return Regex.IsMatch(character.ToString(), mRegexValue) ? character : '\0';
+				}
+				catch (ArgumentException)
+				{
+					return '\0';
+				}
 			case FastInputFieldCharacterValidation.CustomValidator:
 				return character;
 			default:
@@ -1369,29 +1579,62 @@ public class FastInputField : MonoBehaviour
 		char nextChar = text.Length > 0 ? text[Mathf.Clamp(position + 1, 0, text.Length - 1)] : '\n';
 		if (char.IsLetter(character))
 		{
-			if (char.IsLower(character) && position == 0) return char.ToUpper(character, CultureInfo.CurrentCulture);
-			if (char.IsLower(character) && (prevChar == ' ' || prevChar == '-')) return char.ToUpper(character, CultureInfo.CurrentCulture);
-			if (char.IsUpper(character) && position > 0 && prevChar != ' ' && prevChar != '\'' && prevChar != '-' && !char.IsLower(prevChar)) return char.ToLower(character, CultureInfo.CurrentCulture);
-			if (char.IsUpper(character) && char.IsUpper(currentChar)) return '\0';
+			if (char.IsLower(character) && position == 0)
+			{
+				return char.ToUpper(character, CultureInfo.CurrentCulture);
+			}
+			if (char.IsLower(character) && (prevChar == ' ' || prevChar == '-'))
+			{
+				return char.ToUpper(character, CultureInfo.CurrentCulture);
+			}
+			if (char.IsUpper(character) && position > 0 && prevChar != ' ' && prevChar != '\'' && prevChar != '-' && !char.IsLower(prevChar))
+			{
+				return char.ToLower(character, CultureInfo.CurrentCulture);
+			}
+			if (char.IsUpper(character) && char.IsUpper(currentChar))
+			{
+				return '\0';
+			}
 			return character;
 		}
-		if (character == '\'' && currentChar != ' ' && currentChar != '\'' && nextChar != '\'' && !text.Contains("'")) return character;
-		if (char.IsLetter(prevChar) && character == '-' && currentChar != '-') return character;
+		if (character == '\'' && currentChar != ' ' && currentChar != '\'' && nextChar != '\'' && !text.Contains("'"))
+		{
+			return character;
+		}
+		if (char.IsLetter(prevChar) && character == '-' && currentChar != '-')
+		{
+			return character;
+		}
 		if ((character == ' ' || character == '-') && position != 0 && prevChar != ' ' && prevChar != '\'' && prevChar != '-' &&
-			currentChar != ' ' && currentChar != '\'' && currentChar != '-' && nextChar != ' ' && nextChar != '\'' && nextChar != '-') return character;
+			currentChar != ' ' && currentChar != '\'' && currentChar != '-' && nextChar != ' ' && nextChar != '\'' && nextChar != '-')
+		{
+			return character;
+		}
 		return '\0';
 	}
 	protected char validateEmailCharacter(string text, int position, char character)
 	{
-		if ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9')) return character;
-		if (character == '@' && text.IndexOf('@') == -1) return character;
+		if ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9'))
+		{
+			return character;
+		}
+		if (character == '@' && text.IndexOf('@') == -1)
+		{
+			return character;
+		}
 		const string specialCharacters = "!#$%&'*+-/=?^_`{|}~";
-		if (specialCharacters.IndexOf(character) != -1) return character;
+		if (specialCharacters.IndexOf(character) != -1)
+		{
+			return character;
+		}
 		if (character == '.')
 		{
 			char currentChar = text.Length > 0 ? text[Mathf.Clamp(position, 0, text.Length - 1)] : ' ';
 			char nextChar = text.Length > 0 ? text[Mathf.Clamp(position + 1, 0, text.Length - 1)] : '\n';
-			if (currentChar != '.' && nextChar != '.') return character;
+			if (currentChar != '.' && nextChar != '.')
+			{
+				return character;
+			}
 		}
 		return '\0';
 	}
@@ -1590,15 +1833,27 @@ public class FastInputField : MonoBehaviour
 	protected int findPreviousWordStart(int position)
 	{
 		position = normalizeTextIndex(position);
-		while (position > 0 && char.IsWhiteSpace(mText[position - 1])) --position;
-		while (position > 0 && !char.IsWhiteSpace(mText[position - 1])) --position;
+		while (position > 0 && char.IsWhiteSpace(mText[position - 1]))
+		{
+			--position;
+		}
+		while (position > 0 && !char.IsWhiteSpace(mText[position - 1]))
+		{
+			--position;
+		}
 		return normalizeTextIndex(position);
 	}
 	protected int findNextWordEnd(int position)
 	{
 		position = normalizeTextIndex(position);
-		while (position < mText.Length && char.IsWhiteSpace(mText[position])) ++position;
-		while (position < mText.Length && !char.IsWhiteSpace(mText[position])) ++position;
+		while (position < mText.Length && char.IsWhiteSpace(mText[position]))
+		{
+			++position;
+		}
+		while (position < mText.Length && !char.IsWhiteSpace(mText[position]))
+		{
+			++position;
+		}
 		return normalizeTextIndex(position);
 	}
 	protected int getCompositionInsertionPosition() { return hasSelection() ? getSelectionStart() : mCaretPosition; }
@@ -1608,12 +1863,21 @@ public class FastInputField : MonoBehaviour
 	}
 	protected int displayIndexToTextIndex(int displayIndex)
 	{
-		if (string.IsNullOrEmpty(mCompositionString)) return normalizeTextIndex(displayIndex);
+		if (string.IsNullOrEmpty(mCompositionString))
+		{
+			return normalizeTextIndex(displayIndex);
+		}
 		int compositionStart = getCompositionInsertionPosition();
 		int compositionEnd = compositionStart + mCompositionString.Length;
 		int removedSelectionLength = hasSelection() ? getSelectionEnd() - getSelectionStart() : 0;
-		if (displayIndex <= compositionStart) return normalizeTextIndex(displayIndex);
-		if (displayIndex <= compositionEnd) return compositionStart;
+		if (displayIndex <= compositionStart)
+		{
+			return normalizeTextIndex(displayIndex);
+		}
+		if (displayIndex <= compositionEnd)
+		{
+			return compositionStart;
+		}
 		return normalizeTextIndex(displayIndex - mCompositionString.Length + removedSelectionLength);
 	}
 	protected int countExplicitLines(string text)
@@ -1621,27 +1885,41 @@ public class FastInputField : MonoBehaviour
 		int count = 1;
 		for (int i = 0; i < text.Length; ++i)
 		{
-			if (text[i] == '\n') ++count;
+			if (text[i] == '\n')
+			{
+				++count;
+			}
 		}
 		return count;
 	}
 	protected void syncSelectionToKeyboard()
 	{
-		if (mKeyboard == null || !mKeyboard.canSetSelection) return;
+		if (mKeyboard == null || !mKeyboard.canSetSelection)
+		{
+			return;
+		}
 		int start = getSelectionStart();
 		int length = getSelectionEnd() - start;
 		mKeyboard.selection = new RangeInt(start, length);
 	}
 	protected void updateIMECursorPosition()
 	{
-		if (!mFocused || string.IsNullOrEmpty(mCompositionString) || mTextComponent == null || mTextRectTransform == null) return;
+		if (!mFocused || string.IsNullOrEmpty(mCompositionString) || mTextComponent == null || mTextRectTransform == null)
+		{
+			return;
+		}
 		Rect caret = mTextComponent.getCaretLocalRect(getVisualCaretIndex(), mCaretWidth);
 		Vector3 worldPosition = mTextRectTransform.TransformPoint(new Vector3(caret.xMin, caret.yMin, 0.0f));
 		Camera camera = mEventCamera != null ? mEventCamera : Camera.main;
 		Vector2 screenPosition = RectTransformUtility.WorldToScreenPoint(camera, worldPosition);
 		screenPosition.y = Screen.height - screenPosition.y;
-		try { Input.compositionCursorPos = screenPosition; }
-		catch (InvalidOperationException) { }
+		try
+		{
+			Input.compositionCursorPos = screenPosition;
+		}
+		catch (InvalidOperationException)
+		{
+		}
 	}
 	protected void processKeyboardEvents()
 	{
@@ -1660,8 +1938,14 @@ public class FastInputField : MonoBehaviour
 	protected void updateCompositionString()
 	{
 		string composition = string.Empty;
-		try { composition = Input.compositionString ?? string.Empty; }
-		catch (InvalidOperationException) { composition = string.Empty; }
+		try
+		{
+			composition = Input.compositionString ?? string.Empty;
+		}
+		catch (InvalidOperationException)
+		{
+			composition = string.Empty;
+		}
 		if (composition == mCompositionString)
 		{
 			return;
@@ -1702,13 +1986,25 @@ public class FastInputField : MonoBehaviour
 		for (int i = 0; i < value.Length; ++i)
 		{
 			char character = value[i];
-			if (character == '\r' || character == (char)3) character = '\n';
-			if (character == '\n' && mLineType != FastInputFieldLineType.MultiLineNewline) continue;
-			if (mCharacterLimit > 0 && result.Length >= mCharacterLimit) break;
+			if (character == '\r' || character == (char)3)
+			{
+				character = '\n';
+			}
+			if (character == '\n' && mLineType != FastInputFieldLineType.MultiLineNewline)
+			{
+				continue;
+			}
+			if (mCharacterLimit > 0 && result.Length >= mCharacterLimit)
+			{
+				break;
+			}
 			if (onValidateInput != null)
 			{
 				character = onValidateInput(result, position, character);
-				if (character == '\0') continue;
+				if (character == '\0')
+				{
+					continue;
+				}
 			}
 			else if (mCharacterValidation == FastInputFieldCharacterValidation.CustomValidator && mInputValidator != null)
 			{
@@ -1716,14 +2012,23 @@ public class FastInputField : MonoBehaviour
 				string validatedText = result;
 				int validatedPosition = position;
 				char validated = mInputValidator.Validate(ref validatedText, ref validatedPosition, character);
-				if (validated == '\0') continue;
+				if (validated == '\0')
+				{
+					continue;
+				}
 				if (validatedText == before)
 				{
 					validatedText = validatedText.Insert(Mathf.Clamp(validatedPosition, 0, validatedText.Length), validated.ToString());
 					validatedPosition = Mathf.Clamp(validatedPosition + 1, 0, validatedText.Length);
 				}
-				if (mCharacterLimit > 0 && validatedText.Length > mCharacterLimit) validatedText = validatedText.Substring(0, mCharacterLimit);
-				if (mLineLimit > 0 && countExplicitLines(validatedText) > mLineLimit) continue;
+				if (mCharacterLimit > 0 && validatedText.Length > mCharacterLimit)
+				{
+					validatedText = validatedText.Substring(0, mCharacterLimit);
+				}
+				if (mLineLimit > 0 && countExplicitLines(validatedText) > mLineLimit)
+				{
+					continue;
+				}
 				result = validatedText;
 				position = Mathf.Clamp(validatedPosition, 0, result.Length);
 				continue;
@@ -1731,11 +2036,20 @@ public class FastInputField : MonoBehaviour
 			else
 			{
 				character = validateCharacter(result, position, character);
-				if (character == '\0') continue;
+				if (character == '\0')
+				{
+					continue;
+				}
 			}
 			string candidate = result.Insert(position, character.ToString());
-			if (mCharacterLimit > 0 && candidate.Length > mCharacterLimit) break;
-			if (mLineLimit > 0 && countExplicitLines(candidate) > mLineLimit) continue;
+			if (mCharacterLimit > 0 && candidate.Length > mCharacterLimit)
+			{
+				break;
+			}
+			if (mLineLimit > 0 && countExplicitLines(candidate) > mLineLimit)
+			{
+				continue;
+			}
 			result = candidate;
 			++position;
 		}
@@ -1753,14 +2067,20 @@ public class FastInputField : MonoBehaviour
 		{
 			string keyboardText = validateKeyboardText(mKeyboard.text);
 			setTextInternal(keyboardText, true);
-			if (mKeyboard.text != keyboardText) mKeyboard.text = keyboardText;
+			if (mKeyboard.text != keyboardText)
+			{
+				mKeyboard.text = keyboardText;
+			}
 		}
 		if (mKeyboard.canGetSelection)
 		{
 			RangeInt range = mKeyboard.selection;
 			int anchor = Mathf.Clamp(range.start, 0, mText.Length);
 			int focus = Mathf.Clamp(range.start + range.length, 0, mText.Length);
-			if (anchor != mSelectionAnchorPosition || focus != mCaretPosition) setSelection(anchor, focus);
+			if (anchor != mSelectionAnchorPosition || focus != mCaretPosition)
+			{
+				setSelection(anchor, focus);
+			}
 		}
 		else if (textChanged)
 		{

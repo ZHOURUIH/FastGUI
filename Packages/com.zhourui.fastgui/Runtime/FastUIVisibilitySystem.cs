@@ -3,19 +3,21 @@ using Unity.Profiling;
 using UnityEngine;
 
 // FastCanvas的可见性状态子系统。
-// 独立维护HiddenRoot、当前/上一帧HiddenRange，并判断Visibility变化是否需要重建Draw结构。
-
+// Managed Root来自FastUIVisibility/FastUIRenderElement，本身已经绑定到当前Canvas；
+// External Root来自FastCanvas.setVisible(Transform)，需要保留完整层级合法性校验。
 public sealed class FastUIVisibilitySystem
 {
 	private static readonly ProfilerMarker REBUILD_VISIBILITY_MARKER = new("FastUI.Visibility.RebuildRanges");
 	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	private readonly HashSet<Transform> mHiddenRoots = new();
+	private readonly HashSet<Transform> mManagedHiddenRoots = new();
 	private readonly FastUIRangeData_ECSList mHiddenRenderRanges;
 	private readonly FastUIRangeData_ECSList mIndexHiddenRenderRanges;
 	private readonly FastUIRangeData_ECSList mPreviousHiddenRenderRanges;
 	private readonly FastUIRangeData_ECSList mPreviousIndexHiddenRenderRanges;
 	private readonly List<Transform> mRemoveCache = new();
 	private bool mDirty = true;
+	private bool mValidateManagedRoots;
 	public FastUIVisibilitySystem(int rangeCapacity)
 	{
 		int capacity = Mathf.Max(rangeCapacity, 4);
@@ -26,20 +28,33 @@ public sealed class FastUIVisibilitySystem
 	}
 	public FastUIRangeData_ECSList getDrawHiddenRanges() { return mHiddenRenderRanges; }
 	public FastUIRangeData_ECSList getIndexHiddenRanges() { return mIndexHiddenRenderRanges; }
-	public int getHiddenRootCount() { return mHiddenRoots.Count; }
+	public int getHiddenRootCount() { return mHiddenRoots.Count + mManagedHiddenRoots.Count; }
 	public int getHiddenRangeCount() { return mHiddenRenderRanges.Count + mIndexHiddenRenderRanges.Count; }
 	public bool isDirty() { return mDirty; }
+	public bool resolveEmptyDirtyState(ref FastUIFrameStats stats)
+	{
+		if (!mDirty || hasHierarchyState())
+		{
+			return false;
+		}
+		mDirty = false;
+		mValidateManagedRoots = false;
+		stats.mVisibilityRebuilt = true;
+		stats.mHiddenRootCount = 0;
+		stats.mHiddenRangeCount = 0;
+		return true;
+	}
 	public bool getVisible(Transform root, FastCanvas owner)
 	{
 		if (root == null)
 		{
 			return true;
 		}
-		if (root.TryGetComponent(out FastRawImage element) && element.getCanvas() == owner && !element.getVisible())
+		if (root.TryGetComponent(out FastUIRenderElement element) && element.getCanvas() == owner && !element.getVisible())
 		{
 			return false;
 		}
-		return !mHiddenRoots.Contains(root);
+		return !mManagedHiddenRoots.Contains(root) && !mHiddenRoots.Contains(root);
 	}
 	public void setVisible(Transform root, bool visible, FastCanvas owner, Transform canvasRoot)
 	{
@@ -53,32 +68,43 @@ public sealed class FastUIVisibilitySystem
 			mDirty = true;
 		}
 	}
+	public void setManagedVisible(Transform root, bool visible)
+	{
+		if (root == null)
+		{
+			return;
+		}
+		bool changed = visible ? mManagedHiddenRoots.Remove(root) : mManagedHiddenRoots.Add(root);
+		if (changed)
+		{
+			mDirty = true;
+		}
+	}
 	public void removeRoot(Transform root)
 	{
-		if (root != null && mHiddenRoots.Remove(root))
+		if (root == null)
+		{
+			return;
+		}
+		bool changed = mHiddenRoots.Remove(root);
+		changed |= mManagedHiddenRoots.Remove(root);
+		if (changed)
 		{
 			mDirty = true;
 		}
 	}
 	public void setElementVisibleRoot(Transform root, bool visible)
 	{
-		if (root == null)
-		{
-			return;
-		}
-		bool changed = visible ? mHiddenRoots.Remove(root) : mHiddenRoots.Add(root);
-		if (changed)
-		{
-			mDirty = true;
-		}
+		setManagedVisible(root, visible);
 	}
 	public void clear()
 	{
-		if (mHiddenRoots.Count == 0)
+		if (mHiddenRoots.Count == 0 && mManagedHiddenRoots.Count == 0)
 		{
 			return;
 		}
 		mHiddenRoots.Clear();
+		mManagedHiddenRoots.Clear();
 		mDirty = true;
 	}
 	public void markStructureChanged()
@@ -86,9 +112,10 @@ public sealed class FastUIVisibilitySystem
 		if (hasHierarchyState())
 		{
 			mDirty = true;
+			mValidateManagedRoots = true;
 		}
 	}
-	public bool rebuild(FastCanvas owner, Transform canvasRoot, List<FastRawImage> renderElements, FastUITransformRangeSystem transformRanges,
+	public bool rebuild(FastCanvas owner, Transform canvasRoot, List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
 		FastUIRangeData_ECSList indexDirtyRanges, bool forceIndexMode, int visibilityIndexThreshold, ref FastUIFrameStats stats)
 	{
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -99,9 +126,22 @@ public sealed class FastUIVisibilitySystem
 			mHiddenRenderRanges.Clear();
 			mIndexHiddenRenderRanges.Clear();
 			mRemoveCache.Clear();
+			int indexThreshold = Mathf.Max(visibilityIndexThreshold, 0);
+			bool validateManagedRoots = mValidateManagedRoots;
+			if (mManagedHiddenRoots.Count > 0)
+			{
+				foreach (Transform root in mManagedHiddenRoots)
+				{
+					if (root == null || validateManagedRoots && !isTransformInCanvas(root, owner, canvasRoot))
+					{
+						mRemoveCache.Add(root);
+						continue;
+					}
+					appendRootRange(root, canvasRoot, renderElements.Count, transformRanges, forceIndexMode, indexThreshold);
+				}
+			}
 			if (mHiddenRoots.Count > 0)
 			{
-				int indexThreshold = Mathf.Max(visibilityIndexThreshold, 0);
 				foreach (Transform root in mHiddenRoots)
 				{
 					if (root == null || !isTransformInCanvas(root, owner, canvasRoot))
@@ -109,67 +149,76 @@ public sealed class FastUIVisibilitySystem
 						mRemoveCache.Add(root);
 						continue;
 					}
-					int start;
-					int end;
-					if (root == canvasRoot)
-					{
-						start = 0;
-						end = renderElements.Count;
-					}
-					else
-					{
-						if (!transformRanges.tryGetNodeIndex(root, out int nodeIndex))
-						{
-							continue;
-						}
-						FastUITransformNodeRef node = transformRanges.getNode(nodeIndex);
-						start = Mathf.Clamp(node.mRenderStart, 0, renderElements.Count);
-						end = Mathf.Clamp(node.mRenderStart + node.mRenderCount, start, renderElements.Count);
-					}
-					int count = end - start;
-					if (count <= 0)
-					{
-						continue;
-					}
-					if (forceIndexMode || count <= indexThreshold)
-					{
-						mIndexHiddenRenderRanges.Add(new FastUIRangeData(start, end));
-					}
-					else
-					{
-						mHiddenRenderRanges.Add(new FastUIRangeData(start, end));
-					}
+					appendRootRange(root, canvasRoot, renderElements.Count, transformRanges, forceIndexMode, indexThreshold);
 				}
-				for (int i = 0; i < mRemoveCache.Count; ++i)
-				{
-					mHiddenRoots.Remove(mRemoveCache[i]);
-				}
-				FastUIRangeUtility.merge(mHiddenRenderRanges);
-				FastUIRangeUtility.merge(mIndexHiddenRenderRanges);
 			}
+			for (int i = 0; i < mRemoveCache.Count; ++i)
+			{
+				Transform root = mRemoveCache[i];
+				mManagedHiddenRoots.Remove(root);
+				mHiddenRoots.Remove(root);
+			}
+			FastUIRangeUtility.merge(mHiddenRenderRanges);
+			FastUIRangeUtility.merge(mIndexHiddenRenderRanges);
 			appendIndexDirtyRanges(mPreviousIndexHiddenRenderRanges, indexDirtyRanges, renderElements.Count);
 			appendIndexDirtyRanges(mIndexHiddenRenderRanges, indexDirtyRanges, renderElements.Count);
 		}
 		mDirty = false;
+		mValidateManagedRoots = false;
 		stats.mVisibilityBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		stats.mVisibilityRebuilt = true;
-		stats.mHiddenRootCount = mHiddenRoots.Count;
+		stats.mHiddenRootCount = getHiddenRootCount();
 		stats.mHiddenRangeCount = getHiddenRangeCount();
 		return !FastUIRangeUtility.isSame(mPreviousHiddenRenderRanges, mHiddenRenderRanges);
 	}
 	public void dispose()
 	{
 		mHiddenRoots.Clear();
+		mManagedHiddenRoots.Clear();
 		mRemoveCache.Clear();
 		mHiddenRenderRanges.Dispose();
 		mIndexHiddenRenderRanges.Dispose();
 		mPreviousHiddenRenderRanges.Dispose();
 		mPreviousIndexHiddenRenderRanges.Dispose();
 	}
+	private void appendRootRange(Transform root, Transform canvasRoot, int renderCount, FastUITransformRangeSystem transformRanges,
+		bool forceIndexMode, int indexThreshold)
+	{
+		int start;
+		int end;
+		if (root == canvasRoot)
+		{
+			start = 0;
+			end = renderCount;
+		}
+		else
+		{
+			if (!transformRanges.tryGetNodeIndex(root, out int nodeIndex))
+			{
+				return;
+			}
+			FastUITransformNodeRef node = transformRanges.getNode(nodeIndex);
+			start = Mathf.Clamp(node.mRenderStart, 0, renderCount);
+			end = Mathf.Clamp(node.mRenderStart + node.mRenderCount, start, renderCount);
+		}
+		int count = end - start;
+		if (count <= 0)
+		{
+			return;
+		}
+		if (forceIndexMode || count <= indexThreshold)
+		{
+			mIndexHiddenRenderRanges.Add(new FastUIRangeData(start, end));
+		}
+		else
+		{
+			mHiddenRenderRanges.Add(new FastUIRangeData(start, end));
+		}
+	}
 	private bool hasHierarchyState()
 	{
-		return mHiddenRoots.Count > 0 || mHiddenRenderRanges.Count > 0 || mIndexHiddenRenderRanges.Count > 0 || mPreviousHiddenRenderRanges.Count > 0 ||
-			mPreviousIndexHiddenRenderRanges.Count > 0;
+		return mHiddenRoots.Count > 0 || mManagedHiddenRoots.Count > 0 || mHiddenRenderRanges.Count > 0 || mIndexHiddenRenderRanges.Count > 0 ||
+			mPreviousHiddenRenderRanges.Count > 0 || mPreviousIndexHiddenRenderRanges.Count > 0;
 	}
 	private bool isTransformInCanvas(Transform root, FastCanvas owner, Transform canvasRoot)
 	{

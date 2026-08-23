@@ -1,12 +1,13 @@
 ﻿using UnityEngine;
 
-// FastClipRect的Stencil Writer/Pop渲染节点。
+// FastRectMask2D内部Stencil Writer/Pop渲染节点，用户不应手工添加。
 // Geometry只描述Clip自身形状，不参与后代元素Geometry；Writer写Stencil，Pop在子树末尾清除当前层Stencil bit。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastClipStencilGraphic : FastRawImage
+[AddComponentMenu("")]
+public class FastClipStencilGraphic : FastUIGraphicElement
 {
-	protected FastClipRect mSource;
+	protected FastRectMask2D mSource;
 	protected bool mWriter;
 	protected override void OnDisable()
 	{
@@ -16,9 +17,10 @@ public class FastClipStencilGraphic : FastRawImage
 			unregisterCanvas();
 		}
 	}
-	public FastClipRect getSource() { return mSource; }
+	public FastRectMask2D getSource() { return mSource; }
 	public bool isWriter() { return mWriter; }
-	public void setSource(FastClipRect source, bool writer)
+	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.ClipStencil; }
+	public void setSource(FastRectMask2D source, bool writer)
 	{
 		mSource = source;
 		mWriter = writer;

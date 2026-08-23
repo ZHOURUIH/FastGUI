@@ -1,38 +1,9 @@
 ﻿﻿using UnityEngine;
 
 // Benchmark模式分类与名称工具。
-// 已经得出结论并冻结到生产代码的历史A/B模式全部删除，这里只保留仍有回归价值的场景分类。
+// 这里只保留当前仍有回归价值的测试场景分类。
 public static class FastUIBenchmarkModeUtility
 {
-	// Dynamic Spatial的MaxInterval本身就是公开功能参数，因此仍然是有效测试维度。
-	public static void configureDynamicBatchInterval(FastCanvas canvas, FastUIStructureTestMode mode)
-	{
-		int interval = 0;
-		switch (mode)
-		{
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval1:
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1:
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1:
-				interval = 1;
-				break;
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval4:
-			case FastUIStructureTestMode.DynamicSpatialSteadyInterval4:
-			case FastUIStructureTestMode.DynamicSpatialMoveStableInterval4:
-			case FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4:
-			case FastUIStructureTestMode.DynamicSpatialTexture1Interval4:
-			case FastUIStructureTestMode.DynamicSpatialMaterial1Interval4:
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4:
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4:
-				interval = 4;
-				break;
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval8:
-			case FastUIStructureTestMode.DynamicSpatialOverlapInterval8:
-			case FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8:
-				interval = 8;
-				break;
-		}
-		canvas.setDynamicBatchMaxInterval(interval);
-	}
 	// 这些Case需要先把100个Group构造成交替Texture，验证真实多Batch场景。
 	public static bool isMultiBatchBaselineMode(FastUIStructureTestMode mode)
 	{
@@ -40,32 +11,6 @@ public static class FastUIBenchmarkModeUtility
 			mode == FastUIStructureTestMode.MoveLeaves1000MultiBatch ||
 			mode == FastUIStructureTestMode.PositionDeltaMutationSplit1000 ||
 			isDuplicateDirtyMode(mode);
-	}
-	// DynamicSpatial测试必须先走专用Baseline构造。
-	// 如果这里漏掉某个模式，该Case会按普通单Batch基线运行，测试虽然能执行，但结果已经失去意义。
-	public static bool isDynamicSpatialMode(FastUIStructureTestMode mode)
-	{
-		switch (mode)
-		{
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval0:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval1:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval4:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval8:
-			case FastUIStructureTestMode.DynamicSpatialOverlapInterval8:
-			case FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8:
-			case FastUIStructureTestMode.DynamicSpatialSteadyInterval4:
-			case FastUIStructureTestMode.DynamicSpatialMoveStableInterval4:
-			case FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4:
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1:
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1:
-			case FastUIStructureTestMode.DynamicSpatialTexture1Interval4:
-			case FastUIStructureTestMode.DynamicSpatialMaterial1Interval4:
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4:
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4:
-				return true;
-			default:
-				return false;
-		}
 	}
 	public static bool isDuplicateDirtyMode(FastUIStructureTestMode mode)
 	{
@@ -210,36 +155,6 @@ public static class FastUIBenchmarkModeUtility
 				return "FastClip 内移动叶节点";
 			case FastUIStructureTestMode.FastClipFastImageSliced:
 				return "FastClip + FastImage Sliced";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval0:
-				return "Dynamic Spatial 静态交错100 [Interval0]";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval1:
-				return "Dynamic Spatial 静态交错100 [Interval1]";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval4:
-				return "Dynamic Spatial 静态交错100 [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval8:
-				return "Dynamic Spatial 静态交错100 [Interval8]";
-			case FastUIStructureTestMode.DynamicSpatialOverlapInterval8:
-				return "Dynamic Spatial 重叠交错100 [Interval8]";
-			case FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8:
-				return "Dynamic Spatial HiddenRange回退Strict [Interval8]";
-			case FastUIStructureTestMode.DynamicSpatialSteadyInterval4:
-				return "Dynamic Spatial 静态稳态无Dirty [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialMoveStableInterval4:
-				return "Dynamic Spatial 移动但DrawOrder稳定 [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4:
-				return "Dynamic Spatial 碎片区Local RunOrder窗口 [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1:
-				return "Dynamic Spatial 移动跨越Overlap边界 [Interval1]";
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1:
-				return "Dynamic Spatial 中部移动跨越Overlap边界 [Interval1]";
-			case FastUIStructureTestMode.DynamicSpatialTexture1Interval4:
-				return "Dynamic Spatial 单Texture 大Run Split/BothMerge [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialMaterial1Interval4:
-				return "Dynamic Spatial 单Material 大Run Split/BothMerge [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4:
-				return "Dynamic Spatial BatchKey StrictRun左Merge [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4:
-				return "Dynamic Spatial BatchKey StrictRun右Merge [Interval4]";
 			default:
 				return mode.ToString();
 		}

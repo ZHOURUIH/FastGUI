@@ -4,23 +4,31 @@ using UnityEditor;
 using UnityEngine;
 
 // 只在Editor事件触发时扫描，不进入Player，也不在Editor每帧扫描。
-// Edit Mode与Editor Play Mode都支持；运行时动态创建的UI会在Hierarchy变化后被检测。
-// 目标是提示“存在明显SOA收益但尚未标记”的重复Record容器；不会自动添加组件，因为是否允许跨Record改绘制顺序必须由应用层确认。
+// FixedStructure与单层SparseStructure都可以给出建议；不会自动添加组件或修改StructureMode。
 [InitializeOnLoad]
 public static class FastSOAEditorAdvisor
 {
 	private struct BatchKey
 	{
-		public Type mType;
+		public int mCompatibilityID;
 		public Material mMaterial;
 		public Texture mTexture;
-		public BatchKey(FastRawImage element)
+		public BatchKey(FastUIRenderElement element)
 		{
-			mType = element != null ? element.GetType() : null;
-			mMaterial = element != null ? element.getMaterial() : null;
-			mTexture = element != null ? element.getTexture() : null;
+			mCompatibilityID = element != null ? element.getSOACompatibilityID() : 0;
+			mMaterial = element is FastUIGraphicElement graphic ? graphic.getMaterial() : null;
+			mTexture = element != null ? element.getRenderTexture() : null;
 		}
-		public bool equals(BatchKey other) { return mType == other.mType && mMaterial == other.mMaterial && mTexture == other.mTexture; }
+		public bool equals(BatchKey other) { return mCompatibilityID == other.mCompatibilityID && mMaterial == other.mMaterial && mTexture == other.mTexture; }
+	}
+	private sealed class SparseRoleCandidate
+	{
+		public int mCompatibilityID;
+		public readonly List<FastUIRenderElement> mMembers = new();
+		public readonly List<SparseRoleCandidate> mOutgoing = new();
+		public int mIndegree;
+		public bool mEmitted;
+		public SparseRoleCandidate(int compatibilityID) { mCompatibilityID = compatibilityID; }
 	}
 	private const int MIN_RECORD_COUNT = 3;
 	private const int MIN_ELEMENT_COUNT_PER_RECORD = 2;
@@ -99,22 +107,34 @@ public static class FastSOAEditorAdvisor
 		{
 			return;
 		}
-		if (!root.TryGetComponent(out FastSOARenderGroup _) &&
-			tryEvaluateCandidate(root, canvas, out int recordCount, out int elementCount, out int currentRuns, out int soaRuns))
+		if (tryEvaluateCandidate(root, canvas, out int recordCount, out int minElementCount, out int maxElementCount,
+			out int currentRuns, out int soaRuns, out FastSOAStructureMode suggestedMode))
 		{
-			int instanceID = root.GetInstanceID();
-			mCurrentCandidates.Add(instanceID);
-			if (mWarnedCandidates.Add(instanceID))
+			bool nestedCandidate = hasSOAAncestor(root, canvas);
+			bool containsNested = hasSOADescendant(root);
+			bool modeSupportedHere = suggestedMode != FastSOAStructureMode.SparseStructure || (!nestedCandidate && !containsNested);
+			root.TryGetComponent(out FastSOARenderGroup existingGroup);
+			bool needsChange = existingGroup == null || existingGroup.getStructureMode() != suggestedMode;
+			if (modeSupportedHere && needsChange)
 			{
-				bool nested = hasSOAAncestor(root, canvas);
-				Debug.LogWarning("[FastGUI SOA建议] 检测到重复Record结构存在明显Batch合并空间，但当前节点没有FastSOARenderGroup." +
-					" Path=" + getHierarchyPath(root) +
-					" | Records=" + recordCount +
-					" | Elements/Record=" + elementCount +
-					" | EstimatedBatch=" + currentRuns + "->" + soaRuns +
-					" | Saving=" + (currentRuns - soaRuns) +
-					(nested ? " | NestedCandidate=True(当前版本支持嵌套SOA完全展开)" : "") +
-					"。如果这些Record允许跨Record调整绘制顺序，建议在该节点添加FastSOARenderGroup；这里只提示，不会自动修改.", root);
+				int instanceID = root.GetInstanceID();
+				mCurrentCandidates.Add(instanceID);
+				if (mWarnedCandidates.Add(instanceID))
+				{
+					string elementText = minElementCount == maxElementCount ? minElementCount.ToString() : minElementCount + "-" + maxElementCount;
+					string action = existingGroup == null ?
+						"建议在该节点添加FastSOARenderGroup并设置StructureMode=" + suggestedMode :
+						"当前已有FastSOARenderGroup，但建议将StructureMode从" + existingGroup.getStructureMode() + "切换为" + suggestedMode;
+					Debug.LogWarning("[FastGUI SOA建议] 检测到重复Record结构存在明显Batch合并空间." +
+						" Path=" + getHierarchyPath(root) +
+						" | Mode=" + suggestedMode +
+						" | Records=" + recordCount +
+						" | Elements/Record=" + elementText +
+						" | EstimatedBatch=" + currentRuns + "->" + soaRuns +
+						" | Saving=" + (currentRuns - soaRuns) +
+						(nestedCandidate ? " | NestedCandidate=True" : "") +
+						"。" + action + "；这里只提示，不会自动修改.", root);
+				}
 			}
 		}
 		for (int i = 0; i < root.childCount; ++i)
@@ -122,56 +142,205 @@ public static class FastSOAEditorAdvisor
 			scanTransform(root.GetChild(i), canvas, false);
 		}
 	}
-	private static bool tryEvaluateCandidate(Transform root, FastCanvas canvas, out int recordCount, out int elementCount,
-		out int currentRuns, out int soaRuns)
+	private static bool tryEvaluateCandidate(Transform root, FastCanvas canvas, out int recordCount, out int minElementCount,
+		out int maxElementCount, out int currentRuns, out int soaRuns, out FastSOAStructureMode suggestedMode)
 	{
 		recordCount = root != null ? root.childCount : 0;
-		elementCount = 0;
+		minElementCount = 0;
+		maxElementCount = 0;
 		currentRuns = 0;
 		soaRuns = 0;
+		suggestedMode = FastSOAStructureMode.FixedStructure;
 		if (root == null || recordCount < MIN_RECORD_COUNT)
 		{
 			return false;
 		}
-		List<List<FastRawImage>> records = new(recordCount);
-		int expectedCount = -1;
+		List<List<FastUIRenderElement>> records = new(recordCount);
+		List<Transform> recordRoots = new(recordCount);
+		minElementCount = int.MaxValue;
 		for (int recordIndex = 0; recordIndex < recordCount; ++recordIndex)
 		{
-			List<FastRawImage> elements = new();
+			Transform recordRoot = root.GetChild(recordIndex);
+			List<FastUIRenderElement> elements = new();
 			bool hasBarrier = false;
-			collectRenderElements(root.GetChild(recordIndex), canvas, elements, ref hasBarrier);
+			collectRenderElements(recordRoot, canvas, elements, ref hasBarrier);
 			if (hasBarrier || elements.Count < MIN_ELEMENT_COUNT_PER_RECORD)
 			{
 				return false;
 			}
-			if (expectedCount < 0)
+			recordRoots.Add(recordRoot);
+			records.Add(elements);
+			minElementCount = Mathf.Min(minElementCount, elements.Count);
+			maxElementCount = Mathf.Max(maxElementCount, elements.Count);
+		}
+		currentRuns = countRecordMajorRuns(records);
+		if (tryGetFixedElementCount(records, out int fixedElementCount))
+		{
+			int fixedRuns = countFixedSOARuns(records, fixedElementCount);
+			if (hasEnoughSaving(currentRuns, fixedRuns))
 			{
-				expectedCount = elements.Count;
+				soaRuns = fixedRuns;
+				suggestedMode = FastSOAStructureMode.FixedStructure;
+				return true;
 			}
-			else if (expectedCount != elements.Count)
+			return false;
+		}
+		if (!tryBuildSparseLanes(recordRoots, records, out List<SparseRoleCandidate> orderedRoles))
+		{
+			return false;
+		}
+		int sparseRuns = countSparseSOARuns(orderedRoles);
+		if (!hasEnoughSaving(currentRuns, sparseRuns))
+		{
+			return false;
+		}
+		soaRuns = sparseRuns;
+		suggestedMode = FastSOAStructureMode.SparseStructure;
+		return true;
+	}
+	private static bool tryGetFixedElementCount(List<List<FastUIRenderElement>> records, out int elementCount)
+	{
+		elementCount = records.Count > 0 ? records[0].Count : 0;
+		for (int recordIndex = 1; recordIndex < records.Count; ++recordIndex)
+		{
+			if (records[recordIndex].Count != elementCount)
 			{
 				return false;
 			}
-			records.Add(elements);
 		}
-		elementCount = expectedCount;
 		for (int slot = 0; slot < elementCount; ++slot)
 		{
-			Type referenceType = records[0][slot].GetType();
-			for (int recordIndex = 1; recordIndex < recordCount; ++recordIndex)
+			int referenceCompatibilityID = records[0][slot].getSOACompatibilityID();
+			for (int recordIndex = 1; recordIndex < records.Count; ++recordIndex)
 			{
-				if (records[recordIndex][slot].GetType() != referenceType)
+				if (records[recordIndex][slot].getSOACompatibilityID() != referenceCompatibilityID)
 				{
 					return false;
 				}
 			}
 		}
-		currentRuns = countRecordMajorRuns(records);
-		soaRuns = countSOARuns(records, elementCount);
+		return true;
+	}
+	private static bool tryBuildSparseLanes(List<Transform> recordRoots, List<List<FastUIRenderElement>> records,
+		out List<SparseRoleCandidate> orderedRoles)
+	{
+		orderedRoles = new();
+		Dictionary<string, SparseRoleCandidate> roleMap = new();
+		List<SparseRoleCandidate> roles = new();
+		for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
+		{
+			HashSet<SparseRoleCandidate> recordRoleSet = new();
+			SparseRoleCandidate previousRole = null;
+			List<FastUIRenderElement> elements = records[recordIndex];
+			for (int elementIndex = 0; elementIndex < elements.Count; ++elementIndex)
+			{
+				FastUIRenderElement element = elements[elementIndex];
+				string roleKey = getSparseRoleKey(recordRoots[recordIndex], element.transform);
+				if (string.IsNullOrEmpty(roleKey))
+				{
+					return false;
+				}
+				if (!roleMap.TryGetValue(roleKey, out SparseRoleCandidate role))
+				{
+					role = new SparseRoleCandidate(element.getSOACompatibilityID());
+					roleMap.Add(roleKey, role);
+					roles.Add(role);
+				}
+				else if (role.mCompatibilityID != element.getSOACompatibilityID())
+				{
+					return false;
+				}
+				if (!recordRoleSet.Add(role))
+				{
+					return false;
+				}
+				role.mMembers.Add(element);
+				if (previousRole != null && previousRole != role && !previousRole.mOutgoing.Contains(role))
+				{
+					previousRole.mOutgoing.Add(role);
+					++role.mIndegree;
+				}
+				previousRole = role;
+			}
+		}
+		for (int pass = 0; pass < roles.Count; ++pass)
+		{
+			SparseRoleCandidate selected = null;
+			for (int roleIndex = 0; roleIndex < roles.Count; ++roleIndex)
+			{
+				SparseRoleCandidate role = roles[roleIndex];
+				if (!role.mEmitted && role.mIndegree == 0)
+				{
+					selected = role;
+					break;
+				}
+			}
+			if (selected == null)
+			{
+				return false;
+			}
+			selected.mEmitted = true;
+			orderedRoles.Add(selected);
+			for (int edgeIndex = 0; edgeIndex < selected.mOutgoing.Count; ++edgeIndex)
+			{
+				--selected.mOutgoing[edgeIndex].mIndegree;
+			}
+		}
+		return true;
+	}
+	private static string getSparseRoleKey(Transform record, Transform elementTransform)
+	{
+		List<Transform> pathNodes = new();
+		Transform current = elementTransform;
+		while (current != null && current != record)
+		{
+			pathNodes.Add(current);
+			current = current.parent;
+		}
+		if (current != record)
+		{
+			return null;
+		}
+		if (pathNodes.Count == 0)
+		{
+			return "$SELF";
+		}
+		string key = string.Empty;
+		for (int i = pathNodes.Count - 1; i >= 0; --i)
+		{
+			Transform node = pathNodes[i];
+			if (key.Length > 0)
+			{
+				key += "/";
+			}
+			key += node.name + "#" + getSameNameSiblingOccurrence(node);
+		}
+		return key;
+	}
+	private static int getSameNameSiblingOccurrence(Transform node)
+	{
+		Transform parent = node != null ? node.parent : null;
+		if (parent == null)
+		{
+			return 0;
+		}
+		int occurrence = 0;
+		int siblingIndex = node.GetSiblingIndex();
+		for (int i = 0; i < siblingIndex; ++i)
+		{
+			if (parent.GetChild(i).name == node.name)
+			{
+				++occurrence;
+			}
+		}
+		return occurrence;
+	}
+	private static bool hasEnoughSaving(int currentRuns, int soaRuns)
+	{
 		int saving = currentRuns - soaRuns;
 		return saving >= MIN_BATCH_SAVING && soaRuns * 4 <= currentRuns * 3;
 	}
-	private static void collectRenderElements(Transform root, FastCanvas canvas, List<FastRawImage> result, ref bool hasBarrier)
+	private static void collectRenderElements(Transform root, FastCanvas canvas, List<FastUIRenderElement> result, ref bool hasBarrier)
 	{
 		if (root == null || hasBarrier)
 		{
@@ -181,13 +350,13 @@ public static class FastSOAEditorAdvisor
 		{
 			return;
 		}
-		if (root.GetComponent<FastClipRect>() != null || root.GetComponent<FastMask>() != null ||
+		if (root.GetComponent<FastRectMask2D>() != null || root.GetComponent<FastMask>() != null ||
 			root.GetComponent<FastClipStencilGraphic>() != null || root.GetComponent<FastMaskPopGraphic>() != null)
 		{
 			hasBarrier = true;
 			return;
 		}
-		if (root.TryGetComponent(out FastRawImage element))
+		if (root.TryGetComponent(out FastUIRenderElement element))
 		{
 			result.Add(element);
 		}
@@ -196,14 +365,14 @@ public static class FastSOAEditorAdvisor
 			collectRenderElements(root.GetChild(i), canvas, result, ref hasBarrier);
 		}
 	}
-	private static int countRecordMajorRuns(List<List<FastRawImage>> records)
+	private static int countRecordMajorRuns(List<List<FastUIRenderElement>> records)
 	{
 		int runCount = 0;
 		bool hasPrevious = false;
 		BatchKey previous = default;
 		for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
 		{
-			List<FastRawImage> elements = records[recordIndex];
+			List<FastUIRenderElement> elements = records[recordIndex];
 			for (int slot = 0; slot < elements.Count; ++slot)
 			{
 				BatchKey current = new(elements[slot]);
@@ -217,7 +386,7 @@ public static class FastSOAEditorAdvisor
 		}
 		return runCount;
 	}
-	private static int countSOARuns(List<List<FastRawImage>> records, int elementCount)
+	private static int countFixedSOARuns(List<List<FastUIRenderElement>> records, int elementCount)
 	{
 		int runCount = 0;
 		bool hasPrevious = false;
@@ -227,6 +396,46 @@ public static class FastSOAEditorAdvisor
 			for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
 			{
 				BatchKey current = new(records[recordIndex][slot]);
+				if (!hasPrevious || !current.equals(previous))
+				{
+					++runCount;
+				}
+				previous = current;
+				hasPrevious = true;
+			}
+		}
+		return runCount;
+	}
+	private static int countSparseSOARuns(List<SparseRoleCandidate> orderedRoles)
+	{
+		int runCount = 0;
+		bool hasPrevious = false;
+		BatchKey previous = default;
+		List<BatchKey> laneKeys = new();
+		for (int roleIndex = 0; roleIndex < orderedRoles.Count; ++roleIndex)
+		{
+			laneKeys.Clear();
+			List<FastUIRenderElement> members = orderedRoles[roleIndex].mMembers;
+			for (int memberIndex = 0; memberIndex < members.Count; ++memberIndex)
+			{
+				BatchKey key = new(members[memberIndex]);
+				bool exists = false;
+				for (int keyIndex = 0; keyIndex < laneKeys.Count; ++keyIndex)
+				{
+					if (laneKeys[keyIndex].equals(key))
+					{
+						exists = true;
+						break;
+					}
+				}
+				if (!exists)
+				{
+					laneKeys.Add(key);
+				}
+			}
+			for (int keyIndex = 0; keyIndex < laneKeys.Count; ++keyIndex)
+			{
+				BatchKey current = laneKeys[keyIndex];
 				if (!hasPrevious || !current.equals(previous))
 				{
 					++runCount;
@@ -251,6 +460,26 @@ public static class FastSOAEditorAdvisor
 				break;
 			}
 			current = current.parent;
+		}
+		return false;
+	}
+	private static bool hasSOADescendant(Transform root)
+	{
+		if (root == null)
+		{
+			return false;
+		}
+		for (int i = 0; i < root.childCount; ++i)
+		{
+			Transform child = root.GetChild(i);
+			if (child.TryGetComponent(out FastSOARenderGroup group) && group.isActiveAndEnabled)
+			{
+				return true;
+			}
+			if (hasSOADescendant(child))
+			{
+				return true;
+			}
 		}
 		return false;
 	}

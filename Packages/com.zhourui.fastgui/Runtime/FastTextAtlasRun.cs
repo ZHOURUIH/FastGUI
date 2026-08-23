@@ -1,10 +1,10 @@
 ﻿using UnityEngine;
 
 // FastText只有在同一段文字真实跨Font/Atlas时才创建该节点。
-// 普通单Atlas文字仍然由FastText自身一个RenderElement完成，不经过这里。
+// 它是Text渲染分段，不是RawImage；只复用Graphic公共生命周期/Mask/Slot能力。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastTextAtlasRun : FastRawImage
+public class FastTextAtlasRun : FastUIGraphicElement
 {
 	protected FastText mOwner;
 	protected int mRunIndex = -1;
@@ -12,6 +12,9 @@ public class FastTextAtlasRun : FastRawImage
 	protected Texture mAtlasTexture;
 	public FastText getOwner() { return mOwner; }
 	public int getRunIndex() { return mRunIndex; }
+	public override Texture getRenderTexture() { return mAtlasTexture != null ? mAtlasTexture : Texture2D.whiteTexture; }
+	public override bool requiresTMPVertexLayout() { return true; }
+	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.TextAtlasRun; }
 	public override bool requiresGeometryRebuildForColor() { return mOwner != null && mOwner.hasRichColor(); }
 	public override bool geometryControlsVertexColor() { return true; }
 	public override bool requiresGeometryRebuildForMatrixTransform() { return true; }
@@ -36,23 +39,17 @@ public class FastTextAtlasRun : FastRawImage
 		mAtlasTexture = atlasTexture;
 		Material material = FastUITextMaterialVariantCache.acquire(baseMaterial, atlasTexture);
 		base.setMaterial(material);
-		setTexture(atlasTexture);
+		notifyBatchChanged();
 		markVertexDirty(FastUIDirtyFlags.Geometry);
 	}
 	public void releaseRenderSource()
 	{
 		releaseMaterialVariant();
 		base.setMaterial(null);
-		setTexture(null);
+		notifyBatchChanged();
 	}
-	public void syncOwnerColor(Color color)
-	{
-		base.setColor(color);
-	}
-	public void markRunGeometryDirty()
-	{
-		markVertexDirty(FastUIDirtyFlags.Geometry);
-	}
+	public void syncOwnerColor(Color color) { base.setColor(color); }
+	public void markRunGeometryDirty() { markVertexDirty(FastUIDirtyFlags.Geometry); }
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{
 		builder.Clear();

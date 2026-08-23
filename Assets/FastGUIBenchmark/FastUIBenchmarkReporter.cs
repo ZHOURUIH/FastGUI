@@ -44,11 +44,11 @@ public sealed class FastUIBenchmarkReporter
 		builder.AppendLine("FastInputField:FastText(TMP)+FastClip(Stencil) | Caret/Selection:FastUIGeometry | Input:RegisteredAdapterOrDefaultRect | TMP_InputFieldComponent:Unused");
 		builder.AppendLine("FastMask/FastClip:StencilBits+SubtreePop | FastClipGeometry:Writer+PopOnly | DescendantGeometry:Unchanged | DefaultMaskShader:UGUI Canvas Default | NestedDepthMax:8");
 		builder.AppendLine("EasyECSContainer:RemoveRange/InsertRange=BuiltIn | EnsureCount=FastUIOnly | SortProduction=DirectColumnSortFast | SortCandidate=Int.Sort/Range.SortByStart");
-		builder.AppendLine("EasyECSBurst:Version=1.4.0 | Available:" + FastUIBurstPositionJobs.isAvailable() +
-			" | PositionPolicy:AdaptiveDirectOrBurst | ZeroCopy:BurstView | OffsetMin:" + FastUIBurstPositionJobs.OFFSET_MIN_SLOT_COUNT +
+		builder.AppendLine("EasyECSBurst:Version=1.5.0 | Available:" + FastUIBurstPositionJobs.isAvailable() +
+			" | PositionPolicy:DirectThenMeasuredChunk | OffsetMin:" + FastUIBurstPositionJobs.OFFSET_MIN_SLOT_COUNT +
 			" | TransformMin:" + FastUIBurstPositionJobs.TRANSFORM_MIN_SLOT_COUNT + " | DeltaMin:" + FastUIBurstPositionJobs.DELTA_QUEUE_MIN_COUNT +
-			" | OffsetBatch:" + FastUIBurstPositionJobs.OFFSET_INNER_LOOP_BATCH_COUNT + " | TransformBatch:" +
-			FastUIBurstPositionJobs.TRANSFORM_INNER_LOOP_BATCH_COUNT + " | DeltaBatch:" + FastUIBurstPositionJobs.DELTA_INNER_LOOP_BATCH_COUNT);
+			" | Chunk:" + FastUIBurstPositionJobs.PRODUCTION_CHUNK_SIZE +
+			" | OuterBatch:" + FastUIBurstPositionJobs.PARALLEL_OUTER_BATCH_COUNT);
 		builder.AppendLine("CanvasHierarchySuspend:Enabled | Canvas整体失活=>保留RenderActive | Resume=>Single RenderOrder Scan | ChangedOnly=>Index Patch | Inactive期间RectTransform变化=>Resume校验");
 		builder.AppendLine("FastClipStructure:Stencil | ClipRoot=0且Clipped=0=>Hierarchy结构变化不触发Clip全量扫描 | Clip变化=>只刷新MaskState/Batch,不重建后代Geometry");
 		builder.AppendLine("StaticStructurePatch:MaxInterval=0 | Insert=>Prefix ZeroCapacity Insert+Local Capacity Patch | Remove=>Tombstone Local Capacity Patch | DynamicSpatial=>Full Fallback");

@@ -9,21 +9,21 @@ public static class FastUIInputFieldBenchmark
 	public static string run(FastCanvas canvas, TMP_FontAsset font)
 	{
 		StringBuilder builder = new();
-		builder.AppendLine("================ V52 FastInputField TMP Text Validation ==================================================");
+		builder.AppendLine("================ FastInputField TMP Text Validation ==================================================");
 		if (canvas == null)
 		{
-			builder.AppendLine("[V52 FastInputField Assert] Setup:False | Reason:FastCanvas为空");
+			builder.AppendLine("[FastInputField Assert] Setup:False | Reason:FastCanvas为空");
 			return builder.ToString();
 		}
 		if (font == null)
 		{
-			builder.AppendLine("[V52 FastInputField Assert] Setup:False | Reason:TMP_FontAsset为空");
+			builder.AppendLine("[FastInputField Assert] Setup:False | Reason:TMP_FontAsset为空");
 			return builder.ToString();
 		}
 		GameObject root = null;
 		try
 		{
-			root = new GameObject("V52FastInputFieldBenchmark", typeof(RectTransform));
+			root = new GameObject("FastInputFieldBenchmark", typeof(RectTransform));
 			RectTransform rootRect = (RectTransform)root.transform;
 			rootRect.SetParent(canvas.transform, false);
 			rootRect.anchorMin = new Vector2(0.5f, 0.5f);
@@ -104,8 +104,11 @@ public static class FastUIInputFieldBenchmark
 			bool literalRichText = !input.getTextComponent().getRichText() && input.getTextComponent().getText() == input.getText();
 			Material fontMaterial = font.material;
 			Texture expectedTexture = fontMaterial != null ? fontMaterial.mainTexture : null;
-			if (expectedTexture == null) expectedTexture = font.atlasTexture;
-			bool tmpMaterial = input.getTextComponent().getMaterial() == fontMaterial && input.getTextComponent().getTexture() == expectedTexture;
+			if (expectedTexture == null)
+			{
+				expectedTexture = font.atlasTexture;
+			}
+			bool tmpMaterial = input.getTextComponent().getMaterial() == fontMaterial && input.getTextComponent().getRenderTexture() == expectedTexture;
 			bool clip = input.getViewportClip() != null && input.getViewportClip().getCanvas() == canvas;
 			input.setTextWithoutNotify("ABCDE");
 			input.setCaretPosition(2);
@@ -135,16 +138,23 @@ public static class FastUIInputFieldBenchmark
 				input.setTextWithoutNotify(longText ? "HP:100" : "HP:99");
 				input.setCaretPosition(input.getText().Length);
 				int vertices = input.getTextComponent().getVisibleGlyphCount() * 4;
-				if (longText) vertex6 = vertices; else vertex5 = vertices;
+				if (longText)
+				{
+					vertex6 = vertices;
+				}
+				else
+				{
+					vertex5 = vertices;
+				}
 			}
 			watch.Stop();
 			double avgMs = watch.Elapsed.TotalMilliseconds / toggleCount;
-			builder.AppendLine("[V52 FastInputField Setup] Font:" + font.name + " | Material:" + (fontMaterial != null ? fontMaterial.name : "null") +
+			builder.AppendLine("[FastInputField Setup] Font:" + font.name + " | Material:" + (fontMaterial != null ? fontMaterial.name : "null") +
 				" | Atlas:" + (expectedTexture != null ? expectedTexture.name : "null") + " | TextRenderer:FastText(TMP) | Viewport:FastClip");
-			builder.AppendLine("[V52 FastInputField] ToggleText1000 | Avg:" + avgMs.ToString("F4", CultureInfo.InvariantCulture) + " ms | Vertex5:" + vertex5 +
+			builder.AppendLine("[FastInputField] ToggleText1000 | Avg:" + avgMs.ToString("F4", CultureInfo.InvariantCulture) + " ms | Vertex5:" + vertex5 +
 				" | Vertex6:" + vertex6 + " | CaretRects:" + input.getCaretGraphic().getRectCount() + " | SelectionRects:" +
 				input.getSelectionGraphic().getRectCount());
-			builder.AppendLine("[V52 FastInputField Assert] Basic:" + basic + " | BatchNotify:" + batchNotify + " | FocusSelectAll:" + focusSelectAll + " | Selection:" + selection + " | InvalidKeepsSelection:" + invalidKeepsSelection +
+			builder.AppendLine("[FastInputField Assert] Basic:" + basic + " | BatchNotify:" + batchNotify + " | FocusSelectAll:" + focusSelectAll + " | Selection:" + selection + " | InvalidKeepsSelection:" + invalidKeepsSelection +
 				" | Delete:" + delete + " | CharacterLimit:" + characterLimit + " | Integer:" + integer + " | Decimal:" + decimalNumber +
 				" | Regex:" + regex + " | Email:" + email + " | Pin:" + pin + " | Password:" + password + " | MultiLine:" + multiline +
 				" | LiteralRichText:" + literalRichText + " | TMPMaterial:" + tmpMaterial + " | Clip:" + clip + " | Caret:" + caret +
@@ -152,7 +162,7 @@ public static class FastUIInputFieldBenchmark
 		}
 		catch (System.Exception e)
 		{
-			builder.AppendLine("[V52 FastInputField Assert] Exception:False | Type:" + e.GetType().FullName + " | Message:" + e.Message + " | Stack:" + e.StackTrace);
+			builder.AppendLine("[FastInputField Assert] Exception:False | Type:" + e.GetType().FullName + " | Message:" + e.Message + " | Stack:" + e.StackTrace);
 		}
 		finally
 		{

@@ -16,13 +16,16 @@ public class FastUIVisibility : MonoBehaviour
 	protected bool mInitialized;
 	protected void Awake()
 	{
+		// Active对象创建后OnEnable会立即完成Canvas绑定，Awake只初始化，避免每个Item重复Hierarchy查找。
 		ensureInit();
-		refreshCanvas();
 	}
 	protected void OnEnable()
 	{
 		ensureInit();
-		refreshCanvas();
+		if (!FastUICloneUtility.tryBindVisibility(this))
+		{
+			refreshCanvas();
+		}
 	}
 	protected void OnDestroy()
 	{
@@ -38,7 +41,10 @@ public class FastUIVisibility : MonoBehaviour
 		{
 			return;
 		}
-		refreshCanvas();
+		if (!FastUICloneUtility.tryBindVisibility(this))
+		{
+			refreshCanvas();
+		}
 	}
 	public bool getVisible() { return mVisible; }
 	public void setVisible(bool visible)
@@ -50,7 +56,7 @@ public class FastUIVisibility : MonoBehaviour
 		mVisible = visible;
 		if (mCanvas != null)
 		{
-			mCanvas.setVisible(mRectTransform, visible);
+			mCanvas.setVisibilityRootVisible(mRectTransform, visible);
 		}
 	}
 	public RectTransform getRectTransform()
@@ -59,6 +65,21 @@ public class FastUIVisibility : MonoBehaviour
 		return mRectTransform;
 	}
 	public FastCanvas getCanvas() { return mCanvas; }
+	public bool bindCloneCanvas(FastCanvas canvas)
+	{
+		ensureInit();
+		bool changed = mCanvas != canvas;
+		if (mCanvas != null && changed)
+		{
+			mCanvas.removeVisibilityRoot(mRectTransform);
+		}
+		mCanvas = canvas;
+		if (mCanvas != null && !mVisible)
+		{
+			mCanvas.setVisibilityRootVisible(mRectTransform, false);
+		}
+		return changed;
+	}
 	public void refreshCanvas()
 	{
 		ensureInit();
@@ -67,7 +88,7 @@ public class FastUIVisibility : MonoBehaviour
 		{
 			if (mCanvas != null)
 			{
-				mCanvas.setVisible(mRectTransform, mVisible);
+				mCanvas.setVisibilityRootVisible(mRectTransform, mVisible);
 			}
 			return;
 		}
@@ -78,21 +99,12 @@ public class FastUIVisibility : MonoBehaviour
 		mCanvas = canvas;
 		if (mCanvas != null)
 		{
-			mCanvas.setVisible(mRectTransform, mVisible);
+			mCanvas.setVisibilityRootVisible(mRectTransform, mVisible);
 		}
 	}
 	protected FastCanvas findCanvas()
 	{
-		Transform cur = transform;
-		while (cur != null)
-		{
-			if (cur.TryGetComponent(out FastCanvas canvas))
-			{
-				return canvas;
-			}
-			cur = cur.parent;
-		}
-		return null;
+		return (mRectTransform != null ? (Component)mRectTransform : this).GetComponentInParent<FastCanvas>(true);
 	}
 	protected void ensureInit()
 	{
@@ -100,7 +112,7 @@ public class FastUIVisibility : MonoBehaviour
 		{
 			return;
 		}
-		mRectTransform = GetComponent<RectTransform>();
+		mRectTransform = transform as RectTransform;
 		mInitialized = true;
 	}
 }

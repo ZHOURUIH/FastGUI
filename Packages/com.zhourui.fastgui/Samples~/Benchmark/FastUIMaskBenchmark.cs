@@ -7,23 +7,23 @@ public static class FastUIMaskBenchmark
 	public static string run(FastCanvas canvas)
 	{
 		StringBuilder builder = new();
-		builder.AppendLine("================ V55.8 FastMask UGUI Default Shader Validation ==========================================================");
+		builder.AppendLine("================ FastMask UGUI Default Shader Validation ==========================================================");
 		if (canvas == null)
 		{
-			builder.AppendLine("[V55.8 FastMask Assert] Canvas:False");
+			builder.AppendLine("[FastMask Assert] Canvas:False");
 			return builder.ToString();
 		}
-		GameObject outerObject = createNode("V55MaskOuter", canvas.transform, new Vector2(160.0f, 160.0f));
+		GameObject outerObject = createNode("FastMaskOuter", canvas.transform, new Vector2(160.0f, 160.0f));
 		FastRawImage outer = outerObject.AddComponent<FastRawImage>();
 		FastMask outerMask = outerObject.AddComponent<FastMask>();
-		GameObject childObject = createNode("V55MaskChild", outerObject.transform, new Vector2(120.0f, 120.0f));
+		GameObject childObject = createNode("FastMaskChild", outerObject.transform, new Vector2(120.0f, 120.0f));
 		FastRawImage child = childObject.AddComponent<FastRawImage>();
-		GameObject child2Object = createNode("V55MaskChild2", outerObject.transform, new Vector2(110.0f, 110.0f));
+		GameObject child2Object = createNode("FastMaskChild2", outerObject.transform, new Vector2(110.0f, 110.0f));
 		FastRawImage child2 = child2Object.AddComponent<FastRawImage>();
-		GameObject innerObject = createNode("V55MaskInner", outerObject.transform, new Vector2(100.0f, 100.0f));
+		GameObject innerObject = createNode("FastMaskInner", outerObject.transform, new Vector2(100.0f, 100.0f));
 		FastRawImage inner = innerObject.AddComponent<FastRawImage>();
 		FastMask innerMask = innerObject.AddComponent<FastMask>();
-		GameObject innerChildObject = createNode("V55MaskInnerChild", innerObject.transform, new Vector2(80.0f, 80.0f));
+		GameObject innerChildObject = createNode("FastMaskInnerChild", innerObject.transform, new Vector2(80.0f, 80.0f));
 		FastRawImage innerChild = innerChildObject.AddComponent<FastRawImage>();
 		outerMask.refreshMaskStates();
 		innerMask.refreshMaskStates();
@@ -79,15 +79,15 @@ public static class FastUIMaskBenchmark
 		int cacheCount = FastUIMaskMaterialCache.getCachedMaterialCount();
 		bool sharedReaderMaterial = childMaterial != null && childMaterial == child2Material;
 		bool nestedDepth = outerMask.getDepth() == 0 && innerMask.getDepth() == 1;
-		builder.AppendLine("[V55.8 FastMask Setup] Model:StencilBits+Pop | MaxDepth:" + FastMaskUtility.MAX_MASK_DEPTH +
+		builder.AppendLine("[FastMask Setup] Model:StencilBits+Pop | MaxDepth:" + FastMaskUtility.MAX_MASK_DEPTH +
 			" | DefaultShader:" + (outerMaterial != null && outerMaterial.shader != null ? outerMaterial.shader.name : "null") +
 			" | UGUIDefaultShader:" + (uguiDefaultMaterial != null && uguiDefaultMaterial.shader != null ? uguiDefaultMaterial.shader.name : "null") +
 			" | CachedMaterials:" + cacheCount);
-		builder.AppendLine("[V55.8 FastMask State] Outer:" + outerState.mStencilRef + "/" + outerState.mReadMask + "/" + outerState.mWriteMask +
+		builder.AppendLine("[FastMask State] Outer:" + outerState.mStencilRef + "/" + outerState.mReadMask + "/" + outerState.mWriteMask +
 			" | Child:" + childState.mStencilRef + "/" + childState.mReadMask +
 			" | Inner:" + innerState.mStencilRef + "/" + innerState.mReadMask + "/" + innerState.mWriteMask +
 			" | InnerChild:" + innerChildState.mStencilRef + "/" + innerChildState.mReadMask);
-		builder.AppendLine("[V55.8 FastMask Assert] OuterWriter:" + outerWriter +
+		builder.AppendLine("[FastMask Assert] OuterWriter:" + outerWriter +
 			" | OuterReader:" + outerReader +
 			" | InnerWriter:" + innerWriter +
 			" | InnerReader:" + innerReader +
@@ -113,7 +113,7 @@ public static class FastUIMaskBenchmark
 		string shaderName = material != null && material.shader != null ? material.shader.name : "null";
 		int sourceID = source != null ? source.GetInstanceID() : 0;
 		int materialID = material != null ? material.GetInstanceID() : 0;
-		builder.AppendLine("[V55.8 Mask Material] " + label +
+		builder.AppendLine("[Mask Material] " + label +
 			" | SourceID:" + sourceID + " | RuntimeID:" + materialID + " | SameSource:" + (source == material) + " | Shader:" + shaderName +
 			" | Has:" + getHas(material, "_Stencil") + "/" + getHas(material, "_StencilComp") + "/" + getHas(material, "_StencilOp") + "/" +
 			getHas(material, "_StencilWriteMask") + "/" + getHas(material, "_StencilReadMask") + "/" + getHas(material, "_ColorMask") +

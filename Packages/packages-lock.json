@@ -1,7 +1,7 @@
 {
   "dependencies": {
     "com.unity.burst": {
-      "version": "1.8.24",
+      "version": "1.8.30",
       "depth": 0,
       "source": "registry",
       "dependencies": {
@@ -64,7 +64,7 @@
       "depth": 0,
       "source": "git",
       "dependencies": {},
-      "hash": "742597f065e326f4fe4c193493aeaba5c6c2bc1e"
+      "hash": "0660d3e86d5003a700b69dfb5067b60f949f87d1"
     },
     "com.zhourui.fastgui": {
       "version": "file:com.zhourui.fastgui",

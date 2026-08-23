@@ -104,8 +104,11 @@ public static class FastUIInputFieldBenchmark
 			bool literalRichText = !input.getTextComponent().getRichText() && input.getTextComponent().getText() == input.getText();
 			Material fontMaterial = font.material;
 			Texture expectedTexture = fontMaterial != null ? fontMaterial.mainTexture : null;
-			if (expectedTexture == null) expectedTexture = font.atlasTexture;
-			bool tmpMaterial = input.getTextComponent().getMaterial() == fontMaterial && input.getTextComponent().getTexture() == expectedTexture;
+			if (expectedTexture == null)
+			{
+				expectedTexture = font.atlasTexture;
+			}
+			bool tmpMaterial = input.getTextComponent().getMaterial() == fontMaterial && input.getTextComponent().getRenderTexture() == expectedTexture;
 			bool clip = input.getViewportClip() != null && input.getViewportClip().getCanvas() == canvas;
 			input.setTextWithoutNotify("ABCDE");
 			input.setCaretPosition(2);
@@ -135,7 +138,14 @@ public static class FastUIInputFieldBenchmark
 				input.setTextWithoutNotify(longText ? "HP:100" : "HP:99");
 				input.setCaretPosition(input.getText().Length);
 				int vertices = input.getTextComponent().getVisibleGlyphCount() * 4;
-				if (longText) vertex6 = vertices; else vertex5 = vertices;
+				if (longText)
+				{
+					vertex6 = vertices;
+				}
+				else
+				{
+					vertex5 = vertices;
+				}
 			}
 			watch.Stop();
 			double avgMs = watch.Elapsed.TotalMilliseconds / toggleCount;

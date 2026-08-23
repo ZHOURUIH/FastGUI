@@ -3,7 +3,7 @@
 public static class FastMaskUtility
 {
 	public const int MAX_MASK_DEPTH = 8;
-	public static FastUIMaskState calculateState(FastRawImage element)
+	public static FastUIMaskState calculateState(FastUIGraphicElement element)
 	{
 		if (element == null)
 		{
@@ -22,7 +22,7 @@ public static class FastMaskUtility
 			return FastUIMaskState.writer(parentDepth, attachedMask.getShowMaskGraphic());
 		}
 		int depth = countActiveMasks(element.transform.parent, canvas);
-		if (!(element is FastClipStencilGraphic) && element.transform.TryGetComponent(out FastClipRect selfClip) &&
+		if (!(element is FastClipStencilGraphic) && element.transform.TryGetComponent(out FastRectMask2D selfClip) &&
 			selfClip.isClipActiveForCanvas(canvas))
 		{
 			++depth;
@@ -44,7 +44,7 @@ public static class FastMaskUtility
 			{
 				++depth;
 			}
-			if (current.TryGetComponent(out FastClipRect clip) && clip.isClipActiveForCanvas(canvas))
+			if (current.TryGetComponent(out FastRectMask2D clip) && clip.isClipActiveForCanvas(canvas))
 			{
 				++depth;
 			}
@@ -62,7 +62,7 @@ public static class FastMaskUtility
 	}
 	private static void refreshRecursive(Transform node)
 	{
-		if (node.TryGetComponent(out FastRawImage image))
+		if (node.TryGetComponent(out FastUIGraphicElement image))
 		{
 			image.refreshMaskStateFromHierarchy();
 		}

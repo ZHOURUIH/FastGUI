@@ -1,7 +1,7 @@
 ﻿using EasyECS;
 // FastUI只保留EasyECS当前没有提供，或者还需要先做FastUI实测性能门槛的List算法。
 // RemoveRange/InsertRange等结构操作直接使用EasyECS生成API。
-// SortFast暂时保留旧Direct Column路径，与EasyECS Int.Sort/Range.SortByStart做V55.1同数据性能对照，通过后即可继续删除。
+// SortFast暂时保留Direct Column路径；只有在EasyECS内置Sort达到同等性能后才移除。
 public static class FastUIECSListUtility
 {
 	public static void EnsureCount(this Int_ECSList list, int count, int fillValue = 0)

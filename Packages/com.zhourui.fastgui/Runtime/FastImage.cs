@@ -20,9 +20,10 @@ public enum FastUIImageFillMethod
 }
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastImage : FastRawImage
+public class FastImage : FastUIGraphicElement
 {
 	[SerializeField] protected Sprite mSprite;
+	protected Texture mCachedSpriteTexture;
 	[SerializeField] protected FastUIImageType mType = FastUIImageType.Simple;
 	[SerializeField] protected bool mPreserveAspect;
 	[SerializeField] protected bool mFillCenter = true;
@@ -40,14 +41,23 @@ public class FastImage : FastRawImage
 	public bool getFillClockwise() { return mFillClockwise; }
 	public int getFillOrigin() { return mFillOrigin; }
 	public float getPixelsPerUnitMultiplier() { return mPixelsPerUnitMultiplier; }
+	public override Texture getRenderTexture() { return mSprite != null && mSprite.texture != null ? mSprite.texture : Texture2D.whiteTexture; }
+	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.Image; }
 	public void setSprite(Sprite sprite)
 	{
 		if (mSprite == sprite)
 		{
 			return;
 		}
+		Texture oldTexture = mSprite != null ? mSprite.texture : null;
 		mSprite = sprite;
-		applySprite(true);
+		Texture newTexture = mSprite != null ? mSprite.texture : null;
+		mCachedSpriteTexture = newTexture;
+		if (oldTexture != newTexture)
+		{
+			notifyBatchChanged();
+		}
+		markVertexDirty(FastUIDirtyFlags.Geometry);
 	}
 	public void setType(FastUIImageType type)
 	{
@@ -183,14 +193,26 @@ public class FastImage : FastRawImage
 				break;
 		}
 		Vector3[] positions = builder.getPositions();
-		for (int i = 0; i < builder.getVertexCount(); ++i)
+		int vertexCount = builder.getVertexCount();
+		if (tryGetGeometryTranslation(out Vector3 translation))
 		{
-			positions[i] = transformGeometryPoint(canvasWorldToLocal, positions[i]);
+			for (int i = 0; i < vertexCount; ++i)
+			{
+				positions[i] += translation;
+			}
+		}
+		else
+		{
+			Matrix4x4 geometryMatrix = getGeometryLocalToCanvasMatrix(canvasWorldToLocal);
+			for (int i = 0; i < vertexCount; ++i)
+			{
+				positions[i] = geometryMatrix.MultiplyPoint3x4(positions[i]);
+			}
 		}
 	}
 	protected override void Awake()
 	{
-		applySprite(false);
+		mCachedSpriteTexture = mSprite != null ? mSprite.texture : null;
 		base.Awake();
 	}
 	protected override void OnDidApplyAnimationProperties()
@@ -198,22 +220,13 @@ public class FastImage : FastRawImage
 		mFillAmount = Mathf.Clamp01(mFillAmount);
 		mPixelsPerUnitMultiplier = Mathf.Max(mPixelsPerUnitMultiplier, 0.01f);
 		mFillOrigin = FastUIImageUtility.clampFillOrigin(mFillMethod, mFillOrigin);
-		applySprite(true);
-		base.OnDidApplyAnimationProperties();
-	}
-	protected void applySprite(bool notify)
-	{
 		Texture texture = mSprite != null ? mSprite.texture : null;
-		Rect uvRect = FastUIImageUtility.getOuterUVRect(mSprite);
-		if (!notify)
+		if (texture != mCachedSpriteTexture)
 		{
-			mTexture = texture;
-			mUVRect = uvRect;
-			return;
+			mCachedSpriteTexture = texture;
+			notifyBatchChanged();
 		}
-		setTexture(texture);
-		mUVRect = uvRect;
-		markVertexDirty(FastUIDirtyFlags.Geometry);
+		base.OnDidApplyAnimationProperties();
 	}
 	private bool usesPreserveAspectGeometry(FastUIImageType type)
 	{

@@ -46,21 +46,6 @@ public class FastUITest : MonoBehaviour
 		FastUIStructureTestMode.DuplicateDirty10x100,
 		FastUIStructureTestMode.DuplicateDirty100x10,
 		FastUIStructureTestMode.DuplicateDirty1000x1,
-		FastUIStructureTestMode.DynamicSpatialStaticInterval0,
-		FastUIStructureTestMode.DynamicSpatialStaticInterval1,
-		FastUIStructureTestMode.DynamicSpatialStaticInterval4,
-		FastUIStructureTestMode.DynamicSpatialStaticInterval8,
-		FastUIStructureTestMode.DynamicSpatialOverlapInterval8,
-		FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8,
-		FastUIStructureTestMode.DynamicSpatialSteadyInterval4,
-		FastUIStructureTestMode.DynamicSpatialMoveStableInterval4,
-		FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4,
-		FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1,
-		FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1,
-		FastUIStructureTestMode.DynamicSpatialTexture1Interval4,
-		FastUIStructureTestMode.DynamicSpatialMaterial1Interval4,
-		FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4,
-		FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4,
 		// 先跑Topology，让首次Simple->Sliced容量增长也在Warmup阶段真实经过Local Capacity Patch。
 		FastUIStructureTestMode.FastImageTopologySimpleSliced,
 		FastUIStructureTestMode.FastImageSimple,
@@ -101,7 +86,7 @@ public class FastUITest : MonoBehaviour
 	protected FastUIVisibility mWindowVisibility;
 	protected RectTransform[] mGroups;
 	protected FastUIVisibility[] mGroupVisibility;
-	protected FastRawImage[] mImages;
+	protected FastUIGraphicElement[] mImages;
 	protected Vector3[] mImageBasePositions;
 	protected RectTransform[] mImageRects;
 	protected Vector3[] mMutationOldPositions;
@@ -253,8 +238,6 @@ public class FastUITest : MonoBehaviour
 	protected long mHiddenRangeTotal;
 	protected long mClipRootTotal;
 	protected long mClippedElementTotal;
-	protected long mClipAppliedElementTotal;
-	protected long mClipApplyTotal;
 	protected long mSlotCountTotal;
 	protected int mSlotCapacityMax;
 	protected int mIndexRebuildCount;
@@ -280,7 +263,7 @@ public class FastUITest : MonoBehaviour
 		mTotalImageCount = mGroupCount * mItemsPerGroup;
 		mGroups = new RectTransform[mGroupCount];
 		mGroupVisibility = new FastUIVisibility[mGroupCount];
-		mImages = new FastRawImage[mTotalImageCount];
+		mImages = new FastUIGraphicElement[mTotalImageCount];
 		mImageBasePositions = new Vector3[mTotalImageCount];
 		mImageRects = new RectTransform[mTotalImageCount];
 		mMutationOldPositions = new Vector3[mTotalImageCount];
@@ -295,45 +278,45 @@ public class FastUITest : MonoBehaviour
 		mReadyTime = Time.realtimeSinceStartup + Mathf.Max(mStartDelay, 0.0f);
 		if (mAutoBenchmark)
 		{
-			Debug.Log("[FastUI V50 FastClip Benchmark] 已创建" + mTotalImageCount + "个FastRawImage,开始运行正式生产路径回归测试.");
-			Debug.Log("[FastUI V50 FastClip Benchmark] Runtime:" + Application.unityVersion + " | Platform:" + Application.platform +
+			Debug.Log("[FastUI Benchmark] 已创建" + mTotalImageCount + "个FastRawImage,开始运行正式生产路径回归测试.");
+			Debug.Log("[FastUI Benchmark] Runtime:" + Application.unityVersion + " | Platform:" + Application.platform +
 				" | Editor:" + Application.isEditor + " | VSync:" + QualitySettings.vSyncCount + " | TargetFPS:" + Application.targetFrameRate +
 				" | ScriptingBackend:" + getScriptingBackendName() + " | CppConfigurationTag:" + getCppCompilerConfigurationTag() + " | Architecture:" +
 				getArchitectureName() + " | DevelopmentBuild:" + Debug.isDebugBuild + " | WindowRenderBoundary:" +
 				(mCanvas != null && mCanvas.transform == mWindow));
 			FastUIMeshRenderer renderer = mCanvas.getMeshRenderer();
-			Debug.Log("[FastUI V50 FastClip Benchmark] EasyECS Position Backend:" + renderer.getPositionBackendName() + " | Reason:" +
+			Debug.Log("[FastUI Benchmark] EasyECS Position Backend:" + renderer.getPositionBackendName() + " | Reason:" +
 				renderer.getPositionBackendReason() + " | Unsafe:" + renderer.isPositionUnsafeBackend());
 			Debug.Log(
-				"[FastUI V50 FastClip Benchmark] EasyECS PositionDelta Backend:" +
+				"[FastUI Benchmark] EasyECS PositionDelta Backend:" +
 				renderer.getPositionDeltaBackendName() + " | Reason:" + renderer.getPositionDeltaBackendReason() +
 				" | Unsafe:" + renderer.isPositionDeltaUnsafeBackend()
 			);
-			Debug.Log("[FastUI V50 FastClip Benchmark] EasyECS DynamicRunDecision Backend:" + renderer.getDynamicRunDecisionBackendName() +
+			Debug.Log("[FastUI Benchmark] EasyECS DynamicRunDecision Backend:" + renderer.getDynamicRunDecisionBackendName() +
 				" | Reason:" + renderer.getDynamicRunDecisionBackendReason() + " | Unsafe:" + renderer.isDynamicRunDecisionUnsafeBackend());
-			Debug.Log("[FastUI V50 FastClip Benchmark] EasyECS Int/Bool/Range:" + renderer.getIntBackendName() + "/" +
+			Debug.Log("[FastUI Benchmark] EasyECS Int/Bool/Range:" + renderer.getIntBackendName() + "/" +
 				renderer.getBoolBackendName() + "/" + renderer.getRangeBackendName() + " | Unsafe:" + renderer.isIntUnsafeBackend() + "/" +
 				renderer.isBoolUnsafeBackend() + "/" + renderer.isRangeUnsafeBackend());
 			Debug.Log(
-				"[FastUI V50 FastClip Benchmark] EasyECS Color/UV/GeometryRange:" +
+				"[FastUI Benchmark] EasyECS Color/UV/GeometryRange:" +
 				renderer.getColorBackendName() + "/" + renderer.getUVBackendName() + "/" + renderer.getGeometryRangeBackendName() +
 				" | Unsafe:" + renderer.isColorUnsafeBackend() + "/" + renderer.isUVUnsafeBackend() + "/" +
 				renderer.isGeometryRangeUnsafeBackend()
 			);
-			Debug.Log("[FastUI V50 FastClip Benchmark] EasyECS BatchRun/SpatialRun/DrawRun/SubMeshDescriptor:" +
+			Debug.Log("[FastUI Benchmark] EasyECS BatchRun/SpatialRun/DrawRun/SubMeshDescriptor:" +
 				renderer.getBatchRunBackendName() + "/" + renderer.getSpatialRunBackendName() + "/" + renderer.getDrawRunBackendName() + "/" +
 				renderer.getSubMeshDescriptorBackendName() + " | Unsafe:" + renderer.isBatchRunUnsafeBackend() + "/" + renderer.isSpatialRunUnsafeBackend() +
 					"/" +
 				renderer.isDrawRunUnsafeBackend() + "/" + renderer.isSubMeshDescriptorUnsafeBackend());
 			Debug.Log(
-				"[FastUI V50 FastClip Benchmark] EasyECS TransformNode Backend:" +
+				"[FastUI Benchmark] EasyECS TransformNode Backend:" +
 				mCanvas.getTransformNodeBackendName() + " | Reason:" + mCanvas.getTransformNodeBackendReason() +
 				" | Unsafe:" + mCanvas.isTransformNodeUnsafeBackend()
 			);
-			Debug.Log("[FastUI V50 FastClip Benchmark] PositionDelta Adaptive阈值:Count>=" + mCanvas.getPositionDeltaPackedQueueMinCount() +
+			Debug.Log("[FastUI Benchmark] PositionDelta Adaptive阈值:Count>=" + mCanvas.getPositionDeltaPackedQueueMinCount() +
 				"使用PackedQueue,否则Direct.");
 			Debug.Log(
-				"[FastUI V50 FastClip Benchmark] Unsafe边界:FastUIMeshRenderer调用侧0个unsafe方法," +
+				"[FastUI Benchmark] Unsafe边界:FastUIMeshRenderer调用侧0个unsafe方法," +
 				"PositionDelta Queue使用EasyECS Direct Column;NativeArray零拷贝转换集中在FastUINativeArrayBridge."
 			);
 			bool allRuntimeStructUnsafe =
@@ -354,7 +337,7 @@ public class FastUITest : MonoBehaviour
 			if (!allRuntimeStructUnsafe)
 			{
 				Debug.LogError(
-					"[FastUI V50 FastClip Benchmark] Runtime struct ECS存在非Unsafe Backend,停止自动Benchmark." +
+					"[FastUI Benchmark] Runtime struct ECS存在非Unsafe Backend,停止自动Benchmark." +
 					"请确认FastUI.asmdef的Allow Unsafe Code已开启并使用EasyECS 1.1.0."
 				);
 				mAutoBenchmark = false;
@@ -406,19 +389,28 @@ public class FastUITest : MonoBehaviour
 				int itemY = itemIndex / mItemColumnCount;
 				Vector3 itemPosition = new(itemX * mInterval.x, -itemY * mInterval.y, 0.0f);
 				rect.localPosition = itemPosition;
-				// 中部元素使用FastImage子类。普通Case下它仍是Simple固定Quad，不改变旧基线；专项拓扑Case可以真实覆盖后半段Index搬移。
-				FastRawImage image = imageIndex == fastImageIndex ? itemObject.AddComponent<FastImage>() : itemObject.AddComponent<FastRawImage>();
-				image.setTexture(mTextureA);
+				// 中部元素使用独立FastImage。FastImage不再伪装成RawImage，RawImage专属Texture/UV测试不会调用它。
+				FastUIGraphicElement image;
+				if (imageIndex == fastImageIndex)
+				{
+					image = itemObject.AddComponent<FastImage>();
+				}
+				else
+				{
+					FastRawImage rawImage = itemObject.AddComponent<FastRawImage>();
+					rawImage.setTexture(mTextureA);
+					image = rawImage;
+				}
 				mImages[imageIndex] = image;
 				mImageRects[imageIndex] = rect;
 				mImageBasePositions[imageIndex] = itemPosition;
 			}
 		}
 	}
-	// V72生产冻结回归：FastUI API负责同步现有位置缓存；外部直接修改RectTransform时必须显式notifyPositionChanged。
+	// 生产回归契约：FastUI API负责同步现有位置缓存；外部直接修改RectTransform时必须显式notifyPositionChanged。
 	protected void validateCachedPositionProductionContract()
 	{
-		FastRawImage image = mImages[0];
+		FastRawImage image = mImages[0] as FastRawImage;
 		RectTransform rect = mImageRects[0];
 		Vector3 originalPosition = rect.localPosition;
 		image.setLocalPosition(originalPosition + new Vector3(3.25f, -1.75f, 0.0f));
@@ -440,10 +432,7 @@ public class FastUITest : MonoBehaviour
 			isPositionEqual(topRight, canvasWorldToLocal.MultiplyPoint3x4(worldCorners[2])) &&
 			isPositionEqual(bottomRight, canvasWorldToLocal.MultiplyPoint3x4(worldCorners[3]));
 	}
-	protected bool isPositionEqual(Vector3 a, Vector3 b)
-	{
-		return (a - b).sqrMagnitude <= 0.0001f;
-	}
+	protected bool isPositionEqual(Vector3 a, Vector3 b) { return (a - b).sqrMagnitude <= 0.0001f; }
 	protected void OnDestroy()
 	{
 		mCaseExecutor?.dispose();
@@ -516,22 +505,20 @@ public class FastUITest : MonoBehaviour
 		mCaseIndex = -1;
 		mReadyTime = Time.realtimeSinceStartup + Mathf.Max(mStartDelay, 0.0f);
 		mCaseExecutor.resetState();
-		Debug.Log("[FastUI V50 FastClip Benchmark] 重新开始自动测试");
+		Debug.Log("[FastUI Benchmark] 重新开始自动测试");
 	}
-	// 每个Case先恢复Baseline，并仅配置仍属于测试维度的Dynamic Spatial间隔，再进入Warmup。
-	// 已冻结的生产算法不再提供Benchmark强制切换入口，避免历史A/B代码继续污染主流程。
+	// 每个Case先恢复Baseline，再进入Warmup。历史Dynamic Spatial Case已从生产回归列表移除。
 	protected void beginCase(int caseIndex)
 	{
 		mCaseIndex = caseIndex;
 		FastUIStructureTestMode mode = TEST_CASES[mCaseIndex];
-		FastUIBenchmarkModeUtility.configureDynamicBatchInterval(mCanvas, mode);
 		mCaseExecutor.resetState();
 		mCaseExecutor.setupCaseBaseline(mode);
 		mToggleState = false;
 		mPhase = FastUIBenchmarkPhase.Warmup;
 		mPhaseStartTime = Time.realtimeSinceStartup;
 		Debug.Log(
-			"[FastUI V50 FastClip Benchmark] 开始:" +
+			"[FastUI Benchmark] 开始:" +
 			FastUIBenchmarkModeUtility.getModeName(mode) +
 			",预热" + mWarmupTime.ToString("F1") + "秒");
 	}
@@ -542,7 +529,7 @@ public class FastUITest : MonoBehaviour
 		mPhase = FastUIBenchmarkPhase.Sampling;
 		mPhaseStartTime = Time.realtimeSinceStartup;
 		Debug.Log(
-			"[FastUI V50 FastClip Benchmark] 采样:" +
+			"[FastUI Benchmark] 采样:" +
 			FastUIBenchmarkModeUtility.getModeName(TEST_CASES[mCaseIndex]) +
 			",采样" + mSampleTime.ToString("F1") + "秒");
 	}
@@ -685,8 +672,6 @@ public class FastUITest : MonoBehaviour
 		mHiddenRangeTotal = 0;
 		mClipRootTotal = 0;
 		mClippedElementTotal = 0;
-		mClipAppliedElementTotal = 0;
-		mClipApplyTotal = 0;
 		mSlotCountTotal = 0;
 		mSlotCapacityMax = 0;
 		mIndexRebuildCount = 0;
@@ -835,8 +820,6 @@ public class FastUITest : MonoBehaviour
 		mHiddenRangeTotal += stats.mHiddenRangeCount;
 		mClipRootTotal += stats.mClipRootCount;
 		mClippedElementTotal += stats.mClippedElementCount;
-		mClipAppliedElementTotal += stats.mClipAppliedElementCount;
-		mClipApplyTotal += stats.mClipApplyCount;
 		mSlotCountTotal += stats.mVertexSlotCount;
 		mSlotCapacityMax = Mathf.Max(mSlotCapacityMax, stats.mVertexSlotCapacity);
 		if (stats.mIndexRebuilt)
@@ -1004,8 +987,6 @@ public class FastUITest : MonoBehaviour
 			mHiddenRangeAvg = (double)mHiddenRangeTotal / frameCount,
 			mClipRootAvg = (double)mClipRootTotal / frameCount,
 			mClippedElementAvg = (double)mClippedElementTotal / frameCount,
-			mClipAppliedElementAvg = (double)mClipAppliedElementTotal / frameCount,
-			mClipApplyAvg = (double)mClipApplyTotal / frameCount,
 			mSlotCountAvg = (double)mSlotCountTotal / frameCount,
 			mSlotCapacityMax = mSlotCapacityMax,
 			mIndexRebuildCount = mIndexRebuildCount,
@@ -1020,7 +1001,6 @@ public class FastUITest : MonoBehaviour
 	protected void finishAll()
 	{
 		mPhase = FastUIBenchmarkPhase.Complete;
-		mCanvas.setDynamicBatchMaxInterval(0);
 		mCaseExecutor.resetState();
 		mReporter.writeReport();
 	}
@@ -1034,10 +1014,7 @@ public class FastUITest : MonoBehaviour
 		return "Unknown";
 #endif
 	}
-	private string getArchitectureName()
-	{
-		return System.IntPtr.Size == 8 ? "64-bit" : "32-bit";
-	}
+	private string getArchitectureName() { return System.IntPtr.Size == 8 ? "64-bit" : "32-bit"; }
 	private string getCppCompilerConfigurationTag()
 	{
 		return string.IsNullOrEmpty(mCppCompilerConfigurationTag) ? "Unknown(UserTag)" : mCppCompilerConfigurationTag + "(UserTag)";

@@ -11,7 +11,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private readonly FastUIVisibility mWindowVisibility;
 	private readonly RectTransform[] mGroups;
 	private readonly FastUIVisibility[] mGroupVisibility;
-	private readonly FastRawImage[] mImages;
+	private readonly FastUIGraphicElement[] mImages;
 	private readonly Vector3[] mImageBasePositions;
 	private readonly RectTransform[] mImageRects;
 	private readonly Vector3[] mMutationOldPositions;
@@ -22,10 +22,12 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private readonly FastImage mFastImage;
 	private readonly Texture2D mFastImageTexture;
 	private readonly Sprite mFastImageSprite;
+	private readonly Sprite mFastImageBaselineSpriteA;
+	private readonly Sprite mFastImageBaselineSpriteB;
 	private readonly FastRawImage mClipRawImage;
-	private readonly FastClipRect mRawClip;
-	private readonly FastClipRect mFastImageClip;
-	private readonly FastClipRect mGroupClip;
+	private readonly FastRectMask2D mRawClip;
+	private readonly FastRectMask2D mFastImageClip;
+	private readonly FastRectMask2D mGroupClip;
 	private readonly RectTransform mClipGroupTransform;
 	private readonly Vector2 mClipGroupBaseSize;
 	private readonly int mGroupCount;
@@ -39,7 +41,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private double mLastRectWriteMS;
 	private double mLastNotifyMS;
 	public FastUIBenchmarkCaseExecutor(FastCanvas canvas, RectTransform window, FastUIVisibility windowVisibility, RectTransform[] groups,
-		FastUIVisibility[] groupVisibility, FastRawImage[] images, Vector3[] imageBasePositions, RectTransform[] imageRects,
+		FastUIVisibility[] groupVisibility, FastUIGraphicElement[] images, Vector3[] imageBasePositions, RectTransform[] imageRects,
 		Vector3[] mutationOldPositions, Texture textureA, Texture textureB, Material materialA, Material materialB, int groupCount,
 		int itemsPerGroup, int itemColumnCount, Vector2 itemSize, Vector2 interval, float moveAmplitude)
 	{
@@ -70,6 +72,8 @@ public sealed class FastUIBenchmarkCaseExecutor
 		}
 		if (mFastImage != null)
 		{
+			mFastImageBaselineSpriteA = createBenchmarkSprite(mTextureA as Texture2D, Vector4.zero, "FastUI_Benchmark_BaselineSpriteA");
+			mFastImageBaselineSpriteB = createBenchmarkSprite(mTextureB as Texture2D, Vector4.zero, "FastUI_Benchmark_BaselineSpriteB");
 			mFastImageTexture = new Texture2D(32, 32, TextureFormat.RGBA32, false);
 			mFastImageTexture.name = "FastUI_Benchmark_ImageTexture";
 			mFastImageTexture.wrapMode = TextureWrapMode.Clamp;
@@ -90,13 +94,13 @@ public sealed class FastUIBenchmarkCaseExecutor
 		mClipRawImage = null;
 		if (mFastImage != null)
 		{
-			mFastImageClip = mFastImage.gameObject.AddComponent<FastClipRect>();
+			mFastImageClip = mFastImage.gameObject.AddComponent<FastRectMask2D>();
 			mFastImageClip.enabled = false;
 			mClipGroupTransform = mFastImage.getRectTransform().parent as RectTransform;
 			if (mClipGroupTransform != null)
 			{
 				mClipGroupBaseSize = mClipGroupTransform.sizeDelta;
-				mGroupClip = mClipGroupTransform.gameObject.AddComponent<FastClipRect>();
+				mGroupClip = mClipGroupTransform.gameObject.AddComponent<FastRectMask2D>();
 				mGroupClip.enabled = false;
 			}
 		}
@@ -107,25 +111,25 @@ public sealed class FastUIBenchmarkCaseExecutor
 			Transform preferredParent = mClipGroupTransform;
 			for (int i = 0; i < mImages.Length; ++i)
 			{
-				FastRawImage image = mImages[i];
-				if (image == null || image is FastImage)
+				FastUIGraphicElement image = mImages[i];
+				if (image is not FastRawImage rawImage)
 				{
 					continue;
 				}
-				if (preferredParent != null && image.transform.parent != preferredParent)
+				if (preferredParent != null && rawImage.transform.parent != preferredParent)
 				{
 					continue;
 				}
-				mClipRawImage = image;
+				mClipRawImage = rawImage;
 				break;
 			}
 			if (mClipRawImage == null)
 			{
 				for (int i = 0; i < mImages.Length; ++i)
 				{
-					if (mImages[i] != null && !(mImages[i] is FastImage))
+					if (mImages[i] is FastRawImage rawImage)
 					{
-						mClipRawImage = mImages[i];
+						mClipRawImage = rawImage;
 						break;
 					}
 				}
@@ -133,7 +137,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 		}
 		if (mClipRawImage != null)
 		{
-			mRawClip = mClipRawImage.gameObject.AddComponent<FastClipRect>();
+			mRawClip = mClipRawImage.gameObject.AddComponent<FastRectMask2D>();
 			mRawClip.enabled = false;
 		}
 		mGroupCount = groupCount;
@@ -143,8 +147,14 @@ public sealed class FastUIBenchmarkCaseExecutor
 		mInterval = interval;
 		mMoveAmplitude = moveAmplitude;
 	}
-	public double getLastRectWriteMS() { return mLastRectWriteMS; }
-	public double getLastNotifyMS() { return mLastNotifyMS; }
+	public double getLastRectWriteMS()
+	{
+		return mLastRectWriteMS;
+	}
+	public double getLastNotifyMS()
+	{
+		return mLastNotifyMS;
+	}
 	public void resetFrameTimings()
 	{
 		mLastRectWriteMS = 0.0;
@@ -454,7 +464,11 @@ public sealed class FastUIBenchmarkCaseExecutor
 	}
 	private void uv1()
 	{
-		mImages[mImages.Length / 2].setUVRect(mToggleState ? new Rect(0.1f, 0.1f, 0.8f, 0.8f) : new Rect(0.0f, 0.0f, 1.0f, 1.0f));
+		FastRawImage image = getRawImageAtOrNear(mImages.Length / 2);
+		if (image != null)
+		{
+			image.setUVRect(mToggleState ? new Rect(0.1f, 0.1f, 0.8f, 0.8f) : new Rect(0.0f, 0.0f, 1.0f, 1.0f));
+		}
 	}
 	private void toggleEnabled1()
 	{
@@ -462,7 +476,8 @@ public sealed class FastUIBenchmarkCaseExecutor
 	}
 	private void toggleTexture1()
 	{
-		mImages[mImages.Length / 2].setTexture(mToggleState ? mTextureB : mTextureA);
+		FastRawImage image = getRawImageAtOrNear(mImages.Length / 2);
+		image?.setTexture(mToggleState ? mTextureB : mTextureA);
 	}
 	private void toggleDynamicStrictMergeLeft()
 	{
@@ -471,7 +486,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 			return;
 		}
 		int center = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 2);
-		mImages[center].setTexture(mToggleState ? mTextureB : mTextureA);
+		getRawImageAtOrNear(center)?.setTexture(mToggleState ? mTextureB : mTextureA);
 	}
 	private void toggleDynamicStrictMergeRight()
 	{
@@ -480,7 +495,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 			return;
 		}
 		int center = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 2);
-		mImages[center].setTexture(mToggleState ? mTextureA : mTextureB);
+		getRawImageAtOrNear(center)?.setTexture(mToggleState ? mTextureA : mTextureB);
 	}
 	private void toggleTexture100Contiguous()
 	{
@@ -493,21 +508,66 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private void toggleTextureContiguous(int count)
 	{
 		Texture texture = mToggleState ? mTextureB : mTextureA;
-		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
-		int start = Mathf.Max(0, mImages.Length / 2 - count / 2);
-		int end = Mathf.Min(start + count, mImages.Length);
-		for (int i = start; i < end; ++i)
+		int rawCount = getRawImageCount();
+		count = Mathf.Min(Mathf.Max(count, 1), rawCount);
+		if (count <= 0)
 		{
-			mImages[i].setTexture(texture);
+			return;
+		}
+		int center = mImages.Length / 2;
+		int left = center;
+		int right = center + 1;
+		int changed = 0;
+		while (changed < count && (left >= 0 || right < mImages.Length))
+		{
+			if (left >= 0)
+			{
+				if (mImages[left] is FastRawImage leftRaw)
+				{
+					leftRaw.setTexture(texture);
+					++changed;
+				}
+				--left;
+			}
+			if (changed >= count)
+			{
+				break;
+			}
+			if (right < mImages.Length)
+			{
+				if (mImages[right] is FastRawImage rightRaw)
+				{
+					rightRaw.setTexture(texture);
+					++changed;
+				}
+				++right;
+			}
 		}
 	}
 	private void toggleTextureSparse(int count)
 	{
 		Texture texture = mToggleState ? mTextureB : mTextureA;
-		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
-		for (int i = 0; i < count; ++i)
+		int rawCount = getRawImageCount();
+		count = Mathf.Min(Mathf.Max(count, 1), rawCount);
+		if (count <= 0)
 		{
-			mImages[(int)((long)i * mImages.Length / count)].setTexture(texture);
+			return;
+		}
+		int step = Mathf.Max(rawCount / count, 1);
+		int rawIndex = 0;
+		int changed = 0;
+		for (int i = 0; i < mImages.Length && changed < count; ++i)
+		{
+			if (mImages[i] is not FastRawImage rawImage)
+			{
+				continue;
+			}
+			if (rawIndex % step == 0)
+			{
+				rawImage.setTexture(texture);
+				++changed;
+			}
+			++rawIndex;
 		}
 	}
 	private void toggleMaterial1()
@@ -654,7 +714,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 	}
 	private void changeSibling1()
 	{
-		FastRawImage image = mImages[0];
+		FastUIGraphicElement image = mImages[0];
 		if (mToggleState)
 		{
 			image.setAsLastSibling();
@@ -749,7 +809,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 		{
 			for (int i = 0; i < mImages.Length; ++i)
 			{
-				mImages[i].setTexture(mTextureB);
+				setBenchmarkTexture(mImages[i], mTextureB);
 				if (i >= 3)
 				{
 					mImages[i].setMaterial(mMaterialB);
@@ -757,11 +817,11 @@ public sealed class FastUIBenchmarkCaseExecutor
 			}
 			if (mImages.Length > 0)
 			{
-				mImages[0].setTexture(mTextureA);
+				setBenchmarkTexture(mImages[0], mTextureA);
 			}
 			if (mImages.Length > 2)
 			{
-				mImages[2].setTexture(mTextureA);
+				setBenchmarkTexture(mImages[2], mTextureA);
 			}
 			return;
 		}
@@ -769,7 +829,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 		{
 			for (int i = 0; i < mImages.Length; ++i)
 			{
-				mImages[i].setTexture(mTextureB);
+				setBenchmarkTexture(mImages[i], mTextureB);
 				mImages[i].setMaterial(mMaterialB);
 			}
 			if (mImages.Length >= 5)
@@ -778,8 +838,8 @@ public sealed class FastUIBenchmarkCaseExecutor
 				mImages[middleIndex].setMaterial(mMaterialA);
 				mImages[middleIndex + 1].setMaterial(mMaterialA);
 				mImages[middleIndex + 2].setMaterial(mMaterialA);
-				mImages[middleIndex].setTexture(mTextureA);
-				mImages[middleIndex + 2].setTexture(mTextureA);
+				setBenchmarkTexture(mImages[middleIndex], mTextureA);
+				setBenchmarkTexture(mImages[middleIndex + 2], mTextureA);
 			}
 			return;
 		}
@@ -789,7 +849,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 			for (int i = 0; i < mImages.Length; ++i)
 			{
 				mImages[i].setMaterial(mMaterialB);
-				mImages[i].setTexture(mTextureB);
+				setBenchmarkTexture(mImages[i], mTextureB);
 			}
 			if (mImages.Length >= 3)
 			{
@@ -797,16 +857,16 @@ public sealed class FastUIBenchmarkCaseExecutor
 				if (mode == FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4)
 				{
 					mImages[center - 1].setMaterial(mMaterialA);
-					mImages[center - 1].setTexture(mTextureA);
+					setBenchmarkTexture(mImages[center - 1], mTextureA);
 					mImages[center].setMaterial(mMaterialA);
-					mImages[center].setTexture(mTextureB);
+					setBenchmarkTexture(mImages[center], mTextureB);
 				}
 				else
 				{
 					mImages[center].setMaterial(mMaterialA);
-					mImages[center].setTexture(mTextureA);
+					setBenchmarkTexture(mImages[center], mTextureA);
 					mImages[center + 1].setMaterial(mMaterialA);
-					mImages[center + 1].setTexture(mTextureB);
+					setBenchmarkTexture(mImages[center + 1], mTextureB);
 				}
 			}
 			return;
@@ -814,7 +874,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 		int alternatingCount = Mathf.Min(Mathf.Min(100, mItemsPerGroup), mImages.Length);
 		for (int i = 0; i < mImages.Length; ++i)
 		{
-			mImages[i].setTexture(mTextureB);
+			setBenchmarkTexture(mImages[i], mTextureB);
 		}
 		// 构造不同间隔的A-B...-A局部结构,使Interval1/4/8都能验证阈值差异。
 		// Gap循环:4,5,1。每个段尾额外放一个B,避免相邻A直接成为Strict同一Batch。
@@ -822,20 +882,20 @@ public sealed class FastUIBenchmarkCaseExecutor
 		int gapIndex = 0;
 		while (writeIndex < alternatingCount)
 		{
-			mImages[writeIndex++].setTexture(mTextureA);
+			setBenchmarkTexture(mImages[writeIndex++], mTextureA);
 			int gapMode = gapIndex++ % 3;
 			int gap = gapMode == 0 ? 4 : gapMode == 1 ? 5 : 1;
 			for (int gapFillIndex = 0; gapFillIndex < gap && writeIndex < alternatingCount; ++gapFillIndex)
 			{
-				mImages[writeIndex++].setTexture(mTextureB);
+				setBenchmarkTexture(mImages[writeIndex++], mTextureB);
 			}
 			if (writeIndex < alternatingCount)
 			{
-				mImages[writeIndex++].setTexture(mTextureA);
+				setBenchmarkTexture(mImages[writeIndex++], mTextureA);
 			}
 			if (writeIndex < alternatingCount)
 			{
-				mImages[writeIndex++].setTexture(mTextureB);
+				setBenchmarkTexture(mImages[writeIndex++], mTextureB);
 			}
 		}
 		if (mode == FastUIStructureTestMode.DynamicSpatialOverlapInterval8)
@@ -880,12 +940,12 @@ public sealed class FastUIBenchmarkCaseExecutor
 			int end = Mathf.Min(start + mItemsPerGroup, mImages.Length);
 			for (int i = start; i < end; ++i)
 			{
-				mImages[i].setTexture(texture);
+				setBenchmarkTexture(mImages[i], texture);
 			}
 		}
 	}
-	// FastClip专项Case使用Stencil Writer/Reader/Pop，不再修改后代Geometry。
-	// RawInset/Outside/Nested验证只重建Writer+Pop；MoveLeaf验证Clip内叶节点继续走PositionDelta FastPath。
+	// FastClip专项Case只启用测试目标上的Clip组件，不改变生产Shader/Material。
+	// RawInset/Outside验证单层几何裁剪；Nested验证祖先求交；MoveLeaf验证Clip内PositionDelta不会错误走纯平移FastPath。
 	private void setupFastClipBaseline(FastUIStructureTestMode mode)
 	{
 		switch (mode)
@@ -1083,10 +1143,10 @@ public sealed class FastUIBenchmarkCaseExecutor
 		}
 		for (int i = 0; i < mImages.Length; ++i)
 		{
-			FastRawImage image = mImages[i];
+			FastUIGraphicElement image = mImages[i];
 			if (image is FastImage fastImage)
 			{
-				fastImage.setSprite(null);
+				fastImage.setSprite(mFastImageBaselineSpriteA);
 				fastImage.setType(FastUIImageType.Simple);
 				fastImage.setPreserveAspect(false);
 				fastImage.setFillCenter(true);
@@ -1107,8 +1167,11 @@ public sealed class FastUIBenchmarkCaseExecutor
 			image.setVisible(true);
 			image.cull(false);
 			image.setColor(Color.white);
-			image.setUVRect(new Rect(0.0f, 0.0f, 1.0f, 1.0f));
-			image.setTexture(mTextureA);
+			if (image is FastRawImage rawImage)
+			{
+				rawImage.setUVRect(new Rect(0.0f, 0.0f, 1.0f, 1.0f));
+				rawImage.setTexture(mTextureA);
+			}
 			image.setMaterial(null);
 			image.setSize(mItemSize);
 			image.setLocalPosition(mImageBasePositions[i]);
@@ -1118,11 +1181,80 @@ public sealed class FastUIBenchmarkCaseExecutor
 			mImages[0].setAsFirstSibling();
 		}
 	}
+	private FastRawImage getRawImageAtOrNear(int preferredIndex)
+	{
+		if (mImages == null || mImages.Length == 0)
+		{
+			return null;
+		}
+		preferredIndex = Mathf.Clamp(preferredIndex, 0, mImages.Length - 1);
+		if (mImages[preferredIndex] is FastRawImage preferred)
+		{
+			return preferred;
+		}
+		for (int distance = 1; distance < mImages.Length; ++distance)
+		{
+			int left = preferredIndex - distance;
+			if (left >= 0 && mImages[left] is FastRawImage leftRaw)
+			{
+				return leftRaw;
+			}
+			int right = preferredIndex + distance;
+			if (right < mImages.Length && mImages[right] is FastRawImage rightRaw)
+			{
+				return rightRaw;
+			}
+		}
+		return null;
+	}
+	private int getRawImageCount()
+	{
+		int count = 0;
+		for (int i = 0; i < mImages.Length; ++i)
+		{
+			if (mImages[i] is FastRawImage)
+			{
+				++count;
+			}
+		}
+		return count;
+	}
+	private void setBenchmarkTexture(FastUIGraphicElement element, Texture texture)
+	{
+		if (element is FastRawImage rawImage)
+		{
+			rawImage.setTexture(texture);
+			return;
+		}
+		if (element is FastImage fastImage)
+		{
+			fastImage.setSprite(texture == mTextureB ? mFastImageBaselineSpriteB : mFastImageBaselineSpriteA);
+		}
+	}
+	private Sprite createBenchmarkSprite(Texture2D texture, Vector4 border, string name)
+	{
+		if (texture == null)
+		{
+			return null;
+		}
+		Sprite sprite = Sprite.Create(texture, new Rect(0.0f, 0.0f, texture.width, texture.height), new Vector2(0.5f, 0.5f), 100.0f, 0, SpriteMeshType.FullRect, border, false);
+		sprite.name = name;
+		sprite.hideFlags = HideFlags.HideAndDontSave;
+		return sprite;
+	}
 	public void dispose()
 	{
 		if (mFastImageSprite != null)
 		{
 			UnityEngine.Object.Destroy(mFastImageSprite);
+		}
+		if (mFastImageBaselineSpriteA != null)
+		{
+			UnityEngine.Object.Destroy(mFastImageBaselineSpriteA);
+		}
+		if (mFastImageBaselineSpriteB != null)
+		{
+			UnityEngine.Object.Destroy(mFastImageBaselineSpriteB);
 		}
 		if (mFastImageTexture != null)
 		{

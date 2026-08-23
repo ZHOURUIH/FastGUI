@@ -54,21 +54,6 @@ public enum FastUIStructureTestMode
 	FastClipNested,
 	FastClipMoveLeaf,
 	FastClipFastImageSliced,
-	DynamicSpatialStaticInterval0,
-	DynamicSpatialStaticInterval1,
-	DynamicSpatialStaticInterval4,
-	DynamicSpatialStaticInterval8,
-	DynamicSpatialOverlapInterval8,
-	DynamicSpatialHiddenFallbackInterval8,
-	DynamicSpatialSteadyInterval4,
-	DynamicSpatialMoveStableInterval4,
-	DynamicSpatialRunOrderWindowInterval4,
-	DynamicSpatialMoveCrossInterval1,
-	DynamicSpatialMoveCrossMiddleInterval1,
-	DynamicSpatialTexture1Interval4,
-	DynamicSpatialMaterial1Interval4,
-	DynamicSpatialStrictMergeLeftInterval4,
-	DynamicSpatialStrictMergeRightInterval4,
 }
 public enum FastUIBenchmarkPhase
 	{
@@ -217,8 +202,6 @@ public struct FastUIBenchmarkResult
 		public double mHiddenRangeAvg;
 		public double mClipRootAvg;
 		public double mClippedElementAvg;
-		public double mClipAppliedElementAvg;
-		public double mClipApplyAvg;
 		public double mSlotCountAvg;
 		public int mSlotCapacityMax;
 		public int mIndexRebuildCount;

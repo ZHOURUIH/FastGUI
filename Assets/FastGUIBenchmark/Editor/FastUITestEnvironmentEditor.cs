@@ -26,7 +26,10 @@ public static class FastUITestEnvironmentEditor
 			Debug.LogError("请先停止Play模式再初始化FastUI测试环境");
 			return;
 		}
-		if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) { return; }
+		if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+		{
+			return;
+		}
 		ensureFolder(TEST_FOLDER);
 		Texture2D textureA = createTestTexture(TEST_TEXTURE_A_PATH, new Color32(45, 170, 255, 255), new Color32(25, 65, 125, 255));
 		Texture2D textureB = createTestTexture(TEST_TEXTURE_B_PATH, new Color32(255, 155, 45, 255), new Color32(125, 55, 25, 255));
@@ -42,10 +45,16 @@ public static class FastUITestEnvironmentEditor
 	}
 	private static void ensureFolder(string folder)
 	{
-		if (AssetDatabase.IsValidFolder(folder)) { return; }
+		if (AssetDatabase.IsValidFolder(folder))
+		{
+			return;
+		}
 		string parent = Path.GetDirectoryName(folder)?.Replace('\\', '/');
 		string name = Path.GetFileName(folder);
-		if (!string.IsNullOrEmpty(parent) && parent != "Assets") { ensureFolder(parent); }
+		if (!string.IsNullOrEmpty(parent) && parent != "Assets")
+		{
+			ensureFolder(parent);
+		}
 		AssetDatabase.CreateFolder(string.IsNullOrEmpty(parent) ? "Assets" : parent, name);
 	}
 	private static Texture2D createTestTexture(string path, Color32 color0, Color32 color1)
@@ -86,7 +95,10 @@ public static class FastUITestEnvironmentEditor
 	{
 		AssetDatabase.DeleteAsset(path);
 		Shader shader = Shader.Find("Sprites/Default");
-		if (shader == null) { throw new System.InvalidOperationException("找不到Unity内置Shader:Sprites/Default"); }
+		if (shader == null)
+		{
+			throw new System.InvalidOperationException("找不到Unity内置Shader:Sprites/Default");
+		}
 		Material material = new(shader) { name = materialName };
 		AssetDatabase.CreateAsset(material, path);
 		return material;
@@ -128,7 +140,10 @@ public static class FastUITestEnvironmentEditor
 		EditorUtility.SetDirty(test);
 		Selection.activeGameObject = rootObject;
 		EditorSceneManager.MarkSceneDirty(scene);
-		if (!EditorSceneManager.SaveScene(scene, TEST_SCENE_PATH)) { throw new System.InvalidOperationException("保存FastUI测试场景失败:" + TEST_SCENE_PATH); }
+		if (!EditorSceneManager.SaveScene(scene, TEST_SCENE_PATH))
+		{
+			throw new System.InvalidOperationException("保存FastUI测试场景失败:" + TEST_SCENE_PATH);
+		}
 	}
 }
 #endif

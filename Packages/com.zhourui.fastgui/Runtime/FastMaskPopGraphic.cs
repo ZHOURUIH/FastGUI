@@ -2,10 +2,11 @@
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastMaskPopGraphic : FastRawImage
+[AddComponentMenu("")]
+public class FastMaskPopGraphic : FastUIGraphicElement
 {
-	protected FastRawImage mSource;
-	public void setSource(FastRawImage source)
+	protected FastUIGraphicElement mSource;
+	public void setSource(FastUIGraphicElement source)
 	{
 		mSource = source;
 		if (source != null)
@@ -13,14 +14,15 @@ public class FastMaskPopGraphic : FastRawImage
 			mColor = source.getColor();
 		}
 		markVertexDirty(FastUIDirtyFlags.AllVertex);
-		mCanvas?.notifyElementBatchChanged(this);
+		notifyBatchChanged();
 	}
-	public FastRawImage getSource() { return mSource; }
-	public override Texture getRenderTexture() { return mSource != null ? mSource.getRenderTexture() : base.getRenderTexture(); }
+	public FastUIGraphicElement getSource() { return mSource; }
+	public override Texture getRenderTexture() { return mSource != null ? mSource.getRenderTexture() : Texture2D.whiteTexture; }
 	public override Material getSourceRenderMaterial(Material defaultMaterial)
 	{
 		return mSource != null ? mSource.getSourceRenderMaterial(defaultMaterial) : base.getSourceRenderMaterial(defaultMaterial);
 	}
+	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.MaskPop; }
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{
 		if (mSource == null)
@@ -30,13 +32,8 @@ public class FastMaskPopGraphic : FastRawImage
 		}
 		mSource.buildGeometry(builder, canvasWorldToLocal);
 	}
-	public override void refreshMaskStateFromHierarchy()
-	{
-	}
-	public void setPopState(FastUIMaskState state)
-	{
-		setMaskState(state);
-	}
+	public override void refreshMaskStateFromHierarchy() { }
+	public void setPopState(FastUIMaskState state) { setMaskState(state); }
 	public void syncSourceColor()
 	{
 		if (mSource == null)
@@ -51,13 +48,10 @@ public class FastMaskPopGraphic : FastRawImage
 		mColor = color;
 		markVertexDirty(FastUIDirtyFlags.Color);
 	}
-	public void notifySourceGeometryChanged()
-	{
-		markVertexDirty(FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform | FastUIDirtyFlags.UV);
-	}
+	public void notifySourceGeometryChanged() { markVertexDirty(FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform); }
 	public void notifySourceBatchChanged()
 	{
 		releaseMaskRuntimeMaterial();
-		mCanvas?.notifyElementBatchChanged(this);
+		notifyBatchChanged();
 	}
 }

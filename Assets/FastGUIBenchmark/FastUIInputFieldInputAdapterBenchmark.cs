@@ -12,12 +12,18 @@ public static class FastUIInputFieldInputAdapterBenchmark
 		public int mUnregisterCount;
 		public void registerInputField(FastInputField inputField)
 		{
-			if (inputField == null || !mInputFields.Add(inputField)) return;
+			if (inputField == null || !mInputFields.Add(inputField))
+			{
+				return;
+			}
 			++mRegisterCount;
 		}
 		public void unregisterInputField(FastInputField inputField)
 		{
-			if (inputField == null || !mInputFields.Remove(inputField)) return;
+			if (inputField == null || !mInputFields.Remove(inputField))
+			{
+				return;
+			}
 			++mUnregisterCount;
 		}
 		public bool contains(FastInputField inputField) { return mInputFields.Contains(inputField); }
@@ -92,8 +98,14 @@ public static class FastUIInputFieldInputAdapterBenchmark
 		}
 		finally
 		{
-			if (adapter != null) FastInputField.unregisterInput(adapter);
-			else FastInputField.unregisterInput();
+			if (adapter != null)
+			{
+				FastInputField.unregisterInput(adapter);
+			}
+			else
+			{
+				FastInputField.unregisterInput();
+			}
 			if (secondRoot != null)
 			{
 				secondRoot.SetActive(false);
@@ -104,7 +116,10 @@ public static class FastUIInputFieldInputAdapterBenchmark
 				root.SetActive(false);
 				Object.Destroy(root);
 			}
-			if (previousInput != null) FastInputField.registerInput(previousInput);
+			if (previousInput != null)
+			{
+				FastInputField.registerInput(previousInput);
+			}
 		}
 		return builder.ToString();
 	}

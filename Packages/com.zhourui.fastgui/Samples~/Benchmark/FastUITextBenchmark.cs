@@ -8,7 +8,7 @@ public static class FastUITextBenchmark
 	public static string run(TMP_FontAsset font)
 	{
 		StringBuilder report = new();
-		report.AppendLine("================ V51 FastText TMP Material Validation =======================================================");
+		report.AppendLine("================ FastText Simple-Layout FastPath Validation ==============================================");
 		string fontSource = "FastUITest.mTextBenchmarkFont";
 		if (font == null)
 		{
@@ -17,10 +17,10 @@ public static class FastUITextBenchmark
 		}
 		if (font == null)
 		{
-			report.AppendLine("[V51 FastText Assert] Setup:False | Reason:未指定mTextBenchmarkFont且Player中不存在TMP Settings默认字体");
+			report.AppendLine("[FastText Assert] Setup:False | Reason:未指定mTextBenchmarkFont且Player中不存在TMP Settings默认字体");
 			return report.ToString();
 		}
-		report.AppendLine("[V51 FastText Setup] Font:" + font.name + " | Source:" + fontSource + " | Material:" +
+		report.AppendLine("[FastText Setup] Font:" + font.name + " | Source:" + fontSource + " | Material:" +
 			(font.material != null ? font.material.name : "Null") + " | Atlas:" + (font.atlasTexture != null ? font.atlasTexture.name : "Null"));
 		GameObject gameObject = null;
 		string step = "CreateFastText";
@@ -47,7 +47,7 @@ public static class FastUITextBenchmark
 			Material textMaterial = text.getMaterial();
 			Texture expectedTexture = fontMaterial != null && fontMaterial.mainTexture != null ? fontMaterial.mainTexture : font.atlasTexture;
 			bool materialPass = textMaterial == fontMaterial;
-			bool atlasPass = text.getTexture() == expectedTexture;
+			bool atlasPass = text.getRenderTexture() == expectedTexture;
 			step = "TMPVertex";
 			bool tmpVertexPass = validateTMPVertexData(builder);
 			step = "DynamicLayout";
@@ -81,8 +81,15 @@ public static class FastUITextBenchmark
 			bool richColorPass = builder.getVertexCount() == 12 && builder.hasVertexColors() && text.getRichColorTagCount() == 1 &&
 				richColors[0].r == 255 && richColors[0].g == 255 && richColors[4].r == 255 && richColors[4].g == 0 &&
 				richColors[8].r == 255 && richColors[8].g == 255;
-			step = "ToggleText1000";
-			const int sampleCount = 1000;
+			step = "SimpleToggleWarmup";
+			const int warmupCount = 500;
+			for (int i = 0; i < warmupCount; ++i)
+			{
+				text.setText((i & 1) == 0 ? "HP:99" : "HP:100");
+				text.buildGeometry(builder, Matrix4x4.identity);
+			}
+			step = "SimpleToggle5000";
+			const int sampleCount = 5000;
 			long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 			for (int i = 0; i < sampleCount; ++i)
 			{
@@ -90,18 +97,34 @@ public static class FastUITextBenchmark
 				text.buildGeometry(builder, Matrix4x4.identity);
 			}
 			double totalMS = (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-			report.AppendLine("[V51 FastText] ToggleText1000 | Avg:" + (totalMS / sampleCount).ToString("F4") + " ms | Vertex5:" + vertex5 +
+			report.AppendLine("[FastText] SimpleToggle5000 | Avg:" + (totalMS / sampleCount).ToString("F4") + " ms | Vertex5:" + vertex5 +
 				" | Vertex6:" + vertex6 + " | Preferred:" + preferredWidth.ToString("F1") + "x" + preferredHeight.ToString("F1") +
 				" | Padding:" + text.getMaterialPadding().ToString("F2") + " | Missing:" + text.getMissingGlyphCount() +
 				" | UnsupportedAtlas:" + text.getUnsupportedAtlasGlyphCount());
-			report.AppendLine("[V51 FastText Assert] GlyphCount:" + glyphCountPass + " | Preferred:" + preferredPass + " | Wrap:" + wrapPass +
+			step = "SimpleGeometryWarmup";
+			text.setText("HP:100");
+			text.getVisibleGlyphCount();
+			for (int i = 0; i < warmupCount; ++i)
+			{
+				text.buildGeometry(builder, Matrix4x4.identity);
+			}
+			step = "SimpleGeometry5000";
+			startTick = System.Diagnostics.Stopwatch.GetTimestamp();
+			for (int i = 0; i < sampleCount; ++i)
+			{
+				text.buildGeometry(builder, Matrix4x4.identity);
+			}
+			double geometryMS = (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			report.AppendLine("[FastText Geometry] SimpleBuild5000 | Avg:" + (geometryMS / sampleCount).ToString("F4") +
+				" ms | Glyphs:" + text.getVisibleGlyphCount() + " | Vertices:" + builder.getVertexCount());
+			report.AppendLine("[FastText Assert] GlyphCount:" + glyphCountPass + " | Preferred:" + preferredPass + " | Wrap:" + wrapPass +
 				" | Alignment:" + alignmentPass + " | RichColor:" + richColorPass + " | FontMaterial:" + materialPass + " | Atlas:" + atlasPass +
 				" | TMPVertex:" + tmpVertexPass + " | DynamicLayout:" + layoutPass + " | SingleAtlas:" +
 				(text.getUnsupportedAtlasGlyphCount() == 0));
 		}
 		catch (System.Exception e)
 		{
-			report.AppendLine("[V51 FastText Assert] Exception:False | Step:" + step + " | Type:" + e.GetType().Name + " | Message:" + e.Message);
+			report.AppendLine("[FastText Assert] Exception:False | Step:" + step + " | Type:" + e.GetType().Name + " | Message:" + e.Message);
 		}
 		finally
 		{

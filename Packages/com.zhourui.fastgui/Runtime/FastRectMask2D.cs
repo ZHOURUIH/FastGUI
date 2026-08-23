@@ -5,7 +5,9 @@
 [DefaultExecutionOrder(-100)]
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastClipRect : MonoBehaviour
+[AddComponentMenu("FastGUI/Mask/Fast Rect Mask 2D")]
+// FastGUI默认推荐的矩形裁剪组件。使用方式对齐UGUI RectMask2D，底层保持FastGUI专用Stencil快路径。
+public class FastRectMask2D : MonoBehaviour
 {
 	[SerializeField] protected Vector4 mPadding;
 	protected RectTransform mRectTransform;
@@ -17,18 +19,23 @@ public class FastClipRect : MonoBehaviour
 	protected Vector4 mCachedPadding;
 	protected bool mInitialized;
 	protected bool mChangingChildren;
+	protected bool mCanvasHierarchySuspended;
+	protected int mCachedParentStencilDepth = -1;
 	protected int mReportedDepth = -1;
 	protected void Awake()
 	{
+		// Active创建时OnEnable紧随Awake执行完整Stencil初始化；这里不重复创建/注册/刷新。
 		ensureInit();
-		refreshCanvas();
-		ensureStencilGraphics();
-		cacheState();
-		refreshStencilStates();
 	}
 	protected void OnEnable()
 	{
 		ensureInit();
+		// 整个FastCanvas层级恢复时保持注册关系和Stencil activeSelf不变，
+		// 由Canvas下一次LateUpdate只扫描Clip Root做轻量校验。
+		if (mCanvasHierarchySuspended && mCanvas != null)
+		{
+			return;
+		}
 		refreshCanvas();
 		ensureStencilGraphics();
 		cacheState();
@@ -36,6 +43,14 @@ public class FastClipRect : MonoBehaviour
 	}
 	protected void OnDisable()
 	{
+		// Canvas整体SetActive(false)会触发所有子MonoBehaviour的OnDisable。
+		// 这里不再反复注销Clip、关闭Writer/Pop再在恢复时重建整套关系。
+		if (mCanvas != null && !mCanvas.gameObject.activeInHierarchy)
+		{
+			mCanvasHierarchySuspended = true;
+			return;
+		}
+		mCanvasHierarchySuspended = false;
 		setStencilGraphicsActive(false);
 		unregisterCanvas();
 	}
@@ -55,7 +70,7 @@ public class FastClipRect : MonoBehaviour
 		refreshCanvas();
 		cacheState();
 		refreshStencilStates();
-		if (mCanvas != null && oldCanvas == mCanvas && !TryGetComponent<FastRawImage>(out _))
+		if (mCanvas != null && oldCanvas == mCanvas && !TryGetComponent<FastUIGraphicElement>(out _))
 		{
 			mCanvas.notifyTransformHierarchyOrderChanged(mRectTransform);
 		}
@@ -137,9 +152,10 @@ public class FastClipRect : MonoBehaviour
 		return Rect.MinMaxRect(xMin, yMin, xMax, yMax);
 	}
 	public int getDepth() { return FastMaskUtility.countActiveMasks(transform.parent, mCanvas); }
+	public bool isClipBasicActiveForCanvas(FastCanvas canvas) { return canvas != null && isActiveAndEnabled && mCanvas == canvas; }
 	public bool isClipActiveForCanvas(FastCanvas canvas)
 	{
-		return canvas != null && isActiveAndEnabled && mCanvas == canvas && getDepth() < FastMaskUtility.MAX_MASK_DEPTH;
+		return isClipBasicActiveForCanvas(canvas) && getDepth() < FastMaskUtility.MAX_MASK_DEPTH;
 	}
 	public void refreshCanvas()
 	{
@@ -149,7 +165,7 @@ public class FastClipRect : MonoBehaviour
 		{
 			if (mCanvas != null && isActiveAndEnabled)
 			{
-				mCanvas.registerClipRect(this);
+				mCanvas.registerRectMask(this);
 			}
 			refreshStencilGraphicCanvases();
 			return;
@@ -158,7 +174,7 @@ public class FastClipRect : MonoBehaviour
 		mCanvas = canvas;
 		if (mCanvas != null && isActiveAndEnabled)
 		{
-			mCanvas.registerClipRect(this);
+			mCanvas.registerRectMask(this);
 		}
 		refreshStencilGraphicCanvases();
 	}
@@ -182,6 +198,7 @@ public class FastClipRect : MonoBehaviour
 		}
 		ensureStencilGraphics();
 		int parentDepth = getDepth();
+		mCachedParentStencilDepth = parentDepth;
 		if (parentDepth >= FastMaskUtility.MAX_MASK_DEPTH)
 		{
 			reportDepthOverflow(parentDepth + 1);
@@ -195,6 +212,49 @@ public class FastClipRect : MonoBehaviour
 		keepStencilOrder();
 		mCanvas.markClipStructureDirty();
 	}
+	// Canvas整体恢复时只校验Clip Root自身，不扫描所有RenderElement。
+	// 返回true表示Clip/Mask层级语义发生变化，需要FastUIClipSystem做一次完整Reader状态刷新。
+	public bool syncAfterCanvasHierarchyResume(FastCanvas owner)
+	{
+		if (!mCanvasHierarchySuspended)
+		{
+			return false;
+		}
+		mCanvasHierarchySuspended = false;
+		if (owner == null || !isActiveAndEnabled)
+		{
+			return true;
+		}
+		FastCanvas hierarchyCanvas = findCanvas();
+		if (hierarchyCanvas != mCanvas || hierarchyCanvas != owner)
+		{
+			refreshCanvas();
+			if (mCanvas != null && isActiveAndEnabled)
+			{
+				ensureStencilGraphics();
+				cacheState();
+				refreshStencilStates();
+			}
+			return true;
+		}
+		Rect rect = mRectTransform.rect;
+		Matrix4x4 matrix = mRectTransform.localToWorldMatrix;
+		bool geometryChanged = rect != mCachedRect || matrix != mCachedLocalToWorld || mPadding != mCachedPadding;
+		if (geometryChanged)
+		{
+			mCachedRect = rect;
+			mCachedLocalToWorld = matrix;
+			mCachedPadding = mPadding;
+			notifyStencilGeometryChanged();
+		}
+		int parentDepth = getDepth();
+		if (parentDepth != mCachedParentStencilDepth)
+		{
+			refreshStencilStates();
+			return true;
+		}
+		return false;
+	}
 	public void reportDepthOverflow(int depth)
 	{
 		if (mReportedDepth == depth)
@@ -202,20 +262,11 @@ public class FastClipRect : MonoBehaviour
 			return;
 		}
 		mReportedDepth = depth;
-		Debug.LogError("[FastClipRect] Stencil最多支持" + FastMaskUtility.MAX_MASK_DEPTH + "层嵌套,当前深度:" + depth + ",节点:" + name);
+		Debug.LogError("[FastRectMask2D] Stencil最多支持" + FastMaskUtility.MAX_MASK_DEPTH + "层嵌套,当前深度:" + depth + ",节点:" + name);
 	}
 	protected FastCanvas findCanvas()
 	{
-		Transform current = transform;
-		while (current != null)
-		{
-			if (current.TryGetComponent(out FastCanvas canvas))
-			{
-				return canvas;
-			}
-			current = current.parent;
-		}
-		return null;
+		return (mRectTransform != null ? (Component)mRectTransform : this).GetComponentInParent<FastCanvas>(true);
 	}
 	protected void unregisterCanvas()
 	{
@@ -225,7 +276,8 @@ public class FastClipRect : MonoBehaviour
 		}
 		FastCanvas canvas = mCanvas;
 		mCanvas = null;
-		canvas.unregisterClipRect(this);
+		mCanvasHierarchySuspended = false;
+		canvas.unregisterRectMask(this);
 	}
 	protected void ensureInit()
 	{
@@ -233,7 +285,7 @@ public class FastClipRect : MonoBehaviour
 		{
 			return;
 		}
-		mRectTransform = GetComponent<RectTransform>();
+		mRectTransform = transform as RectTransform;
 		mInitialized = true;
 	}
 	protected void refreshStencilGraphicCanvases()

@@ -1,45 +1,113 @@
 ﻿using UnityEngine;
 
+public enum FastSOAStructureMode
+{
+	FixedStructure,
+	SparseStructure,
+}
+
 // 显式SOA渲染分组。
-// 该节点的直接子节点视为Record；固定结构模式要求同一SOA维度下各Record的RenderElement结构一致。
-// SOA可以嵌套：父Group Full Build时会递归展开对应Record中的子Group，最终形成扁平Lane，不在每帧增加递归/层级扫描。
+// 该节点的直接子节点视为Record。
+// FixedStructure要求同一SOA维度下各Record的RenderElement结构一致，并支持Nested SOA完全展开。
+// SparseStructure允许Record缺失或额外RenderElement，通过相对Hierarchy Role和局部先后约束构建Lane；当前SparseStructure当前只支持单层Group。
 // 应用层只有在确认允许改变这些Record之间的绘制顺序时才添加该组件。
 [DefaultExecutionOrder(-90)]
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
 public class FastSOARenderGroup : MonoBehaviour
 {
+	[SerializeField] protected FastSOAStructureMode mStructureMode = FastSOAStructureMode.FixedStructure;
 	protected RectTransform mRectTransform;
 	protected FastCanvas mCanvas;
 	protected bool mInitialized;
+	protected bool mCanvasHierarchySuspended;
+	protected bool mSuspendedStructureDirty;
 	protected bool mLastBuildValid = true;
 	protected string mLastBuildError;
 	protected void Awake()
 	{
+		// OnEnable统一完成Canvas注册，避免Active创建时Awake+OnEnable重复Hierarchy解析。
 		ensureInit();
-		refreshCanvas();
 	}
 	protected void OnEnable()
 	{
 		ensureInit();
+		if (mCanvasHierarchySuspended && mCanvas != null)
+		{
+			mCanvasHierarchySuspended = false;
+			if (mSuspendedStructureDirty)
+			{
+				mSuspendedStructureDirty = false;
+				refreshCanvas();
+				mCanvas?.markSOAStructureDirty();
+			}
+			return;
+		}
 		refreshCanvas();
 	}
-	protected void OnDisable() { unregisterCanvas(); }
-	protected void OnDestroy() { unregisterCanvas(); }
+	protected void OnDisable()
+	{
+		// 整个FastCanvas关闭时保留SOA注册和已经构建好的Lane/DrawOrder。
+		// SetActive恢复后如果层级没有真实变化，就不触发SOA Full Build。
+		if (mCanvas != null && !mCanvas.gameObject.activeInHierarchy)
+		{
+			mCanvasHierarchySuspended = true;
+			return;
+		}
+		mCanvasHierarchySuspended = false;
+		mSuspendedStructureDirty = false;
+		unregisterCanvas();
+	}
+	protected void OnDestroy()
+	{
+		mCanvasHierarchySuspended = false;
+		mSuspendedStructureDirty = false;
+		unregisterCanvas();
+	}
 	protected void OnTransformParentChanged()
 	{
 		if (!mInitialized)
 		{
 			return;
 		}
+		if (mCanvasHierarchySuspended)
+		{
+			mSuspendedStructureDirty = true;
+			return;
+		}
 		refreshCanvas();
 		mCanvas?.markSOAStructureDirty();
 	}
-	protected void OnTransformChildrenChanged() { mCanvas?.markSOAStructureDirty(); }
+	protected void OnTransformChildrenChanged()
+	{
+		if (mCanvasHierarchySuspended)
+		{
+			mSuspendedStructureDirty = true;
+			return;
+		}
+		mCanvas?.markSOAStructureDirty();
+	}
+	protected void OnValidate()
+	{
+		if (mInitialized)
+		{
+			mCanvas?.markSOAStructureDirty();
+		}
+	}
 	public RectTransform getRectTransform() { ensureInit(); return mRectTransform; }
 	public FastCanvas getCanvas() { return mCanvas; }
+	public FastSOAStructureMode getStructureMode() { return mStructureMode; }
 	public bool getLastBuildValid() { return mLastBuildValid; }
 	public string getLastBuildError() { return mLastBuildError; }
+	public void setStructureMode(FastSOAStructureMode mode)
+	{
+		if (mStructureMode == mode)
+		{
+			return;
+		}
+		mStructureMode = mode;
+		mCanvas?.markSOAStructureDirty();
+	}
 	public void notifyStructureChanged() { mCanvas?.markSOAStructureDirty(); }
 	public void refreshCanvas()
 	{
@@ -67,7 +135,15 @@ public class FastSOARenderGroup : MonoBehaviour
 		mLastBuildError = error;
 		if (!valid && changed)
 		{
-			Debug.LogError("FastSOARenderGroup构建失败,已回退Normal顺序,Root:" + name + ",原因:" + error, this);
+			string message = "FastSOARenderGroup构建失败,已回退Normal顺序,Root:" + name + ",原因:" + error;
+			if (mStructureMode == FastSOAStructureMode.SparseStructure)
+			{
+				Debug.LogWarning(message, this);
+			}
+			else
+			{
+				Debug.LogError(message, this);
+			}
 		}
 	}
 	protected void ensureInit()
@@ -76,21 +152,12 @@ public class FastSOARenderGroup : MonoBehaviour
 		{
 			return;
 		}
-		mRectTransform = GetComponent<RectTransform>();
+		mRectTransform = transform as RectTransform;
 		mInitialized = true;
 	}
 	protected FastCanvas findCanvas()
 	{
-		Transform current = transform;
-		while (current != null)
-		{
-			if (current.TryGetComponent(out FastCanvas canvas))
-			{
-				return canvas;
-			}
-			current = current.parent;
-		}
-		return null;
+		return (mRectTransform != null ? (Component)mRectTransform : this).GetComponentInParent<FastCanvas>(true);
 	}
 	protected void unregisterCanvas()
 	{

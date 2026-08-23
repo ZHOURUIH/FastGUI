@@ -1,25 +1,32 @@
 {
-	"name": "com.zhourui.fastgui",
-	"displayName": "FastGUI",
-	"version": "1.1.0",
-	"description": "High-performance Unity game UI renderer based on a centralized Mesh pipeline, incremental dirty updates, EasyECS SoA data layout, explicit SOA render projection, TMP text, clipping and masking.",
-	"keywords": [
-		"unity",
-		"ui",
-		"gui",
-		"fastui",
-		"performance",
-		"mesh",
-		"ecs",
-		"textmeshpro"
-	],
-	"author": {
-		"name": "ZHOURUIH",
-		"email": "785130190@qq.com",
-		"url": "https://github.com/ZHOURUIH/MyFramework"
-	},
-	"dependencies": {
-		"com.unity.burst": "1.8.24",
-		"com.unity.textmeshpro": "3.0.6"
-	}
+  "name": "com.zhourui.fastgui",
+  "displayName": "FastGUI",
+  "version": "1.3.0",
+  "description": "High-performance Unity game UI renderer with centralized incremental rendering, EasyECS SoA hot paths, Direct GPU buffers, automatic UInt16/UInt32 indices, TMP text, masking, SOA projection and explicit static visual virtualization.",
+  "keywords": [
+    "unity",
+    "ui",
+    "gui",
+    "fastui",
+    "performance",
+    "mesh",
+    "ecs",
+    "textmeshpro"
+  ],
+  "author": {
+    "name": "ZHOURUIH",
+    "email": "785130190@qq.com",
+    "url": "https://github.com/ZHOURUIH/MyFramework"
+  },
+  "dependencies": {
+    "com.unity.burst": "1.8.24",
+    "com.unity.textmeshpro": "3.0.6"
+  },
+  "samples": [
+    {
+      "displayName": "Benchmark",
+      "description": "FastGUI runtime benchmark and historical production regression sample.",
+      "path": "Samples~/Benchmark"
+    }
+  ]
 }

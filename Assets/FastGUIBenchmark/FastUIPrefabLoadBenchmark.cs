@@ -1,0 +1,291 @@
+﻿using System;
+using System.Collections;
+using System.Diagnostics;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+public static class FastUIPrefabLoadBenchmark
+{
+	public const string FAST_PREFAB_RESOURCE_PATH = "FastGUIBenchmark/FastGUI_Large";
+	public const string UGUI_PREFAB_RESOURCE_PATH = "FastGUIBenchmark/UGUI_Large";
+	public const int LARGE_PREFAB_ITEM_COUNT = 500;
+	public const int COLD_LOAD_SAMPLE_COUNT = 3;
+	public const int INSTANTIATE_SAMPLE_COUNT = 5;
+	private struct InstanceSample
+	{
+		public double mInstantiateMS;
+		public double mFirstFlushMS;
+		public double mTotalMS;
+		public int mRectCount;
+		public int mGraphicCount;
+		public int mTextCount;
+		public int mFastLiveVertices;
+		public int mFastIndices;
+		public int mFastBatchCount;
+		public int mFastHierarchyReserve;
+		public int mFastHierarchyTextReserve;
+		public double mFastHierarchyReserveMS;
+		public bool mValid;
+	}
+	public static IEnumerator run(Action<string> log)
+	{
+		log ??= _ => { };
+		log("[V125 Prefab Benchmark] Begin | LargePrefabItems=" + LARGE_PREFAB_ITEM_COUNT +
+			" | ColdLoadSamples=" + COLD_LOAD_SAMPLE_COUNT + " | InstantiateSamples=" + INSTANTIATE_SAMPLE_COUNT);
+		GameObject fastProbe = Resources.Load<GameObject>(FAST_PREFAB_RESOURCE_PATH);
+		GameObject uguiProbe = Resources.Load<GameObject>(UGUI_PREFAB_RESOURCE_PATH);
+		if (fastProbe == null || uguiProbe == null)
+		{
+			log("[V125 Prefab Benchmark] GeneratedPrefabMissing=True | Fast=" + (fastProbe != null) +
+				" | UGUI=" + (uguiProbe != null) +
+				" | Hint=Build前会由FastGUIPrefabBenchmarkGenerator自动生成，也可在Tools/FastGUI/Benchmark菜单手工生成");
+			yield break;
+		}
+		bool shapeValid = logPrefabShape(fastProbe, uguiProbe, log);
+		bool hierarchyValid = validatePrefabHierarchy(fastProbe, uguiProbe, log);
+		if (!shapeValid || !hierarchyValid)
+		{
+			log("[V125 Prefab Benchmark] LayoutInvalid=True | PerformanceSkipped=True");
+			fastProbe = null;
+			uguiProbe = null;
+			yield return unloadUnused();
+			yield break;
+		}
+		fastProbe = null;
+		uguiProbe = null;
+		yield return unloadUnused();
+		double[] fastColdLoad = new double[COLD_LOAD_SAMPLE_COUNT];
+		double[] uguiColdLoad = new double[COLD_LOAD_SAMPLE_COUNT];
+		for (int sample = 0; sample < COLD_LOAD_SAMPLE_COUNT; ++sample)
+		{
+			if ((sample & 1) == 0)
+			{
+				yield return measureColdLoad(FAST_PREFAB_RESOURCE_PATH, value => fastColdLoad[sample] = value);
+				yield return measureColdLoad(UGUI_PREFAB_RESOURCE_PATH, value => uguiColdLoad[sample] = value);
+			}
+			else
+			{
+				yield return measureColdLoad(UGUI_PREFAB_RESOURCE_PATH, value => uguiColdLoad[sample] = value);
+				yield return measureColdLoad(FAST_PREFAB_RESOURCE_PATH, value => fastColdLoad[sample] = value);
+			}
+		}
+		double fastColdMedian = median(fastColdLoad);
+		double uguiColdMedian = median(uguiColdLoad);
+		log("[V125 Prefab AssetLoad] Mode=Resources.Load Cold | Fast=" + fastColdMedian.ToString("F4") +
+			"ms | UGUI=" + uguiColdMedian.ToString("F4") + "ms | UGUI/Fast=" + ratio(uguiColdMedian, fastColdMedian).ToString("F2") + "x");
+		GameObject fastPrefab = Resources.Load<GameObject>(FAST_PREFAB_RESOURCE_PATH);
+		GameObject uguiPrefab = Resources.Load<GameObject>(UGUI_PREFAB_RESOURCE_PATH);
+		if (fastPrefab == null || uguiPrefab == null)
+		{
+			log("[V125 Prefab Benchmark] ReloadFailed=True");
+			yield break;
+		}
+		double[] fastInstantiate = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] uguiInstantiate = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] fastFlush = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] uguiFlush = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] fastTotal = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] uguiTotal = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] fastReserve = new double[INSTANTIATE_SAMPLE_COUNT];
+		bool fastValid = true;
+		bool uguiValid = true;
+		InstanceSample fastLast = default;
+		InstanceSample uguiLast = default;
+		for (int sample = 0; sample < INSTANTIATE_SAMPLE_COUNT; ++sample)
+		{
+			if ((sample & 1) == 0)
+			{
+				fastLast = measureInstantiate(fastPrefab, true);
+				uguiLast = measureInstantiate(uguiPrefab, false);
+			}
+			else
+			{
+				uguiLast = measureInstantiate(uguiPrefab, false);
+				fastLast = measureInstantiate(fastPrefab, true);
+			}
+			fastInstantiate[sample] = fastLast.mInstantiateMS;
+			uguiInstantiate[sample] = uguiLast.mInstantiateMS;
+			fastFlush[sample] = fastLast.mFirstFlushMS;
+			uguiFlush[sample] = uguiLast.mFirstFlushMS;
+			fastTotal[sample] = fastLast.mTotalMS;
+			uguiTotal[sample] = uguiLast.mTotalMS;
+			fastReserve[sample] = fastLast.mFastHierarchyReserveMS;
+			fastValid &= fastLast.mValid;
+			uguiValid &= uguiLast.mValid;
+			yield return null;
+		}
+		double fastInstantiateMedian = median(fastInstantiate);
+		double uguiInstantiateMedian = median(uguiInstantiate);
+		double fastFlushMedian = median(fastFlush);
+		double uguiFlushMedian = median(uguiFlush);
+		double fastTotalMedian = median(fastTotal);
+		double uguiTotalMedian = median(uguiTotal);
+		double fastReserveMedian = median(fastReserve);
+		log("[V125 Prefab Instantiate] AssetAlreadyLoaded=True | Fast=" + fastInstantiateMedian.ToString("F4") +
+			"ms | UGUI=" + uguiInstantiateMedian.ToString("F4") + "ms | UGUI/Fast=" +
+			ratio(uguiInstantiateMedian, fastInstantiateMedian).ToString("F2") + "x");
+		log("[V125 Prefab FirstFullFlush] FastCanvas.flushFrameNow/Canvas.ForceUpdateCanvases | Fast=" + fastFlushMedian.ToString("F4") +
+			"ms | UGUI=" + uguiFlushMedian.ToString("F4") + "ms | UGUI/Fast=" +
+			ratio(uguiFlushMedian, fastFlushMedian).ToString("F2") + "x");
+		log("[V125 Prefab InstantiateToReady] Fast=" + fastTotalMedian.ToString("F4") +
+			"ms | UGUI=" + uguiTotalMedian.ToString("F4") + "ms | UGUI/Fast=" +
+			ratio(uguiTotalMedian, fastTotalMedian).ToString("F2") + "x | FastValid=" + fastValid + " | UGUIValid=" + uguiValid +
+			" | FastLiveVertices=" + fastLast.mFastLiveVertices + " | FastIndices=" + fastLast.mFastIndices +
+			" | FastBatches=" + fastLast.mFastBatchCount +
+			" | HierarchyReserve=" + fastLast.mFastHierarchyReserve + "/Text=" + fastLast.mFastHierarchyTextReserve +
+			" | ReserveMS=" + fastReserveMedian.ToString("F4"));
+		log("[V125 Prefab LoadToReady] ColdAssetLoad+WarmInstantiate+FirstFullFlush | Fast=" +
+			(fastColdMedian + fastTotalMedian).ToString("F4") + "ms | UGUI=" +
+			(uguiColdMedian + uguiTotalMedian).ToString("F4") + "ms | UGUI/Fast=" +
+			ratio(uguiColdMedian + uguiTotalMedian, fastColdMedian + fastTotalMedian).ToString("F2") + "x");
+		fastPrefab = null;
+		uguiPrefab = null;
+		yield return unloadUnused();
+		log("[V125 Prefab Benchmark] Complete");
+	}
+	private static IEnumerator measureColdLoad(string resourcePath, Action<double> completed)
+	{
+		yield return unloadUnused();
+		long start = Stopwatch.GetTimestamp();
+		GameObject prefab = Resources.Load<GameObject>(resourcePath);
+		double elapsed = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+		completed?.Invoke(prefab != null ? elapsed : double.PositiveInfinity);
+		prefab = null;
+		yield return unloadUnused();
+	}
+	private static IEnumerator unloadUnused()
+	{
+		AsyncOperation operation = Resources.UnloadUnusedAssets();
+		if (operation != null)
+		{
+			yield return operation;
+		}
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+	}
+	private static InstanceSample measureInstantiate(GameObject prefab, bool fast)
+	{
+		InstanceSample result = default;
+		long instantiateStart = Stopwatch.GetTimestamp();
+		GameObject instance = UnityEngine.Object.Instantiate(prefab);
+		result.mInstantiateMS = (Stopwatch.GetTimestamp() - instantiateStart) * 1000.0 / Stopwatch.Frequency;
+		result.mRectCount = instance.GetComponentsInChildren<RectTransform>(true).Length;
+		if (fast)
+		{
+			result.mGraphicCount = instance.GetComponentsInChildren<FastRawImage>(true).Length;
+			result.mTextCount = instance.GetComponentsInChildren<FastText>(true).Length;
+			FastCanvas canvas = instance.GetComponent<FastCanvas>();
+			result.mFastHierarchyReserve = canvas != null ? canvas.getInitialHierarchyStorageReserveCount() : 0;
+			result.mFastHierarchyTextReserve = canvas != null ? canvas.getInitialHierarchyTextReserveCount() : 0;
+			result.mFastHierarchyReserveMS = canvas != null ? canvas.getInitialHierarchyStorageReserveCPUTimeMS() : 0.0;
+			long flushStart = Stopwatch.GetTimestamp();
+			FastUIFrameStats stats = canvas != null ? canvas.flushFrameNow() : default;
+			result.mFirstFlushMS = (Stopwatch.GetTimestamp() - flushStart) * 1000.0 / Stopwatch.Frequency;
+			FastUIMeshRenderer renderer = canvas != null ? canvas.getMeshRenderer() : null;
+			result.mFastLiveVertices = renderer != null ? renderer.getLiveVertexCount() : 0;
+			result.mFastIndices = renderer != null ? renderer.getCurrentIndexCount() : 0;
+			result.mFastBatchCount = renderer != null ? renderer.getBatchCount() : 0;
+			result.mValid = canvas != null && stats.mCPUTimeMS >= 0.0 && result.mFastLiveVertices > 4 &&
+				result.mFastIndices > 6 && result.mFastBatchCount > 0;
+		}
+		else
+		{
+			result.mGraphicCount = instance.GetComponentsInChildren<RawImage>(true).Length;
+			result.mTextCount = instance.GetComponentsInChildren<TextMeshProUGUI>(true).Length;
+			long flushStart = Stopwatch.GetTimestamp();
+			Canvas.ForceUpdateCanvases();
+			result.mFirstFlushMS = (Stopwatch.GetTimestamp() - flushStart) * 1000.0 / Stopwatch.Frequency;
+			result.mValid = instance.GetComponent<Canvas>() != null && result.mGraphicCount > 0 && result.mTextCount > 0;
+		}
+		result.mTotalMS = result.mInstantiateMS + result.mFirstFlushMS;
+		instance.SetActive(false);
+		UnityEngine.Object.Destroy(instance);
+		return result;
+	}
+	private static bool logPrefabShape(GameObject fastPrefab, GameObject uguiPrefab, Action<string> log)
+	{
+		int fastRects = fastPrefab.GetComponentsInChildren<RectTransform>(true).Length;
+		int uguiRects = uguiPrefab.GetComponentsInChildren<RectTransform>(true).Length;
+		int fastImages = fastPrefab.GetComponentsInChildren<FastRawImage>(true).Length;
+		int uguiImages = uguiPrefab.GetComponentsInChildren<RawImage>(true).Length;
+		int fastTexts = fastPrefab.GetComponentsInChildren<FastText>(true).Length;
+		int uguiTexts = uguiPrefab.GetComponentsInChildren<TextMeshProUGUI>(true).Length;
+		bool sameRect = fastRects == uguiRects;
+		bool sameImages = fastImages == uguiImages;
+		bool sameTexts = fastTexts == uguiTexts;
+		log("[V125 Prefab Shape] Fast Rects=" + fastRects + "/Images=" + fastImages + "/Texts=" + fastTexts +
+			" | UGUI Rects=" + uguiRects + "/Images=" + uguiImages + "/Texts=" + uguiTexts +
+			" | SameRect=" + sameRect + " | SameImages=" + sameImages +
+			" | SameTexts=" + sameTexts);
+		return sameRect && sameImages && sameTexts;
+	}
+	private static bool validatePrefabHierarchy(GameObject fastPrefab, GameObject uguiPrefab, Action<string> log)
+	{
+		Transform fastContent = fastPrefab != null ? fastPrefab.transform.Find("Content") : null;
+		Transform uguiContent = uguiPrefab != null ? uguiPrefab.transform.Find("Content") : null;
+		bool hierarchyMatch = fastContent != null && uguiContent != null && compareHierarchy(fastContent, uguiContent);
+		bool fastBackgroundFirst = true;
+		bool uguiBackgroundFirst = true;
+		if (fastContent == null || uguiContent == null)
+		{
+			fastBackgroundFirst = false;
+			uguiBackgroundFirst = false;
+		}
+		else
+		{
+			for (int i = 0; i < LARGE_PREFAB_ITEM_COUNT; ++i)
+			{
+				fastBackgroundFirst &= isBackgroundFirst(fastContent.Find("Item_" + i));
+				uguiBackgroundFirst &= isBackgroundFirst(uguiContent.Find("Item_" + i));
+			}
+		}
+		bool valid = hierarchyMatch && fastBackgroundFirst && uguiBackgroundFirst;
+		log("[V125 Prefab Hierarchy] Match=" + hierarchyMatch +
+			" | BackgroundFirst F/U:" + fastBackgroundFirst + "/" + uguiBackgroundFirst +
+			" | CheckedItems=" + LARGE_PREFAB_ITEM_COUNT + " | Valid=" + valid);
+		return valid;
+	}
+	private static bool compareHierarchy(Transform fast, Transform ugui)
+	{
+		if (fast == null || ugui == null || fast.childCount != ugui.childCount)
+		{
+			return false;
+		}
+		for (int i = 0; i < fast.childCount; ++i)
+		{
+			Transform fastChild = fast.GetChild(i);
+			Transform uguiChild = ugui.GetChild(i);
+			if (fastChild.name != uguiChild.name || !compareHierarchy(fastChild, uguiChild))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	private static bool isBackgroundFirst(Transform item)
+	{
+		return item != null && item.childCount > 0 && item.GetChild(0).name == "Background";
+	}
+
+	private static double median(double[] values)
+	{
+		if (values == null || values.Length == 0)
+		{
+			return 0.0;
+		}
+		double[] copy = new double[values.Length];
+		Array.Copy(values, copy, values.Length);
+		Array.Sort(copy);
+		int middle = copy.Length >> 1;
+		if ((copy.Length & 1) != 0)
+		{
+			return copy[middle];
+		}
+		return (copy[middle - 1] + copy[middle]) * 0.5;
+	}
+	private static double ratio(double numerator, double denominator)
+	{
+		return denominator > 0.0000001 ? numerator / denominator : 0.0;
+	}
+}

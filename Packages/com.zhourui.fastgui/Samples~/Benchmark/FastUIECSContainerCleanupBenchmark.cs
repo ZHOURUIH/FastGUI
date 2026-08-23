@@ -8,7 +8,7 @@ public static class FastUIECSContainerCleanupBenchmark
 	public static string run()
 	{
 		StringBuilder builder = new();
-		builder.AppendLine("================ V55.1 EasyECS Container Cleanup Validation ==============================================");
+		builder.AppendLine("================ EasyECS Container Cleanup Validation ==============================================");
 		bool ensureCount = validateEnsureCount();
 		bool intRemoveRange = validateIntRemoveRange();
 		bool rangeRemoveRange = validateRangeRemoveRange();
@@ -28,8 +28,8 @@ public static class FastUIECSContainerCleanupBenchmark
 		bool range64Gate = passSortGate(rangeFast64, rangeEasy64);
 		bool range256Gate = passSortGate(rangeFast256, rangeEasy256);
 		bool readyToRemoveSortFast = int64Gate && int256Gate && range64Gate && range256Gate;
-		builder.AppendLine("[V55.1 ECS Container Setup] Utility:EnsureCount+SortFast | RemoveRange:EasyECSBuiltIn | InsertRange:EasyECSBuiltIn | SortCandidate:SortByValue/SortByStart | SortGate:EasyECS<=SortFast*1.05");
-		builder.AppendLine("[V55.1 ECS Container Assert] EnsureCount:" + ensureCount +
+		builder.AppendLine("[ECS Container Setup] Utility:EnsureCount+SortFast | RemoveRange:EasyECSBuiltIn | InsertRange:EasyECSBuiltIn | SortCandidate:SortByValue/SortByStart | SortGate:EasyECS<=SortFast*1.05");
+		builder.AppendLine("[ECS Container Assert] EnsureCount:" + ensureCount +
 			" | IntRemoveRange:" + intRemoveRange +
 			" | RangeRemoveRange:" + rangeRemoveRange +
 			" | BatchRemoveInsertRange:" + batchRange +
@@ -39,7 +39,7 @@ public static class FastUIECSContainerCleanupBenchmark
 		builder.AppendLine(formatSort("Int256", intFast256, intEasy256, int256Gate));
 		builder.AppendLine(formatSort("Range64", rangeFast64, rangeEasy64, range64Gate));
 		builder.AppendLine(formatSort("Range256", rangeFast256, rangeEasy256, range256Gate));
-		builder.AppendLine("[V55.1 ECS Container SortGate] Int64:" + int64Gate + " | Int256:" + int256Gate + " | Range64:" + range64Gate + " | Range256:" + range256Gate + " | ReadyToRemoveSortFast:" + readyToRemoveSortFast);
+		builder.AppendLine("[ECS Container SortGate] Int64:" + int64Gate + " | Int256:" + int256Gate + " | Range64:" + range64Gate + " | Range256:" + range256Gate + " | ReadyToRemoveSortFast:" + readyToRemoveSortFast);
 		builder.AppendLine("===========================================================================================================");
 		return builder.ToString();
 	}
@@ -289,7 +289,7 @@ public static class FastUIECSContainerCleanupBenchmark
 	private static string formatSort(string name, double fast, double easyECS, bool gate)
 	{
 		double ratio = fast > 0.0 ? easyECS / fast : 0.0;
-		return "[V55.1 ECS Container SortPerf] " + name + " | SortFast:" + fast.ToString("F3") + " us | EasyECS:" + easyECS.ToString("F3") + " us | EasyECS/Fast:" + ratio.ToString("F3") + "x | Gate:" + gate;
+		return "[ECS Container SortPerf] " + name + " | SortFast:" + fast.ToString("F3") + " us | EasyECS:" + easyECS.ToString("F3") + " us | EasyECS/Fast:" + ratio.ToString("F3") + "x | Gate:" + gate;
 	}
 	private static double ticksToMicroseconds(long ticks)
 	{

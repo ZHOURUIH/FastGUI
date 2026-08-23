@@ -1,10 +1,12 @@
 ﻿using UnityEngine;
 
 [DisallowMultipleComponent]
+[AddComponentMenu("FastGUI/Mask/Fast Mask")]
+// 异形/Graphic裁剪组件。绝大多数矩形裁剪优先使用FastRectMask2D。
 public class FastMask : MonoBehaviour
 {
 	[SerializeField] protected bool mShowMaskGraphic = true;
-	protected FastRawImage mGraphic;
+	protected FastUIGraphicElement mGraphic;
 	protected FastMaskPopGraphic mPopGraphic;
 	protected bool mInitialized;
 	protected bool mChangingChildren;
@@ -75,7 +77,7 @@ public class FastMask : MonoBehaviour
 		keepPopLast();
 		FastMaskUtility.refreshSubtree(transform);
 	}
-	public FastRawImage getGraphic()
+	public FastUIGraphicElement getGraphic()
 	{
 		ensureInit();
 		return mGraphic;
@@ -91,16 +93,23 @@ public class FastMask : MonoBehaviour
 		mShowMaskGraphic = show;
 		refreshMaskStates();
 	}
+	public bool isMaskBasicActiveForCanvas(FastCanvas canvas)
+	{
+		ensureInit();
+		return canvas != null && isActiveAndEnabled && mGraphic != null && mGraphic.isActiveAndEnabled && mGraphic.isRenderActive() &&
+			mGraphic.getCanvas() == canvas;
+	}
 	public bool isMaskActive()
 	{
-		return isActiveAndEnabled && mGraphic != null && mGraphic.isActiveAndEnabled && mGraphic.isRenderActive() &&
-			mGraphic.getCanvas() != null && getDepth() < FastMaskUtility.MAX_MASK_DEPTH;
+		ensureInit();
+		FastCanvas canvas = mGraphic != null ? mGraphic.getCanvas() : null;
+		return isMaskBasicActiveForCanvas(canvas) && getDepth() < FastMaskUtility.MAX_MASK_DEPTH;
 	}
 	public int getDepth()
 	{
 		FastCanvas canvas = mGraphic != null ? mGraphic.getCanvas() : null;
 		int depth = FastMaskUtility.countActiveMasks(transform.parent, canvas);
-		if (TryGetComponent(out FastClipRect clip) && clip.isClipActiveForCanvas(canvas))
+		if (TryGetComponent(out FastRectMask2D clip) && clip.isClipActiveForCanvas(canvas))
 		{
 			++depth;
 		}
@@ -170,7 +179,7 @@ public class FastMask : MonoBehaviour
 			mPopGraphic.cull(mGraphic.isCulled());
 		}
 	}
-	public void detachGraphic(FastRawImage graphic)
+	public void detachGraphic(FastUIGraphicElement graphic)
 	{
 		if (mGraphic != graphic)
 		{
@@ -197,11 +206,11 @@ public class FastMask : MonoBehaviour
 		{
 			return;
 		}
-		mGraphic = GetComponent<FastRawImage>();
+		mGraphic = GetComponent<FastUIGraphicElement>();
 		mInitialized = true;
 		if (mGraphic == null)
 		{
-			Debug.LogError("[FastMask] FastMask必须和FastRawImage/FastImage放在同一个GameObject:" + name);
+			Debug.LogError("[FastMask] FastMask必须和FastUIGraphicElement放在同一个GameObject:" + name);
 		}
 	}
 	protected void ensurePopGraphic()
@@ -235,7 +244,7 @@ public class FastMask : MonoBehaviour
 			return;
 		}
 		int targetIndex = transform.childCount - 1;
-		if (TryGetComponent(out FastClipRect clip))
+		if (TryGetComponent(out FastRectMask2D clip))
 		{
 			FastClipStencilGraphic clipPop = clip.getPopGraphic();
 			if (clipPop != null && clipPop.gameObject.activeSelf)

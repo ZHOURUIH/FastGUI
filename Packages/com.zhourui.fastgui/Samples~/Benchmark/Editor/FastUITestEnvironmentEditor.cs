@@ -26,7 +26,10 @@ public static class FastUITestEnvironmentEditor
 			Debug.LogError("请先停止Play模式再初始化FastUI测试环境");
 			return;
 		}
-		if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) { return; }
+		if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+		{
+			return;
+		}
 		ensureFolder(TEST_FOLDER);
 		Texture2D textureA = createTestTexture(TEST_TEXTURE_A_PATH, new Color32(45, 170, 255, 255), new Color32(25, 65, 125, 255));
 		Texture2D textureB = createTestTexture(TEST_TEXTURE_B_PATH, new Color32(255, 155, 45, 255), new Color32(125, 55, 25, 255));
@@ -38,14 +41,20 @@ public static class FastUITestEnvironmentEditor
 		Object sceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(TEST_SCENE_PATH);
 		Selection.activeObject = sceneAsset;
 		EditorGUIUtility.PingObject(sceneAsset);
-		Debug.Log("FastUI V19 ECS BatchRunLinearMerge测试环境初始化完成.保留RenderBoundary、EasyECS DirectUpload和SubMesh自适应提交,新增Batch Dirty Range批处理与BatchRun线性Merge,去掉离散Texture变化时反复List.Insert/RemoveAt.测试目录:" + TEST_FOLDER);
+		Debug.Log("FastUI ECS BatchRunLinearMerge测试环境初始化完成.保留RenderBoundary、EasyECS DirectUpload和SubMesh自适应提交,新增Batch Dirty Range批处理与BatchRun线性Merge,去掉离散Texture变化时反复List.Insert/RemoveAt.测试目录:" + TEST_FOLDER);
 	}
 	private static void ensureFolder(string folder)
 	{
-		if (AssetDatabase.IsValidFolder(folder)) { return; }
+		if (AssetDatabase.IsValidFolder(folder))
+		{
+			return;
+		}
 		string parent = Path.GetDirectoryName(folder)?.Replace('\\', '/');
 		string name = Path.GetFileName(folder);
-		if (!string.IsNullOrEmpty(parent) && parent != "Assets") { ensureFolder(parent); }
+		if (!string.IsNullOrEmpty(parent) && parent != "Assets")
+		{
+			ensureFolder(parent);
+		}
 		AssetDatabase.CreateFolder(string.IsNullOrEmpty(parent) ? "Assets" : parent, name);
 	}
 	private static Texture2D createTestTexture(string path, Color32 color0, Color32 color1)
@@ -86,7 +95,10 @@ public static class FastUITestEnvironmentEditor
 	{
 		AssetDatabase.DeleteAsset(path);
 		Shader shader = Shader.Find("Sprites/Default");
-		if (shader == null) { throw new System.InvalidOperationException("找不到Unity内置Shader:Sprites/Default"); }
+		if (shader == null)
+		{
+			throw new System.InvalidOperationException("找不到Unity内置Shader:Sprites/Default");
+		}
 		Material material = new(shader) { name = materialName };
 		AssetDatabase.CreateAsset(material, path);
 		return material;
@@ -128,7 +140,10 @@ public static class FastUITestEnvironmentEditor
 		EditorUtility.SetDirty(test);
 		Selection.activeGameObject = rootObject;
 		EditorSceneManager.MarkSceneDirty(scene);
-		if (!EditorSceneManager.SaveScene(scene, TEST_SCENE_PATH)) { throw new System.InvalidOperationException("保存FastUI测试场景失败:" + TEST_SCENE_PATH); }
+		if (!EditorSceneManager.SaveScene(scene, TEST_SCENE_PATH))
+		{
+			throw new System.InvalidOperationException("保存FastUI测试场景失败:" + TEST_SCENE_PATH);
+		}
 	}
 }
 #endif

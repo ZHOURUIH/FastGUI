@@ -6,7 +6,8 @@ using UnityEngine;
 // Logical Hierarchy始终保持AoS；Full Build只在结构变化时执行。
 // BatchKey变化只标记对应Lane Dirty，不重新扫描全部Record。
 // Nested SOA会在Full Build阶段递归展开为最终扁平Lane；运行期Dirty Lane仍然直接O(1)定位。
-// 当前仍是Fixed-Structure SOA：同一SOA维度的Record RenderElement结构必须一致；Sparse SOA后续单独处理。
+// FixedStructure保持原Fast Path与Nested能力；SparseStructure只在Full Build阶段分析相对Hierarchy Role和先后约束。
+// SparseStructure当前只支持单层Group，避免把Sparse与Nested递归一次性耦合进运行时。
 public sealed class FastUISOARenderSystem
 {
 	private readonly FastCanvas mOwnerCanvas;
@@ -18,6 +19,18 @@ public sealed class FastUISOARenderSystem
 	private readonly List<int> mBuildGroupDepths = new();
 	private readonly HashSet<FastSOARenderGroup> mBuildGroupSet = new();
 	private readonly HashSet<int> mBuildRenderIndexSet = new();
+	private readonly Dictionary<string, int> mSparseRoleMap = new();
+	private readonly Int_ECSList mSparseRoleCompatibilityIDs;
+	private readonly List<string> mSparseRoleCompatibilityNames = new();
+	private readonly List<List<int>> mSparseRoleMembers = new();
+	private readonly List<List<int>> mSparseOutgoing = new();
+	private readonly List<int> mSparseIndegrees = new();
+	private readonly List<bool> mSparseRoleEmitted = new();
+	private readonly List<int> mSparseTopoOrder = new();
+	private readonly HashSet<int> mSparseRecordRoleSet = new();
+	private readonly List<int> mSparseRecordRoles = new();
+	private readonly List<Transform> mSparsePathNodes = new();
+	private readonly List<FastUIRenderElement> mSparseSameTransformElements = new(4);
 	private readonly Int_ECSList mDrawOrder;
 	private readonly Int_ECSList mRecordStarts;
 	private readonly Int_ECSList mRenderToLaneIndex;
@@ -27,6 +40,11 @@ public sealed class FastUISOARenderSystem
 	private readonly Int_ECSList mDirtyLanes;
 	private readonly Bool_ECSList mLaneDirtyFlags;
 	private readonly Int_ECSList mLaneMembers;
+	// Dirty Lane已经天然是DrawOrder中的连续区间。保留本帧Dirty/Changed区间，让Index和Batch只修补受影响Lane。
+	private readonly FastUIRangeData_ECSList mDirtyLaneDrawRanges;
+	private readonly FastUIRangeData_ECSList mChangedLaneDrawRanges;
+	// 由FastUIBatchSystem持有并按Logical RenderIndex维护；SOA热循环只读取其Direct Column。
+	private FastUIBatchElementData_ECSList mBatchElementStates;
 	private readonly List<Material> mLaneMaterials = new();
 	private readonly List<Texture> mLaneTextures = new();
 	private int mConvertedGroupCount;
@@ -40,6 +58,7 @@ public sealed class FastUISOARenderSystem
 	private int mInvalidGroupCount;
 	private int mBuildLaneCount;
 	private int mBuildRecordCount;
+	private int mSparseRoleCount;
 	private bool mDrawOrderReordered;
 	public FastUISOARenderSystem(FastCanvas ownerCanvas)
 	{
@@ -53,6 +72,9 @@ public sealed class FastUISOARenderSystem
 		mDirtyLanes = new Int_ECSList(16);
 		mLaneDirtyFlags = new Bool_ECSList(16);
 		mLaneMembers = new Int_ECSList(256);
+		mDirtyLaneDrawRanges = new FastUIRangeData_ECSList(16);
+		mChangedLaneDrawRanges = new FastUIRangeData_ECSList(16);
+		mSparseRoleCompatibilityIDs = new Int_ECSList(16);
 	}
 	public int getGroupCount() { return mGroups.Count; }
 	public int getConvertedGroupCount() { return mConvertedGroupCount; }
@@ -67,6 +89,8 @@ public sealed class FastUISOARenderSystem
 	public bool isDrawOrderReordered() { return mDrawOrderReordered; }
 	public bool hasDirtyLanes() { return mDirtyLanes.Count > 0; }
 	public Int_ECSList getDrawOrder() { return mDrawOrder; }
+	public FastUIRangeData_ECSList getDirtyLaneDrawRanges() { return mDirtyLaneDrawRanges; }
+	public FastUIRangeData_ECSList getChangedLaneDrawRanges() { return mChangedLaneDrawRanges; }
 	public int getLaneIndexForRenderIndex(int renderIndex)
 	{
 		return (uint)renderIndex < (uint)mRenderToLaneIndex.Count ? mRenderToLaneIndex[renderIndex] : -1;
@@ -105,9 +129,10 @@ public sealed class FastUISOARenderSystem
 		}
 		return true;
 	}
-	public void buildDrawOrder(List<FastRawImage> renderElements, FastUITransformRangeSystem transformRanges, Material defaultMaterial,
-		ref FastUIFrameStats stats)
+	public void buildDrawOrder(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
+		FastUIBatchElementData_ECSList batchElementStates, ref FastUIFrameStats stats)
 	{
+		mBatchElementStates = batchElementStates;
 		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		++stats.mSOABuildCount;
 		int renderCount = renderElements != null ? renderElements.Count : 0;
@@ -118,6 +143,8 @@ public sealed class FastUISOARenderSystem
 		mLaneBatchKeyCounts.Clear();
 		mLaneDirtyFlags.Clear();
 		mDirtyLanes.Clear();
+		mDirtyLaneDrawRanges.Clear();
+		mChangedLaneDrawRanges.Clear();
 		mConsumedGroups.Clear();
 		mConvertedGroupCount = 0;
 		mRootGroupCount = 0;
@@ -155,7 +182,7 @@ public sealed class FastUISOARenderSystem
 		for (int groupIndex = 0; groupIndex < mSortedGroups.Count; ++groupIndex)
 		{
 			FastSOARenderGroup group = mSortedGroups[groupIndex];
-			if (!tryBuildGroup(renderElements, transformRanges, defaultMaterial, group, previousGroupEnd, out int groupEnd))
+			if (!tryBuildGroup(renderElements, transformRanges, group, previousGroupEnd, out int groupEnd))
 			{
 				continue;
 			}
@@ -166,8 +193,11 @@ public sealed class FastUISOARenderSystem
 		writeStats(ref stats);
 	}
 	// BatchKey变化只重排Dirty Lane。Nested SOA在Full Build后已经完全扁平化，因此这里与单层SOA完全相同。
-	public bool refreshDirtyLanes(List<FastRawImage> renderElements, Material defaultMaterial, ref FastUIFrameStats stats)
+	public bool refreshDirtyLanes(FastUIBatchElementData_ECSList batchElementStates, ref FastUIFrameStats stats)
 	{
+		mBatchElementStates = batchElementStates;
+		mDirtyLaneDrawRanges.Clear();
+		mChangedLaneDrawRanges.Clear();
 		if (mDirtyLanes.Count == 0)
 		{
 			return false;
@@ -178,6 +208,8 @@ public sealed class FastUISOARenderSystem
 		bool orderChanged = false;
 		var dirtyLaneColumn = mDirtyLanes.getValueColumn();
 		var laneDirtyFlags = mLaneDirtyFlags.getValueColumn();
+		var laneDrawStarts = mLaneDrawStarts.getValueColumn();
+		var laneCounts = mLaneCounts.getValueColumn();
 		for (int i = 0; i < mDirtyLanes.Count; ++i)
 		{
 			int laneIndex = dirtyLaneColumn[i];
@@ -185,10 +217,27 @@ public sealed class FastUISOARenderSystem
 			{
 				continue;
 			}
-			orderChanged |= reorderLane(renderElements, defaultMaterial, laneIndex, ref stats);
+			int drawStart = laneDrawStarts[laneIndex];
+			int drawCount = laneCounts[laneIndex];
+			if (drawCount > 0)
+			{
+				mDirtyLaneDrawRanges.Add(new FastUIRangeData(drawStart, drawStart + drawCount));
+			}
+			bool laneOrderChanged = reorderLane(laneIndex, ref stats);
+			if (laneOrderChanged && drawCount > 0)
+			{
+				mChangedLaneDrawRanges.Add(new FastUIRangeData(drawStart, drawStart + drawCount));
+			}
+			orderChanged |= laneOrderChanged;
 			laneDirtyFlags[laneIndex] = false;
 		}
 		mDirtyLanes.Clear();
+		FastUIRangeUtility.merge(mDirtyLaneDrawRanges);
+		FastUIRangeUtility.merge(mChangedLaneDrawRanges);
+		if (orderChanged)
+		{
+			mDrawOrderReordered = true;
+		}
 		stats.mSOALaneRefreshCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 		writeStats(ref stats);
 		return orderChanged;
@@ -202,6 +251,21 @@ public sealed class FastUISOARenderSystem
 		mBuildGroupDepths.Clear();
 		mBuildGroupSet.Clear();
 		mBuildRenderIndexSet.Clear();
+		mSparseRoleMap.Clear();
+		mSparseRoleCompatibilityNames.Clear();
+		for (int i = 0; i < mSparseRoleMembers.Count; ++i)
+		{
+			mSparseRoleMembers[i].Clear();
+			mSparseOutgoing[i].Clear();
+		}
+		mSparseRoleMembers.Clear();
+		mSparseOutgoing.Clear();
+		mSparseIndegrees.Clear();
+		mSparseRoleEmitted.Clear();
+		mSparseTopoOrder.Clear();
+		mSparseRecordRoleSet.Clear();
+		mSparseRecordRoles.Clear();
+		mSparsePathNodes.Clear();
 		for (int i = 0; i < mBuildLanes.Count; ++i)
 		{
 			mBuildLanes[i].Clear();
@@ -218,6 +282,9 @@ public sealed class FastUISOARenderSystem
 		mDirtyLanes.Dispose();
 		mLaneDirtyFlags.Dispose();
 		mLaneMembers.Dispose();
+		mDirtyLaneDrawRanges.Dispose();
+		mChangedLaneDrawRanges.Dispose();
+		mSparseRoleCompatibilityIDs.Dispose();
 	}
 	private bool isUsableGroup(FastSOARenderGroup group)
 	{
@@ -257,14 +324,25 @@ public sealed class FastUISOARenderSystem
 		}
 		return int.MaxValue;
 	}
-	private bool tryBuildGroup(List<FastRawImage> renderElements, FastUITransformRangeSystem transformRanges, Material defaultMaterial,
+	private bool tryBuildGroup(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
 		FastSOARenderGroup group, int previousGroupEnd, out int groupEnd)
 	{
-		if (mGroups.Count == mRootGroupCount || !hasUsableSOADescendant(group))
+		bool hasNested = hasUsableSOADescendant(group);
+		if (group.getStructureMode() == FastSOAStructureMode.SparseStructure)
 		{
-			return tryBuildFlatGroup(renderElements, transformRanges, defaultMaterial, group, previousGroupEnd, out groupEnd);
+			if (hasNested)
+			{
+				groupEnd = previousGroupEnd;
+				markGroupTreeInvalid(group, "SparseStructure当前只支持单层SOA Group,暂不与Nested SOA混用");
+				return false;
+			}
+			return tryBuildSparseGroup(renderElements, transformRanges, group, previousGroupEnd, out groupEnd);
 		}
-		return tryBuildNestedGroup(renderElements, transformRanges, defaultMaterial, group, previousGroupEnd, out groupEnd);
+		if (mGroups.Count == mRootGroupCount || !hasNested)
+		{
+			return tryBuildFlatGroup(renderElements, transformRanges, group, previousGroupEnd, out groupEnd);
+		}
+		return tryBuildNestedGroup(renderElements, transformRanges, group, previousGroupEnd, out groupEnd);
 	}
 	private bool hasUsableSOADescendant(FastSOARenderGroup root)
 	{
@@ -281,9 +359,9 @@ public sealed class FastUISOARenderSystem
 		}
 		return false;
 	}
-	// 单层Fixed-Structure SOA保持1.0.12的直接构建路径。
+	// 单层Fixed-Structure SOA保持独立直接构建路径。
 	// 不创建Managed Record/List/HashSet，不递归扫描Hierarchy；Nested功能不会让普通SOA承担额外构建成本。
-	private bool tryBuildFlatGroup(List<FastRawImage> renderElements, FastUITransformRangeSystem transformRanges, Material defaultMaterial,
+	private bool tryBuildFlatGroup(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
 		FastSOARenderGroup group, int previousGroupEnd, out int groupEnd)
 	{
 		groupEnd = previousGroupEnd;
@@ -328,15 +406,15 @@ public sealed class FastUISOARenderSystem
 			for (int slot = 0; slot < renderCount; ++slot)
 			{
 				int renderIndex = recordStart + slot;
-				FastRawImage element = (uint)renderIndex < (uint)renderElements.Count ? renderElements[renderIndex] : null;
-				if (element == null || (element.transform != record && !element.transform.IsChildOf(record)))
+				FastUIRenderElement element = (uint)renderIndex < (uint)renderElements.Count ? renderElements[renderIndex] : null;
+				// recordStart/renderCount来自当前TransformRange的DFS连续子树，本区间内元素无需再次逐个IsChildOf验证。
+				if (element == null)
 				{
-					group.setBuildResult(false, "Record中存在空RenderSlot或非本Record元素,Record=" + record.name + ",Slot=" + slot);
+					group.setBuildResult(false, "Record中存在空RenderSlot,Record=" + record.name + ",Slot=" + slot);
 					++mInvalidGroupCount;
 					return false;
 				}
-				FastUIMaskMaterialMode mode = element.getMaskState().mMode;
-				if (mode == FastUIMaskMaterialMode.Writer || mode == FastUIMaskMaterialMode.Pop)
+				if (element.isStencilBarrier())
 				{
 					group.setBuildResult(false, "Record内部包含Stencil Writer/Pop,SOA不能跨越Stencil Barrier,Record=" + record.name);
 					++mInvalidGroupCount;
@@ -344,10 +422,11 @@ public sealed class FastUISOARenderSystem
 				}
 				if (recordIndex > 0)
 				{
-					FastRawImage reference = renderElements[mRecordStarts[0] + slot];
-					if (reference == null || reference.GetType() != element.GetType())
+					FastUIRenderElement reference = renderElements[mRecordStarts[0] + slot];
+					if (reference == null || reference.getSOACompatibilityID() != element.getSOACompatibilityID())
 					{
-						group.setBuildResult(false, "相同RenderSlot类型不一致,Slot=" + slot + ",Record=" + record.name);
+						group.setBuildResult(false, "相同RenderSlot类型不一致,Slot=" + slot + ",Record=" + record.name +
+							",期望=" + (reference != null ? reference.getSOACompatibilityName() : "null") + ",实际=" + element.getSOACompatibilityName());
 						++mInvalidGroupCount;
 						return false;
 					}
@@ -367,6 +446,8 @@ public sealed class FastUISOARenderSystem
 		var recordStarts = mRecordStarts.getValueColumn();
 		var drawOrder = mDrawOrder.getValueColumn();
 		var renderToLane = mRenderToLaneIndex.getValueColumn();
+		var batchMaterialColumn = mBatchElementStates.getMaterialColumn();
+		var batchTextureColumn = mBatchElementStates.getTextureColumn();
 		for (int slot = 0; slot < recordRenderCount; ++slot)
 		{
 			int laneIndex = mLaneDrawStarts.Count;
@@ -375,9 +456,9 @@ public sealed class FastUISOARenderSystem
 			mLaneTextures.Clear();
 			for (int recordIndex = 0; recordIndex < recordCount; ++recordIndex)
 			{
-				FastRawImage element = renderElements[recordStarts[recordIndex] + slot];
-				Material material = element.getRenderMaterial(defaultMaterial);
-				Texture texture = element.getRenderTexture();
+				int renderIndex = recordStarts[recordIndex] + slot;
+				Material material = batchMaterialColumn[renderIndex];
+				Texture texture = batchTextureColumn[renderIndex];
 				if (!containsBatchKey(material, texture))
 				{
 					mLaneMaterials.Add(material);
@@ -391,8 +472,7 @@ public sealed class FastUISOARenderSystem
 				for (int recordIndex = 0; recordIndex < recordCount; ++recordIndex)
 				{
 					int renderIndex = recordStarts[recordIndex] + slot;
-					FastRawImage element = renderElements[renderIndex];
-					if (element.getRenderMaterial(defaultMaterial) == material && element.getRenderTexture() == texture)
+					if (batchMaterialColumn[renderIndex] == material && batchTextureColumn[renderIndex] == texture)
 					{
 						drawOrder[writeIndex++] = renderIndex;
 					}
@@ -427,7 +507,278 @@ public sealed class FastUISOARenderSystem
 		groupEnd = regionEnd - 1;
 		return true;
 	}
-	private bool tryBuildNestedGroup(List<FastRawImage> renderElements, FastUITransformRangeSystem transformRanges, Material defaultMaterial,
+	private bool tryBuildSparseGroup(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
+		FastSOARenderGroup group, int previousGroupEnd, out int groupEnd)
+	{
+		groupEnd = previousGroupEnd;
+		if (!tryGetGroupRegion(group, transformRanges, out int firstStart, out int regionCount, out string regionError))
+		{
+			group.setBuildResult(false, regionError);
+			++mInvalidGroupCount;
+			return false;
+		}
+		if (regionCount <= 0)
+		{
+			group.setBuildResult(true, null);
+			return true;
+		}
+		int regionEnd = firstStart + regionCount;
+		if (firstStart <= previousGroupEnd)
+		{
+			group.setBuildResult(false, "顶层SOA Group RenderRange发生重叠");
+			++mInvalidGroupCount;
+			return false;
+		}
+		resetBuildScratch();
+		resetSparseScratch();
+		addBuildGroup(group, 0);
+		RectTransform root = group.getRectTransform();
+		int recordCount = root.childCount;
+		for (int recordIndex = 0; recordIndex < recordCount; ++recordIndex)
+		{
+			Transform record = root.GetChild(recordIndex);
+			if (!transformRanges.tryGetRange(record, out int recordStart, out int renderCount) || renderCount <= 0)
+			{
+				group.setBuildResult(false, "Sparse SOA Record没有RenderElement,Record=" + record.name);
+				++mInvalidGroupCount;
+				return false;
+			}
+			mSparseRecordRoleSet.Clear();
+			mSparseRecordRoles.Clear();
+			for (int offset = 0; offset < renderCount; ++offset)
+			{
+				int renderIndex = recordStart + offset;
+				FastUIRenderElement element = (uint)renderIndex < (uint)renderElements.Count ? renderElements[renderIndex] : null;
+				if (!validateSparseElement(record, element, renderIndex, out string elementError))
+				{
+					group.setBuildResult(false, elementError);
+					++mInvalidGroupCount;
+					return false;
+				}
+				string roleKey = getSparseRoleKey(record, element);
+				if (string.IsNullOrEmpty(roleKey))
+				{
+					group.setBuildResult(false, "Sparse SOA无法生成Hierarchy Role,Record=" + record.name + ",RenderIndex=" + renderIndex);
+					++mInvalidGroupCount;
+					return false;
+				}
+				int compatibilityID = element.getSOACompatibilityID();
+				int roleIndex = getOrCreateSparseRole(roleKey, compatibilityID, element.getSOACompatibilityName());
+				if (mSparseRoleCompatibilityIDs[roleIndex] != compatibilityID)
+				{
+					group.setBuildResult(false, "Sparse SOA相同Hierarchy Role类型不一致,Role=" + roleKey +
+						",期望=" + mSparseRoleCompatibilityNames[roleIndex] + ",实际=" + element.getSOACompatibilityName());
+					++mInvalidGroupCount;
+					return false;
+				}
+				if (!mSparseRecordRoleSet.Add(roleIndex))
+				{
+					group.setBuildResult(false, "Sparse SOA同一Record出现重复Hierarchy Role,Record=" + record.name + ",Role=" + roleKey);
+					++mInvalidGroupCount;
+					return false;
+				}
+				mSparseRoleMembers[roleIndex].Add(renderIndex);
+				if (mSparseRecordRoles.Count > 0)
+				{
+					addSparseEdge(mSparseRecordRoles[mSparseRecordRoles.Count - 1], roleIndex);
+				}
+				mSparseRecordRoles.Add(roleIndex);
+			}
+		}
+		if (!tryBuildSparseTopologicalOrder(out string topologyError))
+		{
+			group.setBuildResult(false, topologyError);
+			++mInvalidGroupCount;
+			return false;
+		}
+		for (int orderIndex = 0; orderIndex < mSparseTopoOrder.Count; ++orderIndex)
+		{
+			List<int> lane = acquireBuildLane();
+			lane.AddRange(mSparseRoleMembers[mSparseTopoOrder[orderIndex]]);
+		}
+		if (!validateBuildProjection(firstStart, regionEnd, out string projectionError))
+		{
+			group.setBuildResult(false, projectionError);
+			++mInvalidGroupCount;
+			return false;
+		}
+		commitBuildProjection(firstStart);
+		commitBuildGroups();
+		mBuildRecordCount = recordCount;
+		mRecordCount += recordCount;
+		mProjectedElementCount += regionCount;
+		groupEnd = regionEnd - 1;
+		return true;
+	}
+	private bool validateSparseElement(Transform record, FastUIRenderElement element, int renderIndex, out string error)
+	{
+		error = null;
+		if (element == null || element.getCanvas() != mOwnerCanvas)
+		{
+			error = "Sparse SOA存在空RenderElement或元素不属于当前FastCanvas,Record=" + record.name + ",RenderIndex=" + renderIndex;
+			return false;
+		}
+		Transform elementTransform = element.transform;
+		if (elementTransform != record && !elementTransform.IsChildOf(record))
+		{
+			error = "Sparse SOA Record RenderRange包含非本Record元素,Record=" + record.name + ",RenderIndex=" + renderIndex;
+			return false;
+		}
+		if (element.isStencilBarrier())
+		{
+			error = "Sparse SOA Record内部包含Stencil Writer/Pop,SOA不能跨越Stencil Barrier,Record=" + record.name;
+			return false;
+		}
+		return true;
+	}
+	private void resetSparseScratch()
+	{
+		mSparseRoleMap.Clear();
+		for (int i = 0; i < mSparseRoleCount; ++i)
+		{
+			mSparseRoleMembers[i].Clear();
+			mSparseOutgoing[i].Clear();
+			mSparseIndegrees[i] = 0;
+			mSparseRoleEmitted[i] = false;
+		}
+		mSparseRoleCount = 0;
+		mSparseTopoOrder.Clear();
+		mSparseRecordRoleSet.Clear();
+		mSparseRecordRoles.Clear();
+		mSparsePathNodes.Clear();
+	}
+	private int getOrCreateSparseRole(string roleKey, int compatibilityID, string compatibilityName)
+	{
+		if (mSparseRoleMap.TryGetValue(roleKey, out int roleIndex))
+		{
+			return roleIndex;
+		}
+		roleIndex = mSparseRoleCount++;
+		mSparseRoleMap.Add(roleKey, roleIndex);
+		if (roleIndex < mSparseRoleMembers.Count)
+		{
+			mSparseRoleCompatibilityIDs[roleIndex] = compatibilityID;
+			mSparseRoleCompatibilityNames[roleIndex] = compatibilityName;
+			mSparseRoleMembers[roleIndex].Clear();
+			mSparseOutgoing[roleIndex].Clear();
+			mSparseIndegrees[roleIndex] = 0;
+			mSparseRoleEmitted[roleIndex] = false;
+		}
+		else
+		{
+			mSparseRoleCompatibilityIDs.Add(compatibilityID);
+			mSparseRoleCompatibilityNames.Add(compatibilityName);
+			mSparseRoleMembers.Add(new List<int>(16));
+			mSparseOutgoing.Add(new List<int>(4));
+			mSparseIndegrees.Add(0);
+			mSparseRoleEmitted.Add(false);
+		}
+		return roleIndex;
+	}
+	private string getSparseRoleKey(Transform record, FastUIRenderElement element)
+	{
+		Transform elementTransform = element != null ? element.transform : null;
+		mSparsePathNodes.Clear();
+		Transform current = elementTransform;
+		while (current != null && current != record)
+		{
+			mSparsePathNodes.Add(current);
+			current = current.parent;
+		}
+		if (current != record || elementTransform == null)
+		{
+			return null;
+		}
+		string key = mSparsePathNodes.Count == 0 ? "$SELF" : string.Empty;
+		for (int i = mSparsePathNodes.Count - 1; i >= 0; --i)
+		{
+			Transform node = mSparsePathNodes[i];
+			if (key.Length > 0)
+			{
+				key += "/";
+			}
+			key += node.name + "#" + getSameNameSiblingOccurrence(node);
+		}
+		mSparseSameTransformElements.Clear();
+		elementTransform.GetComponents(mSparseSameTransformElements);
+		int componentOccurrence = 0;
+		for (int i = 0; i < mSparseSameTransformElements.Count; ++i)
+		{
+			if (mSparseSameTransformElements[i] == element)
+			{
+				componentOccurrence = i;
+				break;
+			}
+		}
+		return key + "@R" + componentOccurrence;
+	}
+	private int getSameNameSiblingOccurrence(Transform node)
+	{
+		Transform parent = node != null ? node.parent : null;
+		if (parent == null)
+		{
+			return 0;
+		}
+		int occurrence = 0;
+		int siblingIndex = node.GetSiblingIndex();
+		for (int i = 0; i < siblingIndex; ++i)
+		{
+			if (parent.GetChild(i).name == node.name)
+			{
+				++occurrence;
+			}
+		}
+		return occurrence;
+	}
+	private void addSparseEdge(int fromRole, int toRole)
+	{
+		if (fromRole == toRole)
+		{
+			return;
+		}
+		List<int> outgoing = mSparseOutgoing[fromRole];
+		for (int i = 0; i < outgoing.Count; ++i)
+		{
+			if (outgoing[i] == toRole)
+			{
+				return;
+			}
+		}
+		outgoing.Add(toRole);
+		mSparseIndegrees[toRole] = mSparseIndegrees[toRole] + 1;
+	}
+	private bool tryBuildSparseTopologicalOrder(out string error)
+	{
+		error = null;
+		mSparseTopoOrder.Clear();
+		for (int pass = 0; pass < mSparseRoleCount; ++pass)
+		{
+			int selectedRole = -1;
+			for (int roleIndex = 0; roleIndex < mSparseRoleCount; ++roleIndex)
+			{
+				if (!mSparseRoleEmitted[roleIndex] && mSparseIndegrees[roleIndex] == 0)
+				{
+					selectedRole = roleIndex;
+					break;
+				}
+			}
+			if (selectedRole < 0)
+			{
+				error = "Sparse SOA不同Record的局部绘制顺序存在冲突环,无法生成稳定Lane顺序";
+				return false;
+			}
+			mSparseRoleEmitted[selectedRole] = true;
+			mSparseTopoOrder.Add(selectedRole);
+			List<int> outgoing = mSparseOutgoing[selectedRole];
+			for (int i = 0; i < outgoing.Count; ++i)
+			{
+				int targetRole = outgoing[i];
+				mSparseIndegrees[targetRole] = mSparseIndegrees[targetRole] - 1;
+			}
+		}
+		return true;
+	}
+	private bool tryBuildNestedGroup(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
 		FastSOARenderGroup group, int previousGroupEnd, out int groupEnd)
 	{
 		groupEnd = previousGroupEnd;
@@ -459,14 +810,14 @@ public sealed class FastUISOARenderSystem
 			markGroupTreeInvalid(group, error);
 			return false;
 		}
-		commitBuildProjection(renderElements, defaultMaterial, firstStart);
+		commitBuildProjection(firstStart);
 		commitBuildGroups();
 		mRecordCount += mBuildRecordCount;
 		mProjectedElementCount += regionCount;
 		groupEnd = regionEnd - 1;
 		return true;
 	}
-	private bool tryCollectGroupSet(List<FastSOARenderGroup> groups, int depth, List<FastRawImage> renderElements,
+	private bool tryCollectGroupSet(List<FastSOARenderGroup> groups, int depth, List<FastUIRenderElement> renderElements,
 		FastUITransformRangeSystem transformRanges, out string error)
 	{
 		error = null;
@@ -481,6 +832,11 @@ public sealed class FastUISOARenderSystem
 			if (!isUsableGroup(group))
 			{
 				error = "Nested SOA Group未激活或不属于当前FastCanvas";
+				return false;
+			}
+			if (group.getStructureMode() != FastSOAStructureMode.FixedStructure)
+			{
+				error = "Nested SOA当前只支持FixedStructure,SparseStructure当前只支持单层Group,Group=" + group.name;
 				return false;
 			}
 			int childCount = group.getRectTransform().childCount;
@@ -511,7 +867,7 @@ public sealed class FastUISOARenderSystem
 		mBuildRecordCount += records.Count;
 		return tryCollectRecordSet(records, depth, renderElements, transformRanges, out error);
 	}
-	private bool tryCollectRecordSet(List<Transform> records, int depth, List<FastRawImage> renderElements,
+	private bool tryCollectRecordSet(List<Transform> records, int depth, List<FastUIRenderElement> renderElements,
 		FastUITransformRangeSystem transformRanges, out string error)
 	{
 		error = null;
@@ -624,15 +980,17 @@ public sealed class FastUISOARenderSystem
 		}
 		return true;
 	}
-	private bool tryAddSlotLane(List<Transform> records, int[] recordStarts, int slot, List<FastRawImage> renderElements, out string error)
+	private bool tryAddSlotLane(List<Transform> records, int[] recordStarts, int slot, List<FastUIRenderElement> renderElements, out string error)
 	{
 		error = null;
 		List<int> lane = acquireBuildLane();
-		System.Type referenceType = null;
+		bool hasReferenceCompatibility = false;
+		int referenceCompatibilityID = 0;
+		string referenceCompatibilityName = null;
 		for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
 		{
 			int renderIndex = recordStarts[recordIndex] + slot;
-			FastRawImage element = (uint)renderIndex < (uint)renderElements.Count ? renderElements[renderIndex] : null;
+			FastUIRenderElement element = (uint)renderIndex < (uint)renderElements.Count ? renderElements[renderIndex] : null;
 			if (element == null || element.getCanvas() != mOwnerCanvas)
 			{
 				error = "Record中存在空RenderSlot或元素不属于当前FastCanvas,Record=" + records[recordIndex].name + ",Slot=" + slot;
@@ -645,21 +1003,22 @@ public sealed class FastUISOARenderSystem
 				error = "Record RenderRange包含非本Record元素,Record=" + record.name + ",Slot=" + slot;
 				return false;
 			}
-			FastUIMaskMaterialMode mode = element.getMaskState().mMode;
-			if (mode == FastUIMaskMaterialMode.Writer || mode == FastUIMaskMaterialMode.Pop)
+			if (element.isStencilBarrier())
 			{
 				error = "SOA Record内部包含Stencil Writer/Pop,SOA不能跨越Stencil Barrier,Record=" + record.name + ",Slot=" + slot;
 				return false;
 			}
-			System.Type type = element.GetType();
-			if (referenceType == null)
+			int compatibilityID = element.getSOACompatibilityID();
+			if (!hasReferenceCompatibility)
 			{
-				referenceType = type;
+				hasReferenceCompatibility = true;
+				referenceCompatibilityID = compatibilityID;
+				referenceCompatibilityName = element.getSOACompatibilityName();
 			}
-			else if (referenceType != type)
+			else if (referenceCompatibilityID != compatibilityID)
 			{
 				error = "相同SOA Slot类型不一致,Slot=" + slot + ",Record=" + record.name +
-					",期望=" + referenceType.Name + ",实际=" + type.Name;
+					",期望=" + referenceCompatibilityName + ",实际=" + element.getSOACompatibilityName();
 				return false;
 			}
 			lane.Add(renderIndex);
@@ -797,12 +1156,12 @@ public sealed class FastUISOARenderSystem
 				int renderIndex = lane[i];
 				if (renderIndex < regionStart || renderIndex >= regionEnd)
 				{
-					error = "Nested SOA投影成员超出顶层Group RenderRange,RenderIndex=" + renderIndex;
+					error = "SOA投影成员超出顶层Group RenderRange,RenderIndex=" + renderIndex;
 					return false;
 				}
 				if (!mBuildRenderIndexSet.Add(renderIndex))
 				{
-					error = "Nested SOA投影成员重复,RenderIndex=" + renderIndex;
+					error = "SOA投影成员重复,RenderIndex=" + renderIndex;
 					return false;
 				}
 				++memberCount;
@@ -810,16 +1169,18 @@ public sealed class FastUISOARenderSystem
 		}
 		if (memberCount != regionEnd - regionStart)
 		{
-			error = "Nested SOA投影成员数量异常,期望=" + (regionEnd - regionStart) + ",实际=" + memberCount;
+			error = "SOA投影成员数量异常,期望=" + (regionEnd - regionStart) + ",实际=" + memberCount;
 			return false;
 		}
 		return true;
 	}
-	private void commitBuildProjection(List<FastRawImage> renderElements, Material defaultMaterial, int writeStart)
+	private void commitBuildProjection(int writeStart)
 	{
 		int writeIndex = writeStart;
 		var drawOrder = mDrawOrder.getValueColumn();
 		var renderToLane = mRenderToLaneIndex.getValueColumn();
+		var batchMaterialColumn = mBatchElementStates.getMaterialColumn();
+		var batchTextureColumn = mBatchElementStates.getTextureColumn();
 		for (int buildLaneIndex = 0; buildLaneIndex < mBuildLaneCount; ++buildLaneIndex)
 		{
 			List<int> lane = mBuildLanes[buildLaneIndex];
@@ -829,9 +1190,9 @@ public sealed class FastUISOARenderSystem
 			mLaneTextures.Clear();
 			for (int i = 0; i < lane.Count; ++i)
 			{
-				FastRawImage element = renderElements[lane[i]];
-				Material material = element.getRenderMaterial(defaultMaterial);
-				Texture texture = element.getRenderTexture();
+				int renderIndex = lane[i];
+				Material material = batchMaterialColumn[renderIndex];
+				Texture texture = batchTextureColumn[renderIndex];
 				if (!containsBatchKey(material, texture))
 				{
 					mLaneMaterials.Add(material);
@@ -845,8 +1206,7 @@ public sealed class FastUISOARenderSystem
 				for (int i = 0; i < lane.Count; ++i)
 				{
 					int renderIndex = lane[i];
-					FastRawImage element = renderElements[renderIndex];
-					if (element.getRenderMaterial(defaultMaterial) == material && element.getRenderTexture() == texture)
+					if (batchMaterialColumn[renderIndex] == material && batchTextureColumn[renderIndex] == texture)
 					{
 						drawOrder[writeIndex++] = renderIndex;
 					}
@@ -908,7 +1268,7 @@ public sealed class FastUISOARenderSystem
 		}
 		return group != null && root != null && group.transform.IsChildOf(root.transform);
 	}
-	private bool reorderLane(List<FastRawImage> renderElements, Material defaultMaterial, int laneIndex, ref FastUIFrameStats stats)
+	private bool reorderLane(int laneIndex, ref FastUIFrameStats stats)
 	{
 		int drawStart = mLaneDrawStarts[laneIndex];
 		int count = mLaneCounts[laneIndex];
@@ -920,6 +1280,8 @@ public sealed class FastUISOARenderSystem
 		mLaneMembers.EnsureCount(count);
 		var laneMembers = mLaneMembers.getValueColumn();
 		var drawOrder = mDrawOrder.getValueColumn();
+		var batchMaterialColumn = mBatchElementStates.getMaterialColumn();
+		var batchTextureColumn = mBatchElementStates.getTextureColumn();
 		for (int i = 0; i < count; ++i)
 		{
 			laneMembers[i] = drawOrder[drawStart + i];
@@ -928,9 +1290,9 @@ public sealed class FastUISOARenderSystem
 		mLaneTextures.Clear();
 		for (int i = 0; i < count; ++i)
 		{
-			FastRawImage element = renderElements[laneMembers[i]];
-			Material material = element.getRenderMaterial(defaultMaterial);
-			Texture texture = element.getRenderTexture();
+			int renderIndex = laneMembers[i];
+			Material material = batchMaterialColumn[renderIndex];
+			Texture texture = batchTextureColumn[renderIndex];
 			if (!containsBatchKey(material, texture))
 			{
 				mLaneMaterials.Add(material);
@@ -946,8 +1308,7 @@ public sealed class FastUISOARenderSystem
 			for (int i = 0; i < count; ++i)
 			{
 				int renderIndex = laneMembers[i];
-				FastRawImage element = renderElements[renderIndex];
-				if (element.getRenderMaterial(defaultMaterial) != material || element.getRenderTexture() != texture)
+				if (batchMaterialColumn[renderIndex] != material || batchTextureColumn[renderIndex] != texture)
 				{
 					continue;
 				}
