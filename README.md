@@ -30,11 +30,15 @@ https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.fastgui
 
 因此 `Assets/FastGUIBenchmark` 不会随着 UPM 安装进入业务项目。
 
+插件自身的readme
+
+https://github.com/ZHOURUIH/FastGUI/blob/main/Packages/com.zhourui.fastgui/README.md
+
 ## FastGUI 自测
 
 直接用 Unity 6000.3.21f1 打开仓库根目录。
 
-初始化 V72 Benchmark：
+初始化 Benchmark：
 
 ```text
 FastGUI/Benchmark/初始化环境
