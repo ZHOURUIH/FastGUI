@@ -68,7 +68,7 @@ https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.easyecs
 再安装 FastGUI：
 
 ```text
-https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.fastgui
+https://github.com/ZHOURUIH/FastGUI.git?path=/Packages/com.zhourui.fastgui
 ```
 
 ### 测试环境
