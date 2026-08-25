@@ -63,8 +63,12 @@ public static class FastUIBenchmarkModeUtility
 				return "移动1个节点(Position Stream)";
 			case FastUIStructureTestMode.Color1:
 				return "修改1个节点颜色(Color Stream)";
+			case FastUIStructureTestMode.Color1000:
+				return "修改1000个节点颜色(Color Stream)";
 			case FastUIStructureTestMode.UV1:
 				return "修改1个节点UV(UV Stream)";
+			case FastUIStructureTestMode.UV1000:
+				return "修改1000个节点UV(UV Stream)";
 			case FastUIStructureTestMode.ToggleEnabled1:
 				return "每帧切换1个enabled";
 			case FastUIStructureTestMode.ToggleTexture1:
@@ -79,6 +83,8 @@ public static class FastUIBenchmarkModeUtility
 				return "每帧切换离散100个Texture";
 			case FastUIStructureTestMode.ToggleMaterial1:
 				return "每帧切换1个Material";
+			case FastUIStructureTestMode.ToggleMaterial100Sparse:
+				return "每帧切换离散100个Material";
 			case FastUIStructureTestMode.ToggleActive1:
 				return "每帧SetActive 1个";
 			case FastUIStructureTestMode.ToggleActive100:
@@ -95,6 +101,10 @@ public static class FastUIBenchmarkModeUtility
 				return "每帧Group setVisible(影响100图)";
 			case FastUIStructureTestMode.ToggleWindowVisible10000:
 				return "每帧Window setVisible(影响10000图)";
+			case FastUIStructureTestMode.MoveLeaves100:
+				return "移动100个离散叶节点";
+			case FastUIStructureTestMode.MoveLeaves5000:
+				return "移动5000个离散叶节点";
 			case FastUIStructureTestMode.MoveGroup100:
 				return "移动Group(影响100图 Position Range)";
 			case FastUIStructureTestMode.MoveWindow10000:
@@ -103,12 +113,26 @@ public static class FastUIBenchmarkModeUtility
 				return "旋转Group(影响100图 Matrix)";
 			case FastUIStructureTestMode.RotateWindow10000:
 				return "旋转Window(RenderBoundary 10000图)";
+			case FastUIStructureTestMode.ScaleLeaves1000:
+				return "缩放1000个叶节点";
 			case FastUIStructureTestMode.ScaleWindow10000:
 				return "缩放Window(RenderBoundary 10000图)";
+			case FastUIStructureTestMode.Size1:
+				return "修改1个节点Size";
+			case FastUIStructureTestMode.Size100:
+				return "修改100个节点Size";
+			case FastUIStructureTestMode.Size1000:
+				return "修改1000个节点Size";
 			case FastUIStructureTestMode.ChangeSibling1:
 				return "修改1个Sibling顺序";
+			case FastUIStructureTestMode.ChangeSibling100:
+				return "修改100个Sibling顺序";
 			case FastUIStructureTestMode.DynamicCreateDestroy1:
 				return "动态创建/销毁1个节点";
+			case FastUIStructureTestMode.DynamicCreateDestroy32:
+				return "动态批量创建/销毁32个节点";
+			case FastUIStructureTestMode.DynamicCreateDestroy256:
+				return "动态批量创建/销毁256个节点";
 			case FastUIStructureTestMode.StaticMultiBatch:
 				return "静态10000/100 Batch";
 			case FastUIStructureTestMode.MoveLeaves1000MultiBatch:

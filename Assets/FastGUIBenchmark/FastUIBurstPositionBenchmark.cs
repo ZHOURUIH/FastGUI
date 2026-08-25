@@ -7,8 +7,8 @@ using Unity.Jobs;
 using Unity.Jobs.LowLevel.Unsafe;
 using UnityEngine;
 
-// V65 EasyECS 1.5.0按计算类型独立阈值验证。
-// V64确认固定Chunk1024可以保留，但统一5K阈值不成立：Transform很早进入并行收益区，Offset/Delta需要更大的规模。V65专门验证20K/2K/15K三条生产阈值。
+// 按计算类型验证EasyECS Burst Position独立阈值。
+// 固定Chunk1024可以保留，但统一阈值不成立：Transform较早进入并行收益区，Offset/Delta需要更大规模，因此分别验证20K/2K/15K生产阈值。
 public static class FastUIBurstPositionBenchmark
 {
 	private const int SAMPLE_COUNT = 15;
@@ -235,15 +235,15 @@ public static class FastUIBurstPositionBenchmark
 	{
 		StringBuilder builder = new();
 		int workerCount = Mathf.Max(JobsUtility.JobWorkerCount, 1);
-		builder.AppendLine("================ V65 EasyECS 1.5 Per-Kind Threshold Calibration =========================================");
-		builder.AppendLine("[V65 Setup] BurstEnabled:" + BurstCompiler.IsEnabled + " | Available:" + FastUIBurstPositionJobs.isAvailable() + " | WorkerCount:" + workerCount + " | OffsetMin:" + FastUIBurstPositionJobs.OFFSET_MIN_SLOT_COUNT + " | TransformMin:" + FastUIBurstPositionJobs.TRANSFORM_MIN_SLOT_COUNT + " | DeltaMin:" + FastUIBurstPositionJobs.DELTA_QUEUE_MIN_COUNT + " | Chunk:" + FastUIBurstPositionJobs.PRODUCTION_CHUNK_SIZE + " | OuterBatch:" + FastUIBurstPositionJobs.PARALLEL_OUTER_BATCH_COUNT + " | Samples:" + SAMPLE_COUNT + "/" + TUNING_SAMPLE_COUNT);
+		builder.AppendLine("================ EasyECS Burst Position Threshold Calibration =========================================");
+		builder.AppendLine("[Burst Position Setup] BurstEnabled:" + BurstCompiler.IsEnabled + " | Available:" + FastUIBurstPositionJobs.isAvailable() + " | WorkerCount:" + workerCount + " | OffsetMin:" + FastUIBurstPositionJobs.OFFSET_MIN_SLOT_COUNT + " | TransformMin:" + FastUIBurstPositionJobs.TRANSFORM_MIN_SLOT_COUNT + " | DeltaMin:" + FastUIBurstPositionJobs.DELTA_QUEUE_MIN_COUNT + " | Chunk:" + FastUIBurstPositionJobs.PRODUCTION_CHUNK_SIZE + " | OuterBatch:" + FastUIBurstPositionJobs.PARALLEL_OUTER_BATCH_COUNT + " | Samples:" + SAMPLE_COUNT + "/" + TUNING_SAMPLE_COUNT);
 		if (!FastUIBurstPositionJobs.isAvailable())
 		{
-			builder.AppendLine("[V65 Assert] Skipped:True | Reason:BurstDisabledOrEasyECSNotUnsafe");
+			builder.AppendLine("[Burst Position Assert] Skipped:True | Reason:BurstDisabledOrEasyECSNotUnsafe");
 			builder.AppendLine("==========================================================================================================");
 			return builder.ToString();
 		}
-		builder.AppendLine("[V65 Correctness] Offset:" + validate(TestKind.Offset) + " | Transform:" + validate(TestKind.Transform) + " | Delta:" + validate(TestKind.Delta));
+		builder.AppendLine("[Burst Position Correctness] Offset:" + validate(TestKind.Offset) + " | Transform:" + validate(TestKind.Transform) + " | Delta:" + validate(TestKind.Delta));
 		int[] counts = { 1000, 1500, 2000, 3000, 4000, 5000, 7500, 10000, 12500, 15000, 17500, 20000, 30000, 50000, 100000 };
 		for (int i = 0; i < counts.Length; ++i)
 		{
@@ -296,7 +296,7 @@ public static class FastUIBurstPositionBenchmark
 			bool chunkWinsSingle = result.mChunk.mMedian < result.mSingle.mMedian;
 			bool chunkWinsDirect = result.mChunk.mMedian < result.mDirect.mMedian;
 			string mode = count >= getProductionMinCount(kind) ? "Chunk" + productionChunk : "Direct";
-			builder.AppendLine("[V65 Compare] Kind=" + kind + " | Entity=" + count + " | VPE=" + verticesPerEntity + " | ProdChunk=" + productionChunk + " | Jobs=" + FastUIBurstPositionJobs.calculateChunkCount(count, productionChunk) + " | Direct=" + result.mDirect.mMedian.ToString("F3") + "us(" + result.mDirect.getSpreadPercent().ToString("F1") + "%) | Single=" + result.mSingle.mMedian.ToString("F3") + "us(" + result.mSingle.getSpreadPercent().ToString("F1") + "%) | Chunk=" + result.mChunk.mMedian.ToString("F3") + "us(" + result.mChunk.getSpreadPercent().ToString("F1") + "%) | Direct/Chunk=" + ratio(result.mDirect.mMedian, result.mChunk.mMedian).ToString("F3") + "x | Single/Chunk=" + ratio(result.mSingle.mMedian, result.mChunk.mMedian).ToString("F3") + "x | ChunkWinsDirect=" + chunkWinsDirect + " | ChunkWinsSingle=" + chunkWinsSingle + " | ProductionMode=" + mode);
+			builder.AppendLine("[Burst Position Compare] Kind=" + kind + " | Entity=" + count + " | VPE=" + verticesPerEntity + " | ProdChunk=" + productionChunk + " | Jobs=" + FastUIBurstPositionJobs.calculateChunkCount(count, productionChunk) + " | Direct=" + result.mDirect.mMedian.ToString("F3") + "us(" + result.mDirect.getSpreadPercent().ToString("F1") + "%) | Single=" + result.mSingle.mMedian.ToString("F3") + "us(" + result.mSingle.getSpreadPercent().ToString("F1") + "%) | Chunk=" + result.mChunk.mMedian.ToString("F3") + "us(" + result.mChunk.getSpreadPercent().ToString("F1") + "%) | Direct/Chunk=" + ratio(result.mDirect.mMedian, result.mChunk.mMedian).ToString("F3") + "x | Single/Chunk=" + ratio(result.mSingle.mMedian, result.mChunk.mMedian).ToString("F3") + "x | ChunkWinsDirect=" + chunkWinsDirect + " | ChunkWinsSingle=" + chunkWinsSingle + " | ProductionMode=" + mode);
 		}
 		finally
 		{
@@ -388,8 +388,8 @@ public static class FastUIBurstPositionBenchmark
 				values.Append(chunk).Append(":").Append(us.ToString("F3")).Append("(").Append(stats[i].getSpreadPercent().ToString("F1")).Append("%)");
 			}
 			double winnerMargin = secondUS < double.MaxValue && bestUS > 0.0 ? (secondUS - bestUS) * 100.0 / bestUS : 0.0;
-			builder.AppendLine("[V65 ChunkSweep] Kind=" + kind + " | Entity=" + count + " | VPE=" + verticesPerEntity + " | Values(us,Spread)=" + values);
-			builder.AppendLine("[V65 ChunkSweepResult] Kind=" + kind + " | Entity=" + count + " | BestChunk=" + bestChunk + " | Best=" + bestUS.ToString("F3") + "us | WinnerMargin=" + winnerMargin.ToString("F1") + "% | ProdChunk=" + productionChunk + " | Prod=" + productionUS.ToString("F3") + "us | ProdSpread=" + productionSpread.ToString("F1") + "% | Prod/Best=" + ratio(productionUS, bestUS).ToString("F3") + "x | NearBest15%=" + (productionUS <= bestUS * 1.15));
+			builder.AppendLine("[Burst Position ChunkSweep] Kind=" + kind + " | Entity=" + count + " | VPE=" + verticesPerEntity + " | Values(us,Spread)=" + values);
+			builder.AppendLine("[Burst Position ChunkSweepResult] Kind=" + kind + " | Entity=" + count + " | BestChunk=" + bestChunk + " | Best=" + bestUS.ToString("F3") + "us | WinnerMargin=" + winnerMargin.ToString("F1") + "% | ProdChunk=" + productionChunk + " | Prod=" + productionUS.ToString("F3") + "us | ProdSpread=" + productionSpread.ToString("F1") + "% | Prod/Best=" + ratio(productionUS, bestUS).ToString("F3") + "x | NearBest15%=" + (productionUS <= bestUS * 1.15));
 		}
 		finally
 		{
@@ -476,7 +476,7 @@ public static class FastUIBurstPositionBenchmark
 				}
 				values.Append(batches[i]).Append(":").Append(stat.mMedian.ToString("F3")).Append("(").Append(stat.getSpreadPercent().ToString("F1")).Append("%)");
 			}
-			builder.AppendLine("[V65 OuterBatchSweepResult] Kind=" + kind + " | Entity=" + count + " | Chunk=" + chunkSize + " | Values(us,Spread)=" + values + " | BestOuterBatch=" + bestBatch + " | Best=" + bestUS.ToString("F3") + "us");
+			builder.AppendLine("[Burst Position OuterBatchSweepResult] Kind=" + kind + " | Entity=" + count + " | Chunk=" + chunkSize + " | Values(us,Spread)=" + values + " | BestOuterBatch=" + bestBatch + " | Best=" + bestUS.ToString("F3") + "us");
 		}
 		finally
 		{
@@ -511,7 +511,7 @@ public static class FastUIBurstPositionBenchmark
 			}
 			MeasureStats singleStat = calculateStats(single);
 			MeasureStats chunkStat = calculateStats(chunk);
-			builder.AppendLine("[V65 Workload] Kind=Transform | Entity=" + count + " | VPE=" + verticesPerEntity + " | Chunk=" + chunkSize + " | Single=" + singleStat.mMedian.ToString("F3") + "us(" + singleStat.getSpreadPercent().ToString("F1") + "%) | ChunkTime=" + chunkStat.mMedian.ToString("F3") + "us(" + chunkStat.getSpreadPercent().ToString("F1") + "%) | Single/Chunk=" + ratio(singleStat.mMedian, chunkStat.mMedian).ToString("F3") + "x | ChunkWins=" + (chunkStat.mMedian < singleStat.mMedian));
+			builder.AppendLine("[Burst Position Workload] Kind=Transform | Entity=" + count + " | VPE=" + verticesPerEntity + " | Chunk=" + chunkSize + " | Single=" + singleStat.mMedian.ToString("F3") + "us(" + singleStat.getSpreadPercent().ToString("F1") + "%) | ChunkTime=" + chunkStat.mMedian.ToString("F3") + "us(" + chunkStat.getSpreadPercent().ToString("F1") + "%) | Single/Chunk=" + ratio(singleStat.mMedian, chunkStat.mMedian).ToString("F3") + "x | ChunkWins=" + (chunkStat.mMedian < singleStat.mMedian));
 		}
 		finally
 		{

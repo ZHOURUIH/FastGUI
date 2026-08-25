@@ -5,7 +5,7 @@
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
 [AddComponentMenu("")]
-public class FastClipStencilGraphic : FastUIGraphicElement
+public class FastClipStencilGraphic : FastUIRenderElement
 {
 	protected FastRectMask2D mSource;
 	protected bool mWriter;

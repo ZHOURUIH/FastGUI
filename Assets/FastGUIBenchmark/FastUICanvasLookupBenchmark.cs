@@ -16,7 +16,7 @@ public static class FastUICanvasLookupBenchmark
 			log("[V125 CanvasLookup Benchmark] Skipped=True | Reason=CanvasNull");
 			return;
 		}
-		FastUIGraphicElement[] elements = canvas.GetComponentsInChildren<FastUIGraphicElement>(true);
+		FastUIRenderElement[] elements = canvas.GetComponentsInChildren<FastUIRenderElement>(true);
 		if (elements == null || elements.Length == 0)
 		{
 			log("[V125 CanvasLookup Benchmark] Skipped=True | Reason=NoGraphic");
@@ -26,7 +26,7 @@ public static class FastUICanvasLookupBenchmark
 		int count = 0;
 		for (int i = 0; i < elements.Length; ++i)
 		{
-			FastUIGraphicElement element = elements[i];
+			FastUIRenderElement element = elements[i];
 			if (element == null)
 			{
 				continue;

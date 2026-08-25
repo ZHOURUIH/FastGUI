@@ -12,11 +12,16 @@ public sealed class FastUIBatchSystem
 {
 	// 已冻结的生产阈值：只变化1个SubMesh时Partial，变化2个及以上直接Bulk。
 	private const int MAX_PARTIAL_SUBMESH_APPLY_COUNT = 1;
+	// V150 Limited Visible Runs：全Canvas最多额外拆4个SubMesh，只选择收益最大的中间Clip Hole。
+	// 4096个Index约等于1365个Triangle，避免为了很小的GPU收益增加移动端DrawCall。
+	private const int MAX_EXTRA_CLIP_DRAW_RUNS = 4;
+	private const int MIN_CLIP_HOLE_SAVED_INDEX_COUNT = 4096;
 	private const int ADAPTIVE_CURSOR_MIN_RANGE_COUNT = 16;
 	private const int ADAPTIVE_CURSOR_MIN_ESTIMATED_SCAN_COUNT = 64;
 	private const int RENDER_STATE_ACTIVE = 1 << 0;
 	private const int RENDER_STATE_VISIBLE = 1 << 1;
 	private const int RENDER_STATE_CULLED = 1 << 2;
+	private const int RENDER_STATE_CLIP_OUTSIDE = 1 << 3;
 	private const int RENDER_STATE_DRAWABLE_MASK = RENDER_STATE_ACTIVE | RENDER_STATE_VISIBLE;
 	private static readonly int MAIN_TEX_ID = Shader.PropertyToID("_MainTex");
 	private static readonly ProfilerMarker BUILD_BATCH_RANGE_MARKER = new("FastUI.Mesh.BuildBatchRange");
@@ -39,6 +44,16 @@ public sealed class FastUIBatchSystem
 	private readonly FastUIRangeData_ECSList mExpandedBatchRefreshRanges;
 	private FastUIBatchRunData_ECSList mBatchRunMergeBuffer;
 	private readonly FastUIDrawRunData_ECSList mDrawRuns;
+	// V150：Limited Visible Runs临时状态全部使用EasyECS连续列，避免List<struct>/临时GC。
+	private readonly Int_ECSList mClipTrimmedBatchStarts;
+	private readonly Int_ECSList mClipTrimmedBatchEnds;
+	private readonly Int_ECSList mClipHoleBatchIndices;
+	private readonly Int_ECSList mClipHoleStarts;
+	private readonly Int_ECSList mClipHoleEnds;
+	private readonly Int_ECSList mClipHoleSavedIndexCounts;
+	private bool mLimitedClipDrawRunsActive;
+	private int mLastLimitedClipExtraDrawRunCount;
+	private int mLastLimitedClipSavedIndexCount;
 	private readonly FastUIRangeData_ECSList mHiddenRenderRanges;
 	private int mIndexHiddenRenderRangeCount;
 	// IndexHidden按32个RenderIndex一个word存储，word自身带generation。
@@ -71,6 +86,12 @@ public sealed class FastUIBatchSystem
 		mExpandedBatchRefreshRanges = new FastUIRangeData_ECSList(64);
 		mBatchRunMergeBuffer = new FastUIBatchRunData_ECSList(64);
 		mDrawRuns = new FastUIDrawRunData_ECSList(64);
+		mClipTrimmedBatchStarts = new Int_ECSList(16);
+		mClipTrimmedBatchEnds = new Int_ECSList(16);
+		mClipHoleBatchIndices = new Int_ECSList(MAX_EXTRA_CLIP_DRAW_RUNS);
+		mClipHoleStarts = new Int_ECSList(MAX_EXTRA_CLIP_DRAW_RUNS);
+		mClipHoleEnds = new Int_ECSList(MAX_EXTRA_CLIP_DRAW_RUNS);
+		mClipHoleSavedIndexCounts = new Int_ECSList(MAX_EXTRA_CLIP_DRAW_RUNS);
 		mHiddenRenderRanges = new FastUIRangeData_ECSList(64);
 		mIndexHiddenWordGenerations = new Int_ECSList(16);
 		mIndexHiddenWordBits = new Int_ECSList(16);
@@ -104,6 +125,10 @@ public sealed class FastUIBatchSystem
 	public int getHiddenRenderRangeCount() { return mHiddenRenderRanges.Count; }
 	public int getIndexHiddenRenderRangeCount() { return mIndexHiddenRenderRangeCount; }
 	public int getLastIndexHiddenWordWriteCount() { return mLastIndexHiddenWordWriteCount; }
+	public int getLimitedClipExtraDrawRunCount() { return mLastLimitedClipExtraDrawRunCount; }
+	public int getLimitedClipSavedIndexCount() { return mLastLimitedClipSavedIndexCount; }
+	public int getMaxExtraClipDrawRuns() { return MAX_EXTRA_CLIP_DRAW_RUNS; }
+	public int getMinClipHoleSavedIndexCount() { return MIN_CLIP_HOLE_SAVED_INDEX_COUNT; }
 	public int getBatchRunRenderStart(int runIndex)
 	{
 		return (uint)runIndex < (uint)mBatchRuns.Count ? mBatchRuns.getRenderStartColumn()[runIndex] : -1;
@@ -118,7 +143,7 @@ public sealed class FastUIBatchSystem
 	}
 	public int getEffectiveDrawRunCount(int renderElementCount)
 	{
-		if (mHiddenRenderRanges.Count > 0)
+		if (mHiddenRenderRanges.Count > 0 || mLimitedClipDrawRunsActive)
 		{
 			return mDrawRuns.Count;
 		}
@@ -137,7 +162,7 @@ public sealed class FastUIBatchSystem
 		{
 			return -1;
 		}
-		return mHiddenRenderRanges.Count > 0 ? mDrawRuns.getRenderStartColumn()[runIndex] : mBatchRuns.getRenderStartColumn()[runIndex];
+		return mHiddenRenderRanges.Count > 0 || mLimitedClipDrawRunsActive ? mDrawRuns.getRenderStartColumn()[runIndex] : mBatchRuns.getRenderStartColumn()[runIndex];
 	}
 	public int getEffectiveDrawRunEnd(int runIndex, int renderElementCount)
 	{
@@ -146,7 +171,7 @@ public sealed class FastUIBatchSystem
 		{
 			return -1;
 		}
-		if (mHiddenRenderRanges.Count > 0)
+		if (mHiddenRenderRanges.Count > 0 || mLimitedClipDrawRunsActive)
 		{
 			return mDrawRuns.getRenderEndColumn()[runIndex];
 		}
@@ -159,7 +184,7 @@ public sealed class FastUIBatchSystem
 		{
 			return null;
 		}
-		return mHiddenRenderRanges.Count > 0 ? mDrawRuns.getMaterialColumn()[runIndex] : mBatchRuns.getMaterialColumn()[runIndex];
+		return mHiddenRenderRanges.Count > 0 || mLimitedClipDrawRunsActive ? mDrawRuns.getMaterialColumn()[runIndex] : mBatchRuns.getMaterialColumn()[runIndex];
 	}
 	public Texture getEffectiveDrawRunTexture(int runIndex, int renderElementCount)
 	{
@@ -168,7 +193,7 @@ public sealed class FastUIBatchSystem
 		{
 			return null;
 		}
-		return mHiddenRenderRanges.Count > 0 ? mDrawRuns.getTextureColumn()[runIndex] : mBatchRuns.getTextureColumn()[runIndex];
+		return mHiddenRenderRanges.Count > 0 || mLimitedClipDrawRunsActive ? mDrawRuns.getTextureColumn()[runIndex] : mBatchRuns.getTextureColumn()[runIndex];
 	}
 	public bool isIndexHiddenRenderIndex(int renderIndex)
 	{
@@ -201,11 +226,22 @@ public sealed class FastUIBatchSystem
 		return (state & RENDER_STATE_DRAWABLE_MASK) == RENDER_STATE_DRAWABLE_MASK &&
 			(state & RENDER_STATE_CULLED) == 0 && !isIndexHiddenRenderIndex(renderIndex);
 	}
+	public bool isElementClipOutside(int renderIndex)
+	{
+		if ((uint)renderIndex >= (uint)mElementBatchStates.Count)
+		{
+			return false;
+		}
+		return (mElementBatchStates.getRenderStateColumn()[renderIndex] & RENDER_STATE_CLIP_OUTSIDE) != 0;
+	}
 	public void clearTransientRefreshState()
 	{
 		mPendingBatchRefreshRanges.Clear();
 		mExpandedBatchRefreshRanges.Clear();
 		mBatchRunMergeBuffer.Clear();
+		mLimitedClipDrawRunsActive = false;
+		mLastLimitedClipExtraDrawRunCount = 0;
+		mLastLimitedClipSavedIndexCount = 0;
 	}
 	public void dispose()
 	{
@@ -215,6 +251,12 @@ public sealed class FastUIBatchSystem
 		mExpandedBatchRefreshRanges.Dispose();
 		mBatchRunMergeBuffer.Dispose();
 		mDrawRuns.Dispose();
+		mClipTrimmedBatchStarts.Dispose();
+		mClipTrimmedBatchEnds.Dispose();
+		mClipHoleBatchIndices.Dispose();
+		mClipHoleStarts.Dispose();
+		mClipHoleEnds.Dispose();
+		mClipHoleSavedIndexCounts.Dispose();
 		mHiddenRenderRanges.Dispose();
 		mIndexHiddenWordGenerations.Dispose();
 		mIndexHiddenWordBits.Dispose();
@@ -329,6 +371,10 @@ public sealed class FastUIBatchSystem
 	public void patchElementCullState(int renderIndex, bool culled)
 	{
 		patchElementRenderStateBit(renderIndex, RENDER_STATE_CULLED, culled);
+	}
+	public void patchElementClipCullState(int renderIndex, bool outside)
+	{
+		patchElementRenderStateBit(renderIndex, RENDER_STATE_CLIP_OUTSIDE, outside);
 	}
 	private void patchElementRenderStateBit(int renderIndex, int bit, bool enabled)
 	{
@@ -734,6 +780,10 @@ public sealed class FastUIBatchSystem
 		{
 			state |= RENDER_STATE_CULLED;
 		}
+		if (element != null && element.isClipCullOutside())
+		{
+			state |= RENDER_STATE_CLIP_OUTSIDE;
+		}
 		return state;
 	}
 	private void ensureIndexHiddenWordCount(int renderCount)
@@ -891,12 +941,32 @@ public sealed class FastUIBatchSystem
 	public void applyBatchRuns(Material defaultMaterial, int renderElementCount, ref FastUIFrameStats stats, bool recordBatchSplit)
 	{
 		bool hasHiddenRange = mHiddenRenderRanges.Count > 0;
-		bool directDraw = !hasHiddenRange;
 		int drawRunCount;
 		long stageStart = 0;
 		var batchStartColumn = mBatchRuns.getRenderStartColumn();
 		var batchMaterialColumn = mBatchRuns.getMaterialColumn();
 		var batchTextureColumn = mBatchRuns.getTextureColumn();
+		mLimitedClipDrawRunsActive = false;
+		mLastLimitedClipExtraDrawRunCount = 0;
+		mLastLimitedClipSavedIndexCount = 0;
+		// V150只在没有Visibility HiddenRange时处理Clip中间洞，避免和现有显隐DrawRun拆分叠加导致DrawCall爆炸。
+		// 普通非Compact路径完全不进入这里，因此V149之前的CPU主路径不受影响。
+		if (!hasHiddenRange && shouldTryLimitedClipDrawRuns(renderElementCount))
+		{
+			if (recordBatchSplit)
+			{
+				stageStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			}
+			using (BUILD_DRAW_RUNS_MARKER.Auto())
+			{
+				mLimitedClipDrawRunsActive = buildLimitedClipDrawRuns(renderElementCount);
+			}
+			if (recordBatchSplit)
+			{
+				stats.mBatchDrawRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+			}
+		}
+		bool directDraw = !hasHiddenRange && !mLimitedClipDrawRunsActive;
 		if (directDraw)
 		{
 			drawRunCount = renderElementCount > 0 ? mBatchRuns.Count : 0;
@@ -909,20 +979,23 @@ public sealed class FastUIBatchSystem
 		}
 		else
 		{
-			if (recordBatchSplit)
+			if (hasHiddenRange)
 			{
-				stageStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			}
-			using (BUILD_DRAW_RUNS_MARKER.Auto())
-			{
-				buildDrawRuns(renderElementCount);
-			}
-			if (recordBatchSplit)
-			{
-				stats.mBatchDrawRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				if (recordBatchSplit)
+				{
+					stageStart = System.Diagnostics.Stopwatch.GetTimestamp();
+				}
+				using (BUILD_DRAW_RUNS_MARKER.Auto())
+				{
+					buildDrawRuns(renderElementCount);
+				}
+				if (recordBatchSplit)
+				{
+					stats.mBatchDrawRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				}
+				++stats.mBatchHiddenDrawFrameCount;
 			}
 			drawRunCount = mDrawRuns.Count;
-			++stats.mBatchHiddenDrawFrameCount;
 		}
 		var drawStartColumn = mDrawRuns.getRenderStartColumn();
 		var drawEndColumn = mDrawRuns.getRenderEndColumn();
@@ -1169,6 +1242,7 @@ public sealed class FastUIBatchSystem
 		// 这是Active数量，而不是历史最大Capacity，避免Unity把多余Material Slot重复绘制到最后一个有效SubMesh。
 		mMesh.SetSubMeshes(view, 0, applyCount, flags);
 	}
+
 	private bool resizeAppliedBatchSlots(int drawRunCount, Material defaultMaterial, ref FastUIFrameStats stats)
 	{
 		int requiredMaterialSlots = Mathf.Max(drawRunCount, 1);
@@ -1198,27 +1272,251 @@ public sealed class FastUIBatchSystem
 		return true;
 	}
 
+	private bool shouldTryLimitedClipDrawRuns(int renderElementCount)
+	{
+		return renderElementCount > 0 && mBatchRuns.Count > 0 && mDrawOrder != null && mDrawOrder.getCompactIndexMode() &&
+			mOwner != null && mOwner.getClipCullOutsideCount() > 0;
+	}
+	// V150 Limited Visible Runs：
+	// 1. 先保留V149的Batch首尾Clip裁剪；
+	// 2. 再扫描首尾之间的连续Outside Hole；
+	// 3. 全Canvas只保留收益最大的4个Hole，且每个至少节省4096个Index；
+	// 4. 只拆SubMesh Descriptor，不修改CPU/GPU Index Buffer，因此不会重新引入IBUpload。
+	private bool buildLimitedClipDrawRuns(int renderElementCount)
+	{
+		mDrawRuns.Clear();
+		mClipHoleBatchIndices.Clear();
+		mClipHoleStarts.Clear();
+		mClipHoleEnds.Clear();
+		mClipHoleSavedIndexCounts.Clear();
+		int batchCount = mBatchRuns.Count;
+		if (batchCount <= 0 || renderElementCount <= 0 || mDrawOrder == null)
+		{
+			return false;
+		}
+		mClipTrimmedBatchStarts.EnsureCount(batchCount);
+		mClipTrimmedBatchEnds.EnsureCount(batchCount);
+		var trimmedStarts = mClipTrimmedBatchStarts.getValueColumn();
+		var trimmedEnds = mClipTrimmedBatchEnds.getValueColumn();
+		var batchStarts = mBatchRuns.getRenderStartColumn();
+		for (int batchIndex = 0; batchIndex < batchCount; ++batchIndex)
+		{
+			int rawStart = Mathf.Clamp(batchStarts[batchIndex], 0, renderElementCount);
+			int rawEnd = Mathf.Clamp(batchIndex + 1 < batchCount ? batchStarts[batchIndex + 1] : renderElementCount, rawStart, renderElementCount);
+			int trimmedStart = rawStart;
+			int trimmedEnd = rawEnd;
+			while (trimmedStart < trimmedEnd && isClipOutsideDrawIndex(trimmedStart))
+			{
+				++trimmedStart;
+			}
+			while (trimmedEnd > trimmedStart && isClipOutsideDrawIndex(trimmedEnd - 1))
+			{
+				--trimmedEnd;
+			}
+			trimmedStarts[batchIndex] = trimmedStart;
+			trimmedEnds[batchIndex] = trimmedEnd;
+			if (trimmedEnd - trimmedStart <= 1)
+			{
+				continue;
+			}
+			int cursor = trimmedStart + 1;
+			while (cursor < trimmedEnd - 1)
+			{
+				while (cursor < trimmedEnd - 1 && !isClipOutsideDrawIndex(cursor))
+				{
+					++cursor;
+				}
+				if (cursor >= trimmedEnd - 1)
+				{
+					break;
+				}
+				int holeStart = cursor;
+				while (cursor < trimmedEnd && isClipOutsideDrawIndex(cursor))
+				{
+					++cursor;
+				}
+				int holeEnd = cursor;
+				if (holeStart <= trimmedStart || holeEnd >= trimmedEnd)
+				{
+					continue;
+				}
+				int holeIndexStart = mDrawOrder.getIndexStartForDrawIndex(holeStart);
+				int holeIndexEnd = mDrawOrder.getIndexStartForDrawIndex(holeEnd);
+				int savedIndexCount = Mathf.Max(holeIndexEnd - holeIndexStart, 0);
+				considerLimitedClipHole(batchIndex, holeStart, holeEnd, savedIndexCount);
+			}
+		}
+		if (mClipHoleBatchIndices.Count <= 0)
+		{
+			mDrawRuns.Clear();
+			return false;
+		}
+		var batchMaterials = mBatchRuns.getMaterialColumn();
+		var batchTextures = mBatchRuns.getTextureColumn();
+		for (int batchIndex = 0; batchIndex < batchCount; ++batchIndex)
+		{
+			int runStart = trimmedStarts[batchIndex];
+			int runEnd = trimmedEnds[batchIndex];
+			if (runEnd <= runStart)
+			{
+				continue;
+			}
+			Material material = batchMaterials[batchIndex];
+			Texture texture = batchTextures[batchIndex];
+			int cursor = runStart;
+			while (cursor < runEnd)
+			{
+				int nextHoleIndex = findNextSelectedClipHole(batchIndex, cursor, runEnd);
+				if (nextHoleIndex < 0)
+				{
+					mDrawRuns.Add(new FastUIDrawRunData(cursor, runEnd, material, texture));
+					break;
+				}
+				int holeStart = mClipHoleStarts[nextHoleIndex];
+				int holeEnd = mClipHoleEnds[nextHoleIndex];
+				if (holeStart > cursor)
+				{
+					mDrawRuns.Add(new FastUIDrawRunData(cursor, holeStart, material, texture));
+				}
+				cursor = Mathf.Max(cursor, holeEnd);
+			}
+		}
+		mLastLimitedClipExtraDrawRunCount = Mathf.Max(mDrawRuns.Count - countNonEmptyTrimmedBatches(batchCount), 0);
+		mLastLimitedClipSavedIndexCount = 0;
+		var savedIndices = mClipHoleSavedIndexCounts.getValueColumn();
+		for (int i = 0; i < mClipHoleSavedIndexCounts.Count; ++i)
+		{
+			mLastLimitedClipSavedIndexCount += savedIndices[i];
+		}
+		return mLastLimitedClipExtraDrawRunCount > 0;
+	}
+	private bool isClipOutsideDrawIndex(int drawIndex)
+	{
+		int renderIndex = mDrawOrder != null ? mDrawOrder.getRenderIndexForDrawIndex(drawIndex) : drawIndex;
+		return isElementClipOutside(renderIndex);
+	}
+	private int countNonEmptyTrimmedBatches(int batchCount)
+	{
+		int count = 0;
+		var starts = mClipTrimmedBatchStarts.getValueColumn();
+		var ends = mClipTrimmedBatchEnds.getValueColumn();
+		for (int i = 0; i < batchCount; ++i)
+		{
+			if (ends[i] > starts[i])
+			{
+				++count;
+			}
+		}
+		return count;
+	}
+	private void considerLimitedClipHole(int batchIndex, int holeStart, int holeEnd, int savedIndexCount)
+	{
+		if (holeEnd <= holeStart || savedIndexCount < MIN_CLIP_HOLE_SAVED_INDEX_COUNT)
+		{
+			return;
+		}
+		int count = mClipHoleSavedIndexCounts.Count;
+		if (count < MAX_EXTRA_CLIP_DRAW_RUNS)
+		{
+			mClipHoleBatchIndices.Add(batchIndex);
+			mClipHoleStarts.Add(holeStart);
+			mClipHoleEnds.Add(holeEnd);
+			mClipHoleSavedIndexCounts.Add(savedIndexCount);
+			return;
+		}
+		var saved = mClipHoleSavedIndexCounts.getValueColumn();
+		int smallestIndex = 0;
+		int smallestSaved = saved[0];
+		for (int i = 1; i < count; ++i)
+		{
+			if (saved[i] < smallestSaved)
+			{
+				smallestSaved = saved[i];
+				smallestIndex = i;
+			}
+		}
+		if (savedIndexCount <= smallestSaved)
+		{
+			return;
+		}
+		mClipHoleBatchIndices[smallestIndex] = batchIndex;
+		mClipHoleStarts[smallestIndex] = holeStart;
+		mClipHoleEnds[smallestIndex] = holeEnd;
+		mClipHoleSavedIndexCounts[smallestIndex] = savedIndexCount;
+	}
+	private int findNextSelectedClipHole(int batchIndex, int cursor, int runEnd)
+	{
+		int result = -1;
+		int bestStart = int.MaxValue;
+		var batchIndices = mClipHoleBatchIndices.getValueColumn();
+		var starts = mClipHoleStarts.getValueColumn();
+		var ends = mClipHoleEnds.getValueColumn();
+		for (int i = 0; i < mClipHoleBatchIndices.Count; ++i)
+		{
+			if (batchIndices[i] != batchIndex || starts[i] < cursor || ends[i] > runEnd || starts[i] >= bestStart)
+			{
+				continue;
+			}
+			bestStart = starts[i];
+			result = i;
+		}
+		return result;
+	}
 	private SubMeshDescriptor createSubMeshDescriptor(int renderStart, int renderEnd, int vertexCount)
 	{
+		// V149 Clip-aware Batch Window：Compact模式下只裁掉Batch两端连续、完全位于RectMask外的Draw。
+		// 不改CPU/GPU Index Buffer，不会在滚动时重新触发MeshCPUCopy整块IB上传；Batch中间的部分相交/离散外部元素仍交给Stencil保证正确性。
+		if (mDrawOrder != null && mDrawOrder.getCompactIndexMode() && renderEnd > renderStart)
+		{
+			while (renderStart < renderEnd)
+			{
+				int sourceRenderIndex = mDrawOrder.getRenderIndexForDrawIndex(renderStart);
+				if (!isElementClipOutside(sourceRenderIndex))
+				{
+					break;
+				}
+				++renderStart;
+			}
+			while (renderEnd > renderStart)
+			{
+				int sourceRenderIndex = mDrawOrder.getRenderIndexForDrawIndex(renderEnd - 1);
+				if (!isElementClipOutside(sourceRenderIndex))
+				{
+					break;
+				}
+				--renderEnd;
+			}
+		}
 		// BatchRun保存的是DrawIndex边界。可变几何后每个Draw占用的Index数量不同，
 		// 因此SubMesh必须通过DrawOrder维护的Index前缀表取得真实Index区间。
 		int indexStart = mDrawOrder != null ? mDrawOrder.getIndexStartForDrawIndex(renderStart) : 0;
-		int indexEnd = mDrawOrder != null ? mDrawOrder.getIndexStartForDrawIndex(renderEnd) : indexStart;
+		// V147 Submit Arena允许Batch尾部保留增长Reserve，但Reserve不应进入SubMesh实际绘制。
+		int indexEnd = mDrawOrder != null ? mDrawOrder.getIndexEndForDrawIndex(renderEnd) : indexStart;
 		int indexCount = Mathf.Max(indexEnd - indexStart, 0);
+		// Index Stream保存的是全局绝对Vertex Index，baseVertex始终为0。
+		// SubMeshDescriptor.firstVertex/vertexCount只是声明该SubMesh允许访问的Mesh Vertex范围，
+		// 必须以Unity当前真实Vertex Buffer容量为准，不能使用逻辑mVertexSpan。
+		// mVertexSpan会随Geometry Range分配/回收变化，而Mesh Vertex Buffer只按2次幂扩容且不会同步收缩；
+		// 两者瞬时不一致时把mVertexSpan写进Descriptor会触发Unity SetSubMeshes的lastVertex断言。
+		int descriptorVertexCount = getSafeMeshVertexCount(vertexCount);
 		return new SubMeshDescriptor(indexStart, indexCount, MeshTopology.Triangles)
 		{
 			bounds = FastUIMeshUtility.HUGE_BOUNDS,
 			firstVertex = 0,
-			vertexCount = vertexCount,
+			vertexCount = descriptorVertexCount,
 		};
 	}
 	private SubMeshDescriptor createEmptySubMeshDescriptor(int vertexCount)
 	{
 		return new SubMeshDescriptor(0, 0, MeshTopology.Triangles)
 		{
-			bounds = FastUIMeshUtility.HUGE_BOUNDS, firstVertex = 0, vertexCount = vertexCount
-		}
-		;
+			bounds = FastUIMeshUtility.HUGE_BOUNDS, firstVertex = 0, vertexCount = getSafeMeshVertexCount(vertexCount)
+		};
+	}
+	private int getSafeMeshVertexCount(int fallbackVertexCount)
+	{
+		int meshVertexCount = mMesh != null ? mMesh.vertexCount : 0;
+		return meshVertexCount > 0 ? meshVertexCount : Mathf.Max(fallbackVertexCount, 0);
 	}
 	private bool isSameSubMeshDescriptor(SubMeshDescriptor a, SubMeshDescriptor b)
 	{

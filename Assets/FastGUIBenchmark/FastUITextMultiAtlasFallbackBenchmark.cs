@@ -9,10 +9,10 @@ public static class FastUITextMultiAtlasFallbackBenchmark
 	public static string run(FastCanvas canvas, TMP_FontAsset font)
 	{
 		StringBuilder report = new();
-		report.AppendLine("================ V78 FastText MultiAtlas ReadOnly Validation ================================================");
+		report.AppendLine("================ FastText MultiAtlas ReadOnly Validation ================================================");
 		if (canvas == null || font == null || font.material == null || font.atlasTexture == null)
 		{
-			report.AppendLine("[V78 FastText MultiAtlas Assert] Setup:False | Reason:Canvas/Font/Material/Atlas为空");
+			report.AppendLine("[FastText MultiAtlas Assert] Setup:False | Reason:Canvas/Font/Material/Atlas为空");
 			return report.ToString();
 		}
 		GameObject textObject = null;
@@ -24,7 +24,7 @@ public static class FastUITextMultiAtlasFallbackBenchmark
 			int multiAtlasGlyphCount = 0;
 			if (realMultiAtlasAvailable)
 			{
-				textObject = new GameObject("FastTextV78MultiAtlas", typeof(RectTransform));
+				textObject = new GameObject("FastTextMultiAtlasValidation", typeof(RectTransform));
 				RectTransform rect = (RectTransform)textObject.transform;
 				rect.SetParent(canvas.transform, false);
 				rect.sizeDelta = new Vector2(800.0f, 160.0f);
@@ -53,14 +53,15 @@ public static class FastUITextMultiAtlasFallbackBenchmark
 				realMultiAtlasPass = runCount == 1 && multiAtlasGlyphCount == 1 && activeRunCount == 1 && activeRun != null &&
 					activeRun.getRenderTexture() == expectedTexture && activeRun.getMaterial() == font.material && text.getUnsupportedAtlasGlyphCount() == 0;
 			}
-			report.AppendLine("[V78 FastText MultiAtlas Setup] Font:" + font.name + " | AtlasCount:" + (font.atlasTextures != null ? font.atlasTextures.Length : 0) +
+			report.AppendLine("[FastText MultiAtlas Setup] Font:" + font.name + " | AtlasCount:" + (font.atlasTextures != null ? font.atlasTextures.Length : 0) +
 				" | RealMultiAtlasGlyph:" + realMultiAtlasAvailable + " | RuntimeFontClone:false | RuntimeFontDestroy:false | SyntheticFallbackMutation:false");
-			report.AppendLine("[V78 FastText MultiAtlas Assert] RealMultiAtlas:" + realMultiAtlasPass + " | RunCount:" + runCount +
-				" | MultiAtlasGlyphs:" + multiAtlasGlyphCount + " | SourceAtlasAlive:" + (font.atlasTexture != null) + " | ReadOnlySource:true");
+			report.AppendLine("[FastText MultiAtlas Assert] RealMultiAtlas:" + realMultiAtlasPass + " | RunCount:" + runCount +
+				" | MultiAtlasGlyphs:" + multiAtlasGlyphCount + " | SourceMaterialAlive:" + (font.material != null) +
+				" | SourceAtlasAlive:" + (font.atlasTexture != null) + " | ReadOnlySource:true");
 		}
 		catch (System.Exception e)
 		{
-			report.AppendLine("[V78 FastText MultiAtlas Assert] Exception:False | Type:" + e.GetType().Name + " | Message:" + e.Message);
+			report.AppendLine("[FastText MultiAtlas Assert] Exception:False | Type:" + e.GetType().Name + " | Message:" + e.Message);
 		}
 		finally
 		{

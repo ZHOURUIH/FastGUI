@@ -14,17 +14,24 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 	protected const string GENERATED_ROOT = "Assets/FastUIBenchmarkGenerated";
 	protected const string INVENTORY_ROOT = GENERATED_ROOT + "/Inventory";
 	protected const string TEXTURE_ROOT = INVENTORY_ROOT + "/Textures";
+	protected const string ATLAS_ROOT = INVENTORY_ROOT + "/Atlas";
 	protected const string MATERIAL_ROOT = INVENTORY_ROOT + "/Materials";
 	protected const string SCENE_ROOT = INVENTORY_ROOT + "/Scenes";
 	protected const string TEXTURE_A_PATH = TEXTURE_ROOT + "/InventoryBenchmark_A.png";
 	protected const string TEXTURE_B_PATH = TEXTURE_ROOT + "/InventoryBenchmark_B.png";
+	protected const string ATLAS_TEXTURE_PATH = ATLAS_ROOT + "/InventorySpriteAtlas.png";
+	protected const string ATLAS_LEGACY_ASSET_PATH = ATLAS_ROOT + "/InventorySpriteAtlas.asset";
+	protected const int ATLAS_CELL_SIZE = 64;
+	protected const int ATLAS_COLUMNS = 8;
+	protected const int ATLAS_ROWS = 4;
+	protected const int ATLAS_ICON_COUNT = 24;
 	protected const string MATERIAL_PATH = MATERIAL_ROOT + "/InventoryBenchmark_UI_Default.mat";
 	protected const string SCENE_PATH = SCENE_ROOT + "/FastUI_vs_UGUI_Inventory.unity";
 	protected const string BENCHMARK_OBJECT_NAME = "FastUI_vs_UGUI_Inventory_Benchmark";
 	protected const string CAMERA_OBJECT_NAME = "FastUI_Benchmark_Camera";
 	protected const string FORMAL_BUILD_DEFINE = "FASTGUI_FORMAL_BENCHMARK_MASTER";
 	protected const string FORMAL_BUILD_OUTPUT = "Output/FastGUI.exe";
-	protected static readonly char[] REQUIRED_CHINESE_CHARACTERS = { '背', '包', '道', '具', '数', '量', '等', '级', '分', '类', '属', '性', '使', '用', '说', '明' };
+	protected static readonly char[] REQUIRED_CHINESE_CHARACTERS = { '背', '包', '道', '具', '数', '量', '等', '级', '分', '类', '属', '性', '使', '用', '说', '明', '测', '试', '已', '全', '部', '完', '成', '可', '以', '关', '闭', '程', '序', '终', '止' };
 	[MenuItem("Tools/FastGUI Benchmark/Generate Inventory Benchmark", false, 100)]
 	public static void generateInventoryBenchmark()
 	{
@@ -45,23 +52,26 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 			ensureFolders();
 			generateTexture(TEXTURE_A_PATH, false);
 			generateTexture(TEXTURE_B_PATH, true);
+			generateInventoryAtlasTexture();
 		}
 		finally
 		{
 			AssetDatabase.StopAssetEditing();
 			AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 		}
-		configureTextureImporter(TEXTURE_A_PATH);
-		configureTextureImporter(TEXTURE_B_PATH);
+		configureRawTextureImporter(TEXTURE_A_PATH);
+		configureRawTextureImporter(TEXTURE_B_PATH);
+		configureInventoryAtlasImporter();
+		FastUIInventoryBenchmarkAtlas atlas = loadInventoryAtlasFromTexture();
 		Material material = generateSharedMaterial();
 		Texture textureA = AssetDatabase.LoadAssetAtPath<Texture>(TEXTURE_A_PATH);
 		Texture textureB = AssetDatabase.LoadAssetAtPath<Texture>(TEXTURE_B_PATH);
-		if (textureA == null || textureB == null || material == null)
+		if (textureA == null || textureB == null || material == null || !isInventoryAtlasValid(atlas))
 		{
 			Debug.LogError("[FastUI Benchmark Generator] Benchmark资源生成失败，Texture或Material为空，停止创建场景.");
 			return;
 		}
-		createBenchmarkScene(textureA, textureB, material, font);
+		createBenchmarkScene(textureA, textureB, material, font, atlas);
 		addSceneToBuildSettings(SCENE_PATH);
 		AssetDatabase.SaveAssets();
 		AssetDatabase.Refresh();
@@ -70,6 +80,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 			"Scene:" + SCENE_PATH + "\n" +
 			"TextureA:" + TEXTURE_A_PATH + "\n" +
 			"TextureB:" + TEXTURE_B_PATH + "\n" +
+			"SpriteAtlas(Multiple):" + ATLAS_TEXTURE_PATH + "\n" +
 			"Material:" + MATERIAL_PATH + "\n" +
 			"Font:" + AssetDatabase.GetAssetPath(font) + "\n" +
 			"Editor参考测试可直接Play；正式Player测试请执行Tools/FastGUI Benchmark/Build Formal Windows Benchmark.");
@@ -93,10 +104,17 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 	public static void buildFormalWindowsBenchmark()
 	{
 		SceneAsset sceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(SCENE_PATH);
-		if (sceneAsset == null)
+		FastUIInventoryBenchmarkAtlas atlas = loadInventoryAtlasFromTexture();
+		if (sceneAsset == null || !isInventoryAtlasValid(atlas))
 		{
-			EditorUtility.DisplayDialog("FastGUI Benchmark", "尚未生成Inventory Benchmark。请先执行：\nTools/FastGUI Benchmark/Generate Inventory Benchmark", "确定");
-			return;
+			generateInventoryBenchmark();
+			sceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(SCENE_PATH);
+			atlas = loadInventoryAtlasFromTexture();
+			if (sceneAsset == null || !isInventoryAtlasValid(atlas))
+			{
+				EditorUtility.DisplayDialog("FastGUI Benchmark", "Inventory Benchmark生成失败，无法构建。", "确定");
+				return;
+			}
 		}
 		if (!validateTMPSettings() || !validateFastGUIUnsafeSetting())
 		{
@@ -184,7 +202,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 	}
 	protected static bool validateRuntimeTypes()
 	{
-		if (typeof(FastUIUGUIInventoryBenchmark) == null || typeof(FastCanvas) == null || typeof(FastRawImage) == null || typeof(FastText) == null)
+		if (typeof(FastUIUGUIInventoryBenchmark) == null || typeof(FastCanvas) == null || typeof(FastRawImage) == null || typeof(FastImage) == null || typeof(FastText) == null)
 		{
 			Debug.LogError("[FastUI Benchmark Generator] FastUI Benchmark运行时代码未正确编译，停止生成.");
 			return false;
@@ -229,6 +247,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 		ensureFolder("Assets", "FastUIBenchmarkGenerated");
 		ensureFolder(GENERATED_ROOT, "Inventory");
 		ensureFolder(INVENTORY_ROOT, "Textures");
+		ensureFolder(INVENTORY_ROOT, "Atlas");
 		ensureFolder(INVENTORY_ROOT, "Materials");
 		ensureFolder(INVENTORY_ROOT, "Scenes");
 	}
@@ -278,6 +297,185 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 		string absolutePath = getAbsoluteAssetPath(assetPath);
 		File.WriteAllBytes(absolutePath, png);
 	}
+	protected static void generateInventoryAtlasTexture()
+	{
+		int width = ATLAS_COLUMNS * ATLAS_CELL_SIZE;
+		int height = ATLAS_ROWS * ATLAS_CELL_SIZE;
+		Texture2D texture = new(width, height, TextureFormat.RGBA32, false, false);
+		Color32[] pixels = new Color32[width * height];
+		for (int cell = 0; cell < ATLAS_COLUMNS * ATLAS_ROWS; ++cell)
+		{
+			int startX = (cell % ATLAS_COLUMNS) * ATLAS_CELL_SIZE;
+			int startY = (cell / ATLAS_COLUMNS) * ATLAS_CELL_SIZE;
+			for (int y = 0; y < ATLAS_CELL_SIZE; ++y)
+			{
+				for (int x = 0; x < ATLAS_CELL_SIZE; ++x)
+				{
+					pixels[(startY + y) * width + startX + x] = getInventoryAtlasPixel(cell, x, y);
+				}
+			}
+		}
+		texture.SetPixels32(pixels);
+		texture.Apply(false, false);
+		File.WriteAllBytes(getAbsoluteAssetPath(ATLAS_TEXTURE_PATH), texture.EncodeToPNG());
+		UnityEngine.Object.DestroyImmediate(texture);
+	}
+	protected static Color32 getInventoryAtlasPixel(int cell, int x, int y)
+	{
+		float nx = (x + 0.5f) / ATLAS_CELL_SIZE * 2.0f - 1.0f;
+		float ny = (y + 0.5f) / ATLAS_CELL_SIZE * 2.0f - 1.0f;
+		bool edge4 = x < 4 || y < 4 || x >= ATLAS_CELL_SIZE - 4 || y >= ATLAS_CELL_SIZE - 4;
+		bool edge8 = x < 8 || y < 8 || x >= ATLAS_CELL_SIZE - 8 || y >= ATLAS_CELL_SIZE - 8;
+		if (cell == 0) return edge8 ? new Color(0.30f, 0.34f, 0.42f, 1.0f) : new Color(0.09f, 0.11f, 0.15f, 1.0f);
+		if (cell == 1) return edge4 ? Color.white : Color.clear;
+		if (cell == 2)
+		{
+			bool chain = Mathf.Abs(nx + ny) < 0.18f || Mathf.Abs(nx + ny - 0.55f) < 0.14f;
+			return chain && nx * nx + ny * ny < 0.85f ? new Color(0.30f, 0.82f, 1.0f, 1.0f) : Color.clear;
+		}
+		if (cell == 3)
+		{
+			bool body = Mathf.Abs(nx) < 0.42f && ny < 0.32f && ny > -0.58f;
+			float lockRadius = nx * nx / 0.18f + (ny - 0.25f) * (ny - 0.25f) / 0.28f;
+			bool arch = lockRadius > 0.52f && lockRadius < 1.0f && ny > 0.05f;
+			return body || arch ? new Color(1.0f, 0.68f, 0.24f, 1.0f) : Color.clear;
+		}
+		if (cell == 4) return edge4 ? new Color(1.0f, 0.84f, 0.18f, 0.92f) : Color.clear;
+		if (cell == 5) return edge8 ? new Color(0.22f, 0.28f, 0.42f, 1.0f) : new Color(0.10f, 0.12f, 0.18f, 1.0f);
+		if (cell == 6) return edge8 ? new Color(0.40f, 0.52f, 0.82f, 1.0f) : new Color(0.18f, 0.21f, 0.30f, 1.0f);
+		if (cell == 7) return edge8 ? new Color(0.28f, 0.30f, 0.38f, 1.0f) : new Color(0.11f, 0.12f, 0.16f, 1.0f);
+		int iconIndex = cell - 8;
+		float hue = Mathf.Repeat(iconIndex * 0.137f, 1.0f);
+		Color baseColor = Color.HSVToRGB(hue, 0.62f, 0.96f);
+		float radius = Mathf.Sqrt(nx * nx + ny * ny);
+		bool diamond = Mathf.Abs(nx) + Mathf.Abs(ny) < 0.72f;
+		bool ring = radius > 0.35f && radius < 0.68f;
+		bool cross = (Mathf.Abs(nx) < 0.16f || Mathf.Abs(ny) < 0.16f) && radius < 0.72f;
+		bool shape = iconIndex % 3 == 0 ? diamond : iconIndex % 3 == 1 ? ring : cross;
+		if (!shape) return new Color(0.03f, 0.04f, 0.06f, 0.0f);
+		float highlight = Mathf.Clamp01(1.12f - radius * 0.40f);
+		baseColor *= 0.72f + highlight * 0.28f;
+		baseColor.a = 1.0f;
+		return baseColor;
+	}
+	protected static void configureInventoryAtlasImporter()
+	{
+		if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(ATLAS_LEGACY_ASSET_PATH) != null)
+		{
+			AssetDatabase.DeleteAsset(ATLAS_LEGACY_ASSET_PATH);
+		}
+		TextureImporter importer = AssetImporter.GetAtPath(ATLAS_TEXTURE_PATH) as TextureImporter;
+		if (importer == null)
+		{
+			throw new InvalidOperationException("无法获得Inventory MultiSprite TextureImporter:" + ATLAS_TEXTURE_PATH);
+		}
+		importer.textureType = TextureImporterType.Sprite;
+		importer.spriteImportMode = SpriteImportMode.Multiple;
+		importer.spritePixelsPerUnit = 100.0f;
+		importer.sRGBTexture = true;
+		importer.alphaIsTransparency = true;
+		importer.mipmapEnabled = false;
+		importer.wrapMode = TextureWrapMode.Clamp;
+		importer.filterMode = FilterMode.Bilinear;
+		importer.npotScale = TextureImporterNPOTScale.None;
+		importer.textureCompression = TextureImporterCompression.Uncompressed;
+		importer.crunchedCompression = false;
+		importer.isReadable = false;
+		TextureImporterSettings settings = new();
+		importer.ReadTextureSettings(settings);
+		settings.spriteMeshType = SpriteMeshType.FullRect;
+		importer.SetTextureSettings(settings);
+		SpriteMetaData[] sprites = new SpriteMetaData[ATLAS_COLUMNS * ATLAS_ROWS];
+		Vector4 slicedBorder = new(8.0f, 8.0f, 8.0f, 8.0f);
+		sprites[0] = createSpriteMetaData("SlotBackground", 0, slicedBorder);
+		sprites[1] = createSpriteMetaData("QualityFrame", 1, Vector4.zero);
+		sprites[2] = createSpriteMetaData("BindIcon", 2, Vector4.zero);
+		sprites[3] = createSpriteMetaData("LockIcon", 3, Vector4.zero);
+		sprites[4] = createSpriteMetaData("Selected", 4, Vector4.zero);
+		sprites[5] = createSpriteMetaData("HeaderBackground", 5, slicedBorder);
+		sprites[6] = createSpriteMetaData("TabBackground", 6, slicedBorder);
+		sprites[7] = createSpriteMetaData("DetailBackground", 7, slicedBorder);
+		for (int i = 0; i < ATLAS_ICON_COUNT; ++i)
+		{
+			sprites[8 + i] = createSpriteMetaData("ItemIcon_" + i.ToString("00"), 8 + i, Vector4.zero);
+		}
+		var spritesheetProperty = typeof(TextureImporter).GetProperty("spritesheet");
+		if (spritesheetProperty == null)
+		{
+			throw new InvalidOperationException("当前Unity版本无法通过TextureImporter配置Multiple Sprite数据。");
+		}
+		spritesheetProperty.SetValue(importer, sprites);
+		importer.SaveAndReimport();
+	}
+	protected static SpriteMetaData createSpriteMetaData(string name, int cellIndex, Vector4 border)
+	{
+		int x = (cellIndex % ATLAS_COLUMNS) * ATLAS_CELL_SIZE;
+		int y = (cellIndex / ATLAS_COLUMNS) * ATLAS_CELL_SIZE;
+		return new SpriteMetaData
+		{
+			name = name,
+			rect = new Rect(x, y, ATLAS_CELL_SIZE, ATLAS_CELL_SIZE),
+			alignment = (int)SpriteAlignment.Center,
+			pivot = new Vector2(0.5f, 0.5f),
+			border = border,
+		};
+	}
+	public static FastUIInventoryBenchmarkAtlas loadInventoryAtlasFromTexture()
+	{
+		Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(ATLAS_TEXTURE_PATH);
+		if (texture == null)
+		{
+			return null;
+		}
+		UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath(ATLAS_TEXTURE_PATH);
+		FastUIInventoryBenchmarkAtlas atlas = new()
+		{
+			mTexture = texture,
+			mSlotBackground = findSprite(assets, "SlotBackground"),
+			mQualityFrame = findSprite(assets, "QualityFrame"),
+			mBindIcon = findSprite(assets, "BindIcon"),
+			mLockIcon = findSprite(assets, "LockIcon"),
+			mSelected = findSprite(assets, "Selected"),
+			mHeaderBackground = findSprite(assets, "HeaderBackground"),
+			mTabBackground = findSprite(assets, "TabBackground"),
+			mDetailBackground = findSprite(assets, "DetailBackground"),
+			mItemIcons = new Sprite[ATLAS_ICON_COUNT],
+		};
+		for (int i = 0; i < atlas.mItemIcons.Length; ++i)
+		{
+			atlas.mItemIcons[i] = findSprite(assets, "ItemIcon_" + i.ToString("00"));
+		}
+		return atlas;
+	}
+	protected static Sprite findSprite(UnityEngine.Object[] assets, string name)
+	{
+		for (int i = 0; i < assets.Length; ++i)
+		{
+			if (assets[i] is Sprite sprite && sprite.name == name)
+			{
+				return sprite;
+			}
+		}
+		return null;
+	}
+	public static bool isInventoryAtlasValid(FastUIInventoryBenchmarkAtlas atlas)
+	{
+		if (atlas == null || atlas.mTexture == null || atlas.mSlotBackground == null || atlas.mQualityFrame == null ||
+			atlas.mBindIcon == null || atlas.mLockIcon == null || atlas.mSelected == null || atlas.mHeaderBackground == null ||
+			atlas.mTabBackground == null || atlas.mDetailBackground == null || atlas.mItemIcons == null || atlas.mItemIcons.Length != ATLAS_ICON_COUNT)
+		{
+			return false;
+		}
+		for (int i = 0; i < atlas.mItemIcons.Length; ++i)
+		{
+			if (atlas.mItemIcons[i] == null || atlas.mItemIcons[i].texture != atlas.mTexture)
+			{
+				return false;
+			}
+		}
+		TextureImporter importer = AssetImporter.GetAtPath(ATLAS_TEXTURE_PATH) as TextureImporter;
+		return importer != null && importer.textureType == TextureImporterType.Sprite && importer.spriteImportMode == SpriteImportMode.Multiple;
+	}
 	protected static string getAbsoluteAssetPath(string assetPath)
 	{
 		if (!assetPath.StartsWith("Assets/", StringComparison.Ordinal))
@@ -287,7 +485,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 		string relative = assetPath.Substring("Assets/".Length);
 		return Path.Combine(Application.dataPath, relative);
 	}
-	protected static void configureTextureImporter(string assetPath)
+	protected static void configureRawTextureImporter(string assetPath)
 	{
 		TextureImporter importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
 		if (importer == null)
@@ -383,7 +581,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 		}
 		return true;
 	}
-	protected static void createBenchmarkScene(Texture textureA, Texture textureB, Material material, TMP_FontAsset font)
+	protected static void createBenchmarkScene(Texture textureA, Texture textureB, Material material, TMP_FontAsset font, FastUIInventoryBenchmarkAtlas atlas)
 	{
 		if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
 		{
@@ -397,6 +595,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 		benchmark.mTextureB = textureB;
 		benchmark.mImageMaterial = material;
 		benchmark.mFont = font;
+		benchmark.mInventoryAtlas = atlas;
 		benchmark.mItemCount = 300;
 		benchmark.mColumnCount = 10;
 		benchmark.mVisibleRefreshCount = 60;
@@ -410,6 +609,7 @@ public class FastUIUGUIInventoryBenchmarkGenerator
 		benchmark.mWarmupTime = 0.25f;
 		benchmark.mSampleTime = 0.75f;
 		benchmark.mAutoBenchmark = true;
+		benchmark.mFastEnableAdjacentSOAMerge = true;
 		benchmark.mCppCompilerConfigurationTag = "Master";
 		EditorUtility.SetDirty(benchmark);
 		EditorSceneManager.MarkSceneDirty(scene);

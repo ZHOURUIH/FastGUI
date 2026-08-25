@@ -6,7 +6,7 @@
 public class FastMask : MonoBehaviour
 {
 	[SerializeField] protected bool mShowMaskGraphic = true;
-	protected FastUIGraphicElement mGraphic;
+	protected FastUIRenderElement mGraphic;
 	protected FastMaskPopGraphic mPopGraphic;
 	protected bool mInitialized;
 	protected bool mChangingChildren;
@@ -77,7 +77,7 @@ public class FastMask : MonoBehaviour
 		keepPopLast();
 		FastMaskUtility.refreshSubtree(transform);
 	}
-	public FastUIGraphicElement getGraphic()
+	public FastUIRenderElement getGraphic()
 	{
 		ensureInit();
 		return mGraphic;
@@ -179,7 +179,7 @@ public class FastMask : MonoBehaviour
 			mPopGraphic.cull(mGraphic.isCulled());
 		}
 	}
-	public void detachGraphic(FastUIGraphicElement graphic)
+	public void detachGraphic(FastUIRenderElement graphic)
 	{
 		if (mGraphic != graphic)
 		{
@@ -206,11 +206,11 @@ public class FastMask : MonoBehaviour
 		{
 			return;
 		}
-		mGraphic = GetComponent<FastUIGraphicElement>();
+		mGraphic = GetComponent<FastUIRenderElement>();
 		mInitialized = true;
 		if (mGraphic == null)
 		{
-			Debug.LogError("[FastMask] FastMask必须和FastUIGraphicElement放在同一个GameObject:" + name);
+			Debug.LogError("[FastMask] FastMask必须和FastUIRenderElement放在同一个GameObject:" + name);
 		}
 	}
 	protected void ensurePopGraphic()

@@ -117,6 +117,7 @@ public struct FastUIFrameStats
 	public double mSimpleTextBatchApplyCPUTimeMS;
 	public int mColorDirtyElementCount;
 	public int mUVDirtyElementCount;
+	public int mUV0OnlyDirtyElementCount;
 	public int mLeafPositionDeltaFastElementCount;
 	public int mLeafPositionDeltaParentResolveCount;
 	public int mLeafPositionDeltaMatrixBuildCount;
@@ -141,9 +142,11 @@ public struct FastUIFrameStats
 	public int mPositionUploadCallCount;
 	public int mColorUploadCallCount;
 	public int mUVUploadCallCount;
+	public int mUV2UploadCallCount;
 	public int mUploadedPositionCount;
 	public int mUploadedColorCount;
 	public int mUploadedUVCount;
+	public int mUploadedUV2Count;
 	public int mMeshVertexUploadCallCount;
 	public int mDirectGPUVertexUploadCallCount;
 	public int mDirectGPUBufferAcquireCount;
@@ -171,6 +174,8 @@ public struct FastUIFrameStats
 	public int mColorAdaptiveEnvelopeCount;
 	public int mColorAdaptiveFullCount;
 	public int mUVDirtyRangeCount;
+	public int mUV2DirtyRangeCount;
+	public int mUV2MergedRangeReuseCount;
 	public int mUVMergedUploadRangeCount;
 	public int mUVMergedVertexCount;
 	public int mUVGapMergeCount;

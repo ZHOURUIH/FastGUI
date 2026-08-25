@@ -11,7 +11,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private readonly FastUIVisibility mWindowVisibility;
 	private readonly RectTransform[] mGroups;
 	private readonly FastUIVisibility[] mGroupVisibility;
-	private readonly FastUIGraphicElement[] mImages;
+	private readonly FastUIRenderElement[] mImages;
 	private readonly Vector3[] mImageBasePositions;
 	private readonly RectTransform[] mImageRects;
 	private readonly Vector3[] mMutationOldPositions;
@@ -37,11 +37,14 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private readonly Vector2 mInterval;
 	private readonly float mMoveAmplitude;
 	private GameObject mDynamicObject;
+	private GameObject[] mDynamicObjects;
 	private bool mToggleState;
+	private bool mLeafScaleDirty;
+	private bool mSiblingOrderDirty;
 	private double mLastRectWriteMS;
 	private double mLastNotifyMS;
 	public FastUIBenchmarkCaseExecutor(FastCanvas canvas, RectTransform window, FastUIVisibility windowVisibility, RectTransform[] groups,
-		FastUIVisibility[] groupVisibility, FastUIGraphicElement[] images, Vector3[] imageBasePositions, RectTransform[] imageRects,
+		FastUIVisibility[] groupVisibility, FastUIRenderElement[] images, Vector3[] imageBasePositions, RectTransform[] imageRects,
 		Vector3[] mutationOldPositions, Texture textureA, Texture textureB, Material materialA, Material materialB, int groupCount,
 		int itemsPerGroup, int itemColumnCount, Vector2 itemSize, Vector2 interval, float moveAmplitude)
 	{
@@ -82,7 +85,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 				mFastImageTexture,
 				new Rect(0.0f, 0.0f, 32.0f, 32.0f),
 				new Vector2(0.5f, 0.5f),
-				1.0f,
+				100.0f,
 				0,
 				SpriteMeshType.FullRect,
 				new Vector4(4.0f, 4.0f, 4.0f, 4.0f),
@@ -111,7 +114,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 			Transform preferredParent = mClipGroupTransform;
 			for (int i = 0; i < mImages.Length; ++i)
 			{
-				FastUIGraphicElement image = mImages[i];
+				FastUIRenderElement image = mImages[i];
 				if (image is not FastRawImage rawImage)
 				{
 					continue;
@@ -174,8 +177,14 @@ public sealed class FastUIBenchmarkCaseExecutor
 			case FastUIStructureTestMode.Color1:
 				color1();
 				break;
+			case FastUIStructureTestMode.Color1000:
+				colorMany(1000);
+				break;
 			case FastUIStructureTestMode.UV1:
 				uv1();
+				break;
+			case FastUIStructureTestMode.UV1000:
+				uvMany(1000);
 				break;
 			case FastUIStructureTestMode.ToggleEnabled1:
 				toggleEnabled1();
@@ -197,6 +206,9 @@ public sealed class FastUIBenchmarkCaseExecutor
 				break;
 			case FastUIStructureTestMode.ToggleMaterial1:
 				toggleMaterial1();
+				break;
+			case FastUIStructureTestMode.ToggleMaterial100Sparse:
+				toggleMaterialSparse(100);
 				break;
 			case FastUIStructureTestMode.ToggleActive1:
 				toggleActive(1);
@@ -222,6 +234,12 @@ public sealed class FastUIBenchmarkCaseExecutor
 			case FastUIStructureTestMode.ToggleWindowVisible10000:
 				toggleWindowVisible10000();
 				break;
+			case FastUIStructureTestMode.MoveLeaves100:
+				moveLeaves(Mathf.Min(100, mImages.Length));
+				break;
+			case FastUIStructureTestMode.MoveLeaves5000:
+				moveLeaves(Mathf.Min(5000, mImages.Length));
+				break;
 			case FastUIStructureTestMode.MoveGroup100:
 				moveGroup100();
 				break;
@@ -234,14 +252,35 @@ public sealed class FastUIBenchmarkCaseExecutor
 			case FastUIStructureTestMode.RotateWindow10000:
 				rotateWindow10000();
 				break;
+			case FastUIStructureTestMode.ScaleLeaves1000:
+				scaleLeaves(1000);
+				break;
 			case FastUIStructureTestMode.ScaleWindow10000:
 				scaleWindow10000();
+				break;
+			case FastUIStructureTestMode.Size1:
+				sizeMany(1);
+				break;
+			case FastUIStructureTestMode.Size100:
+				sizeMany(100);
+				break;
+			case FastUIStructureTestMode.Size1000:
+				sizeMany(1000);
 				break;
 			case FastUIStructureTestMode.ChangeSibling1:
 				changeSibling1();
 				break;
+			case FastUIStructureTestMode.ChangeSibling100:
+				changeSiblingMany(100);
+				break;
 			case FastUIStructureTestMode.DynamicCreateDestroy1:
 				dynamicCreateDestroy1();
+				break;
+			case FastUIStructureTestMode.DynamicCreateDestroy32:
+				dynamicCreateDestroyMany(32);
+				break;
+			case FastUIStructureTestMode.DynamicCreateDestroy256:
+				dynamicCreateDestroyMany(256);
 				break;
 			case FastUIStructureTestMode.StaticMultiBatch:
 				break;
@@ -299,40 +338,6 @@ public sealed class FastUIBenchmarkCaseExecutor
 			case FastUIStructureTestMode.FastClipFastImageSliced:
 				toggleFastImageClipInset();
 				break;
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval0:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval1:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval4:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval8:
-			case FastUIStructureTestMode.DynamicSpatialOverlapInterval8:
-			case FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8:
-				mCanvas.markBatchStructureDirty();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialSteadyInterval4:
-				break;
-			case FastUIStructureTestMode.DynamicSpatialMoveStableInterval4:
-				moveDynamicSpatialStable();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4:
-				moveDynamicSpatialRunOrderWindow();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1:
-				moveDynamicSpatialCross();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1:
-				moveDynamicSpatialCrossMiddle();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialTexture1Interval4:
-				toggleTexture1();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialMaterial1Interval4:
-				toggleMaterial1();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4:
-				toggleDynamicStrictMergeLeft();
-				break;
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4:
-				toggleDynamicStrictMergeRight();
-				break;
 		}
 	}
 	private void move1()
@@ -340,45 +345,6 @@ public sealed class FastUIBenchmarkCaseExecutor
 		int index = mImages.Length / 2;
 		float offset = Mathf.Sin(Time.unscaledTime * 5.0f) * mMoveAmplitude;
 		mImages[index].setLocalPosition(mImageBasePositions[index] + new Vector3(offset, 0.0f, 0.0f));
-	}
-	private void moveDynamicSpatialStable()
-	{
-		if (mImages.Length == 0)
-		{
-			return;
-		}
-		int index = Mathf.Min(500, mImages.Length - 1);
-		float offset = Mathf.Sin(Time.unscaledTime * 5.0f) * 0.5f;
-		mImages[index].setLocalPosition(mImageBasePositions[index] + new Vector3(offset, 0.0f, 0.0f));
-	}
-	private void moveDynamicSpatialRunOrderWindow()
-	{
-		if (mImages.Length == 0)
-		{
-			return;
-		}
-		int index = Mathf.Min(50, mImages.Length - 1);
-		float offset = Mathf.Sin(Time.unscaledTime * 5.0f) * 0.5f;
-		mImages[index].setLocalPosition(mImageBasePositions[index] + new Vector3(offset, 0.0f, 0.0f));
-	}
-	private void moveDynamicSpatialCross()
-	{
-		if (mImages.Length < 3)
-		{
-			return;
-		}
-		Vector3 target = mToggleState ? mImageBasePositions[1] : mImageBasePositions[2];
-		mImages[2].setLocalPosition(target);
-	}
-	private void moveDynamicSpatialCrossMiddle()
-	{
-		if (mImages.Length < 5)
-		{
-			return;
-		}
-		int middleIndex = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 3);
-		Vector3 target = mToggleState ? mImageBasePositions[middleIndex + 1] : mImageBasePositions[middleIndex + 2];
-		mImages[middleIndex + 2].setLocalPosition(target);
 	}
 	private void toggleFastImageSimple()
 	{
@@ -470,6 +436,42 @@ public sealed class FastUIBenchmarkCaseExecutor
 			image.setUVRect(mToggleState ? new Rect(0.1f, 0.1f, 0.8f, 0.8f) : new Rect(0.0f, 0.0f, 1.0f, 1.0f));
 		}
 	}
+	private void colorMany(int count)
+	{
+		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
+		Color color = mToggleState ? new Color(0.75f, 0.55f, 1.0f, 1.0f) : Color.white;
+		int step = Mathf.Max(mImages.Length / count, 1);
+		for (int i = 0, changed = 0; i < mImages.Length && changed < count; i += step, ++changed)
+		{
+			mImages[i].setColor(color);
+		}
+	}
+	private void uvMany(int count)
+	{
+		int rawCount = getRawImageCount();
+		count = Mathf.Min(Mathf.Max(count, 1), rawCount);
+		if (count <= 0)
+		{
+			return;
+		}
+		Rect uv = mToggleState ? new Rect(0.1f, 0.1f, 0.8f, 0.8f) : new Rect(0.0f, 0.0f, 1.0f, 1.0f);
+		int step = Mathf.Max(rawCount / count, 1);
+		int rawIndex = 0;
+		int changed = 0;
+		for (int i = 0; i < mImages.Length && changed < count; ++i)
+		{
+			if (mImages[i] is not FastRawImage rawImage)
+			{
+				continue;
+			}
+			if (rawIndex % step == 0)
+			{
+				rawImage.setUVRect(uv);
+				++changed;
+			}
+			++rawIndex;
+		}
+	}
 	private void toggleEnabled1()
 	{
 		mImages[mImages.Length / 2].enabled = !mToggleState;
@@ -478,24 +480,6 @@ public sealed class FastUIBenchmarkCaseExecutor
 	{
 		FastRawImage image = getRawImageAtOrNear(mImages.Length / 2);
 		image?.setTexture(mToggleState ? mTextureB : mTextureA);
-	}
-	private void toggleDynamicStrictMergeLeft()
-	{
-		if (mImages.Length < 3)
-		{
-			return;
-		}
-		int center = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 2);
-		getRawImageAtOrNear(center)?.setTexture(mToggleState ? mTextureB : mTextureA);
-	}
-	private void toggleDynamicStrictMergeRight()
-	{
-		if (mImages.Length < 3)
-		{
-			return;
-		}
-		int center = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 2);
-		getRawImageAtOrNear(center)?.setTexture(mToggleState ? mTextureA : mTextureB);
 	}
 	private void toggleTexture100Contiguous()
 	{
@@ -573,6 +557,16 @@ public sealed class FastUIBenchmarkCaseExecutor
 	private void toggleMaterial1()
 	{
 		mImages[mImages.Length / 2].setMaterial(mToggleState ? mMaterialB : null);
+	}
+	private void toggleMaterialSparse(int count)
+	{
+		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
+		Material material = mToggleState ? mMaterialB : null;
+		int step = Mathf.Max(mImages.Length / count, 1);
+		for (int i = 0, changed = 0; i < mImages.Length && changed < count; i += step, ++changed)
+		{
+			mImages[i].setMaterial(material);
+		}
 	}
 	private void toggleActive(int count)
 	{
@@ -682,6 +676,27 @@ public sealed class FastUIBenchmarkCaseExecutor
 		}
 		setContainerScale(mWindow, mToggleState ? new Vector3(1.08f, 0.92f, 1.0f) : Vector3.one);
 	}
+	private void scaleLeaves(int count)
+	{
+		mLeafScaleDirty = true;
+		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
+		Vector3 scale = mToggleState ? new Vector3(1.05f, 0.95f, 1.0f) : Vector3.one;
+		int step = Mathf.Max(mImages.Length / count, 1);
+		for (int i = 0, changed = 0; i < mImages.Length && changed < count; i += step, ++changed)
+		{
+			mImages[i].setLocalScale(scale);
+		}
+	}
+	private void sizeMany(int count)
+	{
+		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
+		Vector2 size = mToggleState ? mItemSize + new Vector2(4.0f, 2.0f) : mItemSize;
+		int step = Mathf.Max(mImages.Length / count, 1);
+		for (int i = 0, changed = 0; i < mImages.Length && changed < count; i += step, ++changed)
+		{
+			mImages[i].setSize(size);
+		}
+	}
 	private void setContainerRotation(RectTransform rectTransform, Quaternion rotation)
 	{
 		if (rectTransform.localRotation == rotation)
@@ -714,7 +729,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 	}
 	private void changeSibling1()
 	{
-		FastUIGraphicElement image = mImages[0];
+		FastUIRenderElement image = mImages[0];
 		if (mToggleState)
 		{
 			image.setAsLastSibling();
@@ -722,6 +737,23 @@ public sealed class FastUIBenchmarkCaseExecutor
 		else
 		{
 			image.setAsFirstSibling();
+		}
+	}
+	private void changeSiblingMany(int count)
+	{
+		mSiblingOrderDirty = true;
+		count = Mathf.Min(Mathf.Max(count, 1), mImages.Length);
+		int step = Mathf.Max(mImages.Length / count, 1);
+		for (int i = 0, changed = 0; i < mImages.Length && changed < count; i += step, ++changed)
+		{
+			if (mToggleState)
+			{
+				mImages[i].setAsLastSibling();
+			}
+			else
+			{
+				mImages[i].setAsFirstSibling();
+			}
 		}
 	}
 	private void dynamicCreateDestroy1()
@@ -748,6 +780,48 @@ public sealed class FastUIBenchmarkCaseExecutor
 		rect.localPosition = new Vector3(mItemColumnCount * mInterval.x, 0.0f, 0.0f);
 		FastRawImage image = mDynamicObject.AddComponent<FastRawImage>();
 		image.setTexture(mTextureA);
+	}
+	private void dynamicCreateDestroyMany(int count)
+	{
+		if (mDynamicObjects == null || mDynamicObjects.Length != count)
+		{
+			destroyDynamicObjects();
+			mDynamicObjects = new GameObject[count];
+		}
+		if (mDynamicObjects.Length > 0 && mDynamicObjects[0] != null)
+		{
+			destroyDynamicObjects();
+			return;
+		}
+		for (int i = 0; i < count; ++i)
+		{
+			GameObject gameObject = new("DynamicFastRawImage_" + i, typeof(RectTransform));
+			RectTransform rect = gameObject.GetComponent<RectTransform>();
+			rect.SetParent(mGroups[0], false);
+			rect.anchorMin = new Vector2(0.5f, 0.5f);
+			rect.anchorMax = new Vector2(0.5f, 0.5f);
+			rect.pivot = new Vector2(0.5f, 0.5f);
+			rect.sizeDelta = mItemSize;
+			rect.localPosition = new Vector3((mItemColumnCount + i % 16) * mInterval.x, -(i / 16) * mInterval.y, 0.0f);
+			FastRawImage image = gameObject.AddComponent<FastRawImage>();
+			image.setTexture(mTextureA);
+			mDynamicObjects[i] = gameObject;
+		}
+	}
+	private void destroyDynamicObjects()
+	{
+		if (mDynamicObjects == null)
+		{
+			return;
+		}
+		for (int i = 0; i < mDynamicObjects.Length; ++i)
+		{
+			if (mDynamicObjects[i] != null)
+			{
+				UnityEngine.Object.Destroy(mDynamicObjects[i]);
+				mDynamicObjects[i] = null;
+			}
+		}
 	}
 	private void moveLeaves(int count)
 	{
@@ -802,116 +876,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 		}
 		mLastNotifyMS = (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 	}
-	// 构造Dynamic专用基线，包括交错BatchKey、Overlap、HiddenRange和CrossMove所需结构。
-	private void setupDynamicSpatialBaseline(FastUIStructureTestMode mode)
-	{
-		if (mode == FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1)
-		{
-			for (int i = 0; i < mImages.Length; ++i)
-			{
-				setBenchmarkTexture(mImages[i], mTextureB);
-				if (i >= 3)
-				{
-					mImages[i].setMaterial(mMaterialB);
-				}
-			}
-			if (mImages.Length > 0)
-			{
-				setBenchmarkTexture(mImages[0], mTextureA);
-			}
-			if (mImages.Length > 2)
-			{
-				setBenchmarkTexture(mImages[2], mTextureA);
-			}
-			return;
-		}
-		if (mode == FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1)
-		{
-			for (int i = 0; i < mImages.Length; ++i)
-			{
-				setBenchmarkTexture(mImages[i], mTextureB);
-				mImages[i].setMaterial(mMaterialB);
-			}
-			if (mImages.Length >= 5)
-			{
-				int middleIndex = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 3);
-				mImages[middleIndex].setMaterial(mMaterialA);
-				mImages[middleIndex + 1].setMaterial(mMaterialA);
-				mImages[middleIndex + 2].setMaterial(mMaterialA);
-				setBenchmarkTexture(mImages[middleIndex], mTextureA);
-				setBenchmarkTexture(mImages[middleIndex + 2], mTextureA);
-			}
-			return;
-		}
-		if (mode == FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4 ||
-			mode == FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4)
-		{
-			for (int i = 0; i < mImages.Length; ++i)
-			{
-				mImages[i].setMaterial(mMaterialB);
-				setBenchmarkTexture(mImages[i], mTextureB);
-			}
-			if (mImages.Length >= 3)
-			{
-				int center = Mathf.Clamp(mImages.Length / 2, 1, mImages.Length - 2);
-				if (mode == FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4)
-				{
-					mImages[center - 1].setMaterial(mMaterialA);
-					setBenchmarkTexture(mImages[center - 1], mTextureA);
-					mImages[center].setMaterial(mMaterialA);
-					setBenchmarkTexture(mImages[center], mTextureB);
-				}
-				else
-				{
-					mImages[center].setMaterial(mMaterialA);
-					setBenchmarkTexture(mImages[center], mTextureA);
-					mImages[center + 1].setMaterial(mMaterialA);
-					setBenchmarkTexture(mImages[center + 1], mTextureB);
-				}
-			}
-			return;
-		}
-		int alternatingCount = Mathf.Min(Mathf.Min(100, mItemsPerGroup), mImages.Length);
-		for (int i = 0; i < mImages.Length; ++i)
-		{
-			setBenchmarkTexture(mImages[i], mTextureB);
-		}
-		// 构造不同间隔的A-B...-A局部结构,使Interval1/4/8都能验证阈值差异。
-		// Gap循环:4,5,1。每个段尾额外放一个B,避免相邻A直接成为Strict同一Batch。
-		int writeIndex = 0;
-		int gapIndex = 0;
-		while (writeIndex < alternatingCount)
-		{
-			setBenchmarkTexture(mImages[writeIndex++], mTextureA);
-			int gapMode = gapIndex++ % 3;
-			int gap = gapMode == 0 ? 4 : gapMode == 1 ? 5 : 1;
-			for (int gapFillIndex = 0; gapFillIndex < gap && writeIndex < alternatingCount; ++gapFillIndex)
-			{
-				setBenchmarkTexture(mImages[writeIndex++], mTextureB);
-			}
-			if (writeIndex < alternatingCount)
-			{
-				setBenchmarkTexture(mImages[writeIndex++], mTextureA);
-			}
-			if (writeIndex < alternatingCount)
-			{
-				setBenchmarkTexture(mImages[writeIndex++], mTextureB);
-			}
-		}
-		if (mode == FastUIStructureTestMode.DynamicSpatialOverlapInterval8)
-		{
-			for (int overlapImageIndex = 0; overlapImageIndex < alternatingCount; ++overlapImageIndex)
-			{
-				mImages[overlapImageIndex].setLocalPosition(Vector3.zero);
-			}
-		}
-		if (mode == FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8 && mGroupVisibility != null && mGroupVisibility.Length > 0 &&
-			mGroupVisibility[0] != null)
-		{
-			mGroupVisibility[0].setVisible(false);
-		}
-	}
-	// 基线构造入口。DynamicSpatial必须优先分流到专用Baseline，不能退化为普通单Batch场景。
+	// 基线构造入口。不同测试模式在这里选择对应的专用Baseline。
 	public void setupCaseBaseline(FastUIStructureTestMode mode)
 	{
 		if (FastUIBenchmarkModeUtility.isFastClipMode(mode))
@@ -922,11 +887,6 @@ public sealed class FastUIBenchmarkCaseExecutor
 		if (FastUIBenchmarkModeUtility.isFastImageMode(mode))
 		{
 			setupFastImageBaseline(mode);
-			return;
-		}
-		if (FastUIBenchmarkModeUtility.isDynamicSpatialMode(mode))
-		{
-			setupDynamicSpatialBaseline(mode);
 			return;
 		}
 		if (!FastUIBenchmarkModeUtility.isMultiBatchBaselineMode(mode))
@@ -1081,6 +1041,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 			UnityEngine.Object.Destroy(mDynamicObject);
 			mDynamicObject = null;
 		}
+		destroyDynamicObjects();
 		if (mRawClip != null)
 		{
 			mRawClip.enabled = false;
@@ -1141,9 +1102,30 @@ public sealed class FastUIBenchmarkCaseExecutor
 				}
 			}
 		}
+		if (mLeafScaleDirty)
+		{
+			for (int i = 0; i < mImages.Length; ++i)
+			{
+				mImages[i].setLocalScale(Vector3.one);
+			}
+			mLeafScaleDirty = false;
+		}
+		if (mSiblingOrderDirty)
+		{
+			for (int groupIndex = 0; groupIndex < mGroupCount; ++groupIndex)
+			{
+				int start = groupIndex * mItemsPerGroup;
+				for (int itemIndex = 0; itemIndex < mItemsPerGroup; ++itemIndex)
+				{
+					int index = start + itemIndex;
+					if (index < mImages.Length) mImages[index].setSiblingIndex(itemIndex);
+				}
+			}
+			mSiblingOrderDirty = false;
+		}
 		for (int i = 0; i < mImages.Length; ++i)
 		{
-			FastUIGraphicElement image = mImages[i];
+			FastUIRenderElement image = mImages[i];
 			if (image is FastImage fastImage)
 			{
 				fastImage.setSprite(mFastImageBaselineSpriteA);
@@ -1219,7 +1201,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 		}
 		return count;
 	}
-	private void setBenchmarkTexture(FastUIGraphicElement element, Texture texture)
+	private void setBenchmarkTexture(FastUIRenderElement element, Texture texture)
 	{
 		if (element is FastRawImage rawImage)
 		{
@@ -1244,6 +1226,7 @@ public sealed class FastUIBenchmarkCaseExecutor
 	}
 	public void dispose()
 	{
+		destroyDynamicObjects();
 		if (mFastImageSprite != null)
 		{
 			UnityEngine.Object.Destroy(mFastImageSprite);

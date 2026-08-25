@@ -4,7 +4,7 @@
 // 它是Text渲染分段，不是RawImage；只复用Graphic公共生命周期/Mask/Slot能力。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastTextAtlasRun : FastUIGraphicElement
+public class FastTextAtlasRun : FastUIRenderElement
 {
 	protected FastText mOwner;
 	protected int mRunIndex = -1;

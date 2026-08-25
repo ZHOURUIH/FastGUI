@@ -3,10 +3,10 @@
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
 [AddComponentMenu("")]
-public class FastMaskPopGraphic : FastUIGraphicElement
+public class FastMaskPopGraphic : FastUIRenderElement
 {
-	protected FastUIGraphicElement mSource;
-	public void setSource(FastUIGraphicElement source)
+	protected FastUIRenderElement mSource;
+	public void setSource(FastUIRenderElement source)
 	{
 		mSource = source;
 		if (source != null)
@@ -16,7 +16,7 @@ public class FastMaskPopGraphic : FastUIGraphicElement
 		markVertexDirty(FastUIDirtyFlags.AllVertex);
 		notifyBatchChanged();
 	}
-	public FastUIGraphicElement getSource() { return mSource; }
+	public FastUIRenderElement getSource() { return mSource; }
 	public override Texture getRenderTexture() { return mSource != null ? mSource.getRenderTexture() : Texture2D.whiteTexture; }
 	public override Material getSourceRenderMaterial(Material defaultMaterial)
 	{

@@ -3,7 +3,7 @@
 public static class FastMaskUtility
 {
 	public const int MAX_MASK_DEPTH = 8;
-	public static FastUIMaskState calculateState(FastUIGraphicElement element)
+	public static FastUIMaskState calculateState(FastUIRenderElement element)
 	{
 		if (element == null)
 		{
@@ -62,7 +62,7 @@ public static class FastMaskUtility
 	}
 	private static void refreshRecursive(Transform node)
 	{
-		if (node.TryGetComponent(out FastUIGraphicElement image))
+		if (node.TryGetComponent(out FastUIRenderElement image))
 		{
 			image.refreshMaskStateFromHierarchy();
 		}

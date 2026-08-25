@@ -1,4 +1,4 @@
-﻿# FastGUI
+# FastGUI
 
 FastGUI 是一个面向 Unity 游戏 UI 的高性能 UI 渲染插件，目标是在保留常用 GameObject / RectTransform 工作流的同时，尽量绕开 UGUI 中高频的 Canvas 重建、Graphic 遍历、Geometry 重建和重复上传成本。
 
@@ -9,14 +9,36 @@ UPM 包名：`com.zhourui.fastgui`
 主要运行时组件：
 
 - `FastCanvas`
-- `FastRawImage`
 - `FastImage`
+- `FastRawImage`
 - `FastText`
 - `FastInputField`
 - `FastRectMask2D`
 - `FastMask`
 - `FastSOARenderGroup`
 - `FastUIVisibility`
+
+### FastImage 和 FastRawImage 怎么选
+
+绝大多数普通 UI 图片优先使用 **`FastImage + Sprite`**：
+
+- 小图标
+- 按钮图片
+- 面板和边框
+- 九宫格
+- 平铺图片
+- 进度条 / 技能冷却等 Filled 图片
+
+`FastRawImage` 主要用于必须直接使用 `Texture` 的内容：
+
+- 大背景图
+- `RenderTexture`
+- 运行时下载图片
+- 摄像机画面
+- 视频纹理
+- 不需要 Sprite 切片功能的动态 Texture
+
+简单理解：**常规小图用 FastImage，大图或动态 Texture 才用 FastRawImage。**
 
 > FastGUI 1.3.0 是当前正式 UPM 版本。README 的 Benchmark 使用正式 Player 实测数据；`Samples~` 中保留必要的回归日志标识，以便后续自动监听和历史性能对比。
 
@@ -35,41 +57,6 @@ UPM 包名：`com.zhourui.fastgui`
 - **滚动、批量显隐等 FastGUI 专门优化路径可以达到几十倍差距。**
 - **GPU Frame Time：FastGUI 当前约快 1.47～1.61 倍。**
 - FastGUI 的主要剩余创建成本已经更多来自 Unity 自身的 `GameObject / RectTransform / Component / Instantiate`，而不是 FastGUI 的 Mesh 更新系统。
-
-## 依赖
-
-FastGUI 依赖：
-
-- EasyECS 1.4.0
-- Unity Burst
-- TextMeshPro
-
-其中 EasyECS 与 FastGUI 一样位于 MyFramework 仓库的独立 UPM Package 中。
-
-Unity Package Manager 不支持 `package.json` 中直接声明“包到包 Git 路径依赖”，因此通过 Git URL 安装时请先安装 EasyECS，再安装 FastGUI。
-
-## Git URL 安装
-
-打开：
-
-```text
-Window
-→ Package Manager
-→ +
-→ Add package from git URL...
-```
-
-先安装 EasyECS：
-
-```text
-https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.easyecs
-```
-
-再安装 FastGUI：
-
-```text
-https://github.com/ZHOURUIH/FastGUI.git?path=/Packages/com.zhourui.fastgui
-```
 
 ### 测试环境
 
@@ -466,8 +453,8 @@ FastCanvas
 在子节点上根据需要添加：
 
 ```text
-FastRawImage
 FastImage
+FastRawImage
 FastText
 FastInputField
 FastRectMask2D
@@ -478,8 +465,9 @@ FastMask
 
 ```text
 UIRoot [RectTransform + FastCanvas]
-├── Background [FastRawImage]
+├── Panel      [FastImage]
 ├── Icon       [FastImage]
+├── Preview    [FastRawImage]   // 仅在需要直接 Texture 时使用
 └── Count      [FastText]
 ```
 
@@ -521,8 +509,9 @@ Hierarchy：
 
 ```text
 UIRoot [RectTransform + FastCanvas]
-├── Background [FastRawImage]
+├── Panel      [FastImage]
 ├── Icon       [FastImage]
+├── Preview    [FastRawImage]   // 仅在需要直接 Texture 时使用
 └── Count      [FastText]
 ```
 
@@ -531,14 +520,14 @@ UIRoot [RectTransform + FastCanvas]
 ```csharp
 public class InventoryItemView : MonoBehaviour
 {
-	public FastRawImage mBackground;
+	public FastImage mIcon;
 	public FastText mCount;
-	public void refresh(Texture texture, int count, Vector3 position, bool visible)
+	public void refresh(Sprite sprite, int count, Vector3 position, bool visible)
 	{
-		mBackground.setTexture(texture);
-		mBackground.setColor(Color.white);
-		mBackground.setLocalPosition(position);
-		mBackground.setVisible(visible);
+		mIcon.setSprite(sprite);
+		mIcon.setColor(Color.white);
+		mIcon.setLocalPosition(position);
+		mIcon.setVisible(visible);
 		mCount.setText(count);
 	}
 }
@@ -556,7 +545,6 @@ Packages/com.zhourui.fastgui
 │   ├── FastGUI.Runtime.asmdef
 │   ├── FastCanvas.cs
 │   ├── FastUIRenderElement.cs
-│   ├── FastUIGraphicElement.cs
 │   ├── FastRawImage.cs
 │   ├── FastImage.cs
 │   ├── FastText.cs
@@ -600,22 +588,45 @@ FastGUI
 导入后执行：
 
 ```text
-FastUI
-→ 初始化环境
+FastGUI
+→ Benchmark
+→ 初始化测试环境
 ```
 
-Sample 会生成独立测试目录和场景。
+Sample 会自动生成测试图集、Sprite、FastGUI/UGUI Item Prefab 和 Benchmark Scene。用户不需要额外准备图片资源。
 
-Sample 中部分 Benchmark 输出标识会继续保留历史测试 ID。只有仍用于日志监听、自动解析或历史回归对比的标识才保留；普通源码注释和已经失去用途的开发版本残留不会保留。
-
-完整的 **FastGUI vs UGUI Real-World Inventory Benchmark** 位于仓库测试工程的：
+真实背包对比按常规 UI 用法生成：
 
 ```text
-Assets/FastGUIComparison
-Assets/FastGUIBenchmark
+小图标 / 背景 / 品质框 / 状态图标 / 选中框
+→ FastImage / UGUI Image
+→ Sprite
+→ 全部来自同一张自动生成的 Atlas Texture
+
+数量 / 等级
+→ FastText / TextMeshProUGUI
 ```
 
-它不直接塞进 UPM Sample，避免正式 Package 导入时携带大批 UGUI 对比资源、字体和生成场景。
+背包 Item Prefab 中不会使用 `FastRawImage / RawImage`。`RawImage` 只保留在大 Texture、RenderTexture、UV/Texture 修改等独立专项回归里。
+
+初始化后可直接检查：
+
+```text
+Assets/FastUITestGenerated/Inventory/Atlas/FastGUIInventoryAtlas.png
+Assets/FastUITestGenerated/Inventory/Prefabs/FastGUIInventoryItem.prefab
+Assets/FastUITestGenerated/Inventory/Prefabs/UGUIInventoryItem.prefab
+Assets/FastUITestGenerated/Inventory/Prefabs/FastGUIInventoryUsageExample.prefab
+```
+
+真实背包结果使用稳定日志标签：
+
+```text
+[InventorySprite Shape]
+[InventorySprite Compare]
+[InventorySprite Summary]
+```
+
+其中 `InventorySprite Shape` 会验证 `FastRawImage=0`、`UGUIRawImage=0`、`NormalSpriteUsage=True` 和 `SameAtlasTexture=True`，确保拿来比较的数据确实来自正常 Sprite 用法。
 
 ---
 

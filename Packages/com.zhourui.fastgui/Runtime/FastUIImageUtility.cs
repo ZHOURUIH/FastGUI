@@ -8,6 +8,7 @@ using UnityEngine.Sprites;
 public static class FastUIImageUtility
 {
 	private const float EPSILON = 0.0001f;
+	private const float DEFAULT_REFERENCE_PIXELS_PER_UNIT = 100.0f;
 	private const int MAX_TILED_AXIS_COUNT = 256;
 	private const int MAX_TILED_QUAD_COUNT = 4096;
 	// Radial最多只需要起点、终点和4个矩形角点。固定Scratch数组避免为这几个临时点引入List或ECS结构变化。
@@ -47,8 +48,8 @@ public static class FastUIImageUtility
 		{
 			return Vector2.zero;
 		}
-		float pixelsPerUnit = getPixelsPerUnit(sprite, pixelsPerUnitMultiplier);
-		return sprite.rect.size / pixelsPerUnit;
+		// 与UGUI Image.SetNativeSize一致：NativeSize使用Sprite本身的PPU，不受Sliced/Tiled的PixelsPerUnitMultiplier影响。
+		return sprite.rect.size / getBasePixelsPerUnit(sprite);
 	}
 	public static int clampFillOrigin(FastUIImageFillMethod method, int origin)
 	{
@@ -505,7 +506,13 @@ public static class FastUIImageUtility
 	private static float getPixelsPerUnit(Sprite sprite, float pixelsPerUnitMultiplier)
 	{
 		float multiplier = Mathf.Max(pixelsPerUnitMultiplier, 0.01f);
-		return Mathf.Max(sprite.pixelsPerUnit / multiplier, EPSILON);
+		// FastCanvas使用与UGUI默认Canvas一致的100 referencePixelsPerUnit语义。
+		// 普通PPU=100的Sprite因此是1 UI单位/像素；Multiplier越大，Border和Tile在UI空间越小，与UGUI Image一致。
+		return Mathf.Max(getBasePixelsPerUnit(sprite) * multiplier, EPSILON);
+	}
+	private static float getBasePixelsPerUnit(Sprite sprite)
+	{
+		return Mathf.Max(sprite.pixelsPerUnit / DEFAULT_REFERENCE_PIXELS_PER_UNIT, EPSILON);
 	}
 	private static void tileRect(
 		FastUIGeometryBuilder builder,

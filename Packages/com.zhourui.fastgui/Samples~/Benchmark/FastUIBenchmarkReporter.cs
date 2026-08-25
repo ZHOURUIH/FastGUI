@@ -14,7 +14,10 @@ public sealed class FastUIBenchmarkReporter
 	private readonly TMP_FontAsset mTextBenchmarkFont;
 	private readonly bool mCachedPositionFastAPIValidation;
 	private readonly bool mCachedPositionExternalNotifyValidation;
-	public FastUIBenchmarkReporter(FastUIBenchmarkResult[] results, FastCanvas canvas, RectTransform window, string cppCompilerConfigurationTag, TMP_FontAsset textBenchmarkFont, bool cachedPositionFastAPIValidation, bool cachedPositionExternalNotifyValidation)
+	private readonly FastUIInventoryBenchmarkAtlas mInventoryAtlas;
+	private readonly GameObject mFastInventoryItemPrefab;
+	private readonly GameObject mUGUIInventoryItemPrefab;
+	public FastUIBenchmarkReporter(FastUIBenchmarkResult[] results, FastCanvas canvas, RectTransform window, string cppCompilerConfigurationTag, TMP_FontAsset textBenchmarkFont, bool cachedPositionFastAPIValidation, bool cachedPositionExternalNotifyValidation, FastUIInventoryBenchmarkAtlas inventoryAtlas, GameObject fastInventoryItemPrefab, GameObject uguiInventoryItemPrefab)
 	{
 		mResults = results;
 		mCanvas = canvas;
@@ -23,6 +26,9 @@ public sealed class FastUIBenchmarkReporter
 		mTextBenchmarkFont = textBenchmarkFont;
 		mCachedPositionFastAPIValidation = cachedPositionFastAPIValidation;
 		mCachedPositionExternalNotifyValidation = cachedPositionExternalNotifyValidation;
+		mInventoryAtlas = inventoryAtlas;
+		mFastInventoryItemPrefab = fastInventoryItemPrefab;
+		mUGUIInventoryItemPrefab = uguiInventoryItemPrefab;
 	}
 	// 汇总全部Case并生成最终文本，同时记录运行环境和当前生产路径配置。
 	public void writeReport()
@@ -39,7 +45,7 @@ public sealed class FastUIBenchmarkReporter
 			" | Unsafe:" + renderer.isPositionUnsafeBackend());
 		builder.AppendLine("WindowRenderBoundary:" + (mCanvas != null && mCanvas.transform == mWindow) + " | WindowCanvasElements:" +
 			(mCanvas != null ? mCanvas.getRenderElementCount() : 0));
-		builder.AppendLine("Scope:FastUIStandalone | RawImage/Image/FastClip/FastText/FastInputField/InputAdapter/MultiAtlasFallback/FastMask/EasyECSBurst/CanvasHierarchySuspend/FastClipZeroRoot/StaticStructuralIndexPatch:Enabled | Current:Production");
+		builder.AppendLine("Scope:FastUIStandalone+InventorySpriteUsage | RawImage/Image/FastClip/FastText/FastInputField/InputAdapter/MultiAtlasFallback/FastMask/EasyECSBurst/CanvasHierarchySuspend/FastClipZeroRoot/StaticStructuralIndexPatch:Enabled | Current:Production");
 		builder.AppendLine("FastText:TMP_FontAsset+GeneratedMaterial | MultiAtlas:RunElements | Fallback:FontAssetTable | Renderer:FastUI | TextMeshProUGUI:Unused");
 		builder.AppendLine("FastInputField:FastText(TMP)+FastClip(Stencil) | Caret/Selection:FastUIGeometry | Input:RegisteredAdapterOrDefaultRect | TMP_InputFieldComponent:Unused");
 		builder.AppendLine("FastMask/FastClip:StencilBits+SubtreePop | FastClipGeometry:Writer+PopOnly | DescendantGeometry:Unchanged | DefaultMaskShader:UGUI Canvas Default | NestedDepthMax:8");
@@ -226,6 +232,9 @@ public sealed class FastUIBenchmarkReporter
 		builder.Append(FastUIMaskBenchmark.run(mCanvas));
 		builder.Append(FastUIECSContainerCleanupBenchmark.run());
 		builder.Append(FastUIBurstPositionBenchmark.run());
+		builder.Append(FastUIInventorySpriteBenchmark.run(mFastInventoryItemPrefab, mUGUIInventoryItemPrefab, mInventoryAtlas, mCanvas != null ? mCanvas.getDefaultMaterial() : null));
+		builder.Append(FastUIWeaknessComparisonBenchmark.run(mCanvas, mTextBenchmarkFont));
+		builder.Append(FastUIImageComparisonBenchmark.run(mCanvas));
 		builder.Append("========================================================================================");
 		string resultText = builder.ToString();
 		Debug.Log(resultText);

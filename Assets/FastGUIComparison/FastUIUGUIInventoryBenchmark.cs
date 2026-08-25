@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 using TMPro;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 using Debug = UnityEngine.Debug;
 
@@ -19,6 +21,8 @@ using Debug = UnityEngine.Debug;
 [DefaultExecutionOrder(32500)]
 public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 {
+	private const int EXTENDED_BENCHMARK_FAST_SORTING_ORDER = 30000;
+	private const int EXTENDED_BENCHMARK_UGUI_SORTING_ORDER = 30001;
 	// V91正式Benchmark固定使用Extreme负荷，不读取Scene/Prefab里遗留的序列化旧值。
 	// 这样300/60/100之类的历史Inspector值不会再次让高负荷测试静默失效。
 	protected const int V125_ITEM_COUNT = 2400;
@@ -29,6 +33,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected const int V125_SCATTER_STRIDE = 29;
 	protected const string V125_BENCHMARK_LOG_FILE = "FastGUI_Benchmark.txt";
 	protected const int V125_STRESS_MUTATION_PASSES = 2;
+	protected const float BENCHMARK_COMPARISON_MARGIN_X = 16.0f;
+	protected const float BENCHMARK_COMPARISON_MARGIN_Y = 16.0f;
 	public bool mRunLargePrefabLoadBenchmark = true;
 	public enum InventoryCase
 	{
@@ -36,7 +42,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		VisiblePageRefresh,
 		FullInventoryRebind,
 		QuantityTextRefresh,
-		IconTextureRefresh,
+		IconSpriteRefresh,
 		ContentScroll,
 		SelectionDetailRefresh,
 		FilterToggle,
@@ -47,7 +53,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		ItemRootPositionRefresh,
 		IconSizeRefresh,
 		QualityColorRefresh,
-		IconUVRefresh,
+		ScatteredIconSpriteRefresh,
 		LeafVisibilityRefresh,
 		TextColorRefresh,
 		TextFontSizeRefresh,
@@ -80,24 +86,24 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		public RectTransform mRoot;
 		public FastUIVisibility mVisibility;
-		public FastRawImage mBackground;
-		public FastRawImage mIcon;
-		public FastRawImage mQualityFrame;
-		public FastRawImage mBindIcon;
-		public FastRawImage mLockIcon;
-		public FastRawImage mSelected;
+		public FastImage mBackground;
+		public FastImage mIcon;
+		public FastImage mQualityFrame;
+		public FastImage mBindIcon;
+		public FastImage mLockIcon;
+		public FastImage mSelected;
 		public FastText mCountText;
 		public FastText mLevelText;
 	}
 	protected class UGUIItemView
 	{
 		public RectTransform mRoot;
-		public RawImage mBackground;
-		public RawImage mIcon;
-		public RawImage mQualityFrame;
-		public RawImage mBindIcon;
-		public RawImage mLockIcon;
-		public RawImage mSelected;
+		public Image mBackground;
+		public Image mIcon;
+		public Image mQualityFrame;
+		public Image mBindIcon;
+		public Image mLockIcon;
+		public Image mSelected;
 		public TextMeshProUGUI mCountText;
 		public TextMeshProUGUI mLevelText;
 	}
@@ -356,6 +362,11 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public FastVertexStreamSampleResult mFastPositionStream;
 		public FastVertexStreamSampleResult mFastColorStream;
 		public FastVertexStreamSampleResult mFastUVStream;
+		public double mFastUV0OnlyDirtyElements;
+		public double mFastUV2DirtyRanges;
+		public double mFastUV2MergedRangeReuseCount;
+		public double mFastUV2UploadCalls;
+		public double mFastUploadedUV2Vertices;
 		public double mFastRebuiltVertices;
 		public double mFastPositionDirtyRangeEmit;
 		public double mFastRenderOriginShifts;
@@ -404,7 +415,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		InventoryCase.VisiblePageRefresh,
 		InventoryCase.FullInventoryRebind,
 		InventoryCase.QuantityTextRefresh,
-		InventoryCase.IconTextureRefresh,
+		InventoryCase.IconSpriteRefresh,
 		InventoryCase.ContentScroll,
 		InventoryCase.SelectionDetailRefresh,
 		InventoryCase.FilterToggle,
@@ -415,7 +426,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		InventoryCase.ItemRootPositionRefresh,
 		InventoryCase.IconSizeRefresh,
 		InventoryCase.QualityColorRefresh,
-		InventoryCase.IconUVRefresh,
+		InventoryCase.ScatteredIconSpriteRefresh,
 		InventoryCase.LeafVisibilityRefresh,
 		InventoryCase.TextColorRefresh,
 		InventoryCase.TextFontSizeRefresh,
@@ -444,6 +455,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	public Texture mTextureB;
 	public Material mImageMaterial;
 	public TMP_FontAsset mFont;
+	public FastUIInventoryBenchmarkAtlas mInventoryAtlas;
 	public int mItemCount = 1000;
 	public int mColumnCount = 10;
 	public int mVisibleRefreshCount = 200;
@@ -463,6 +475,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	public bool mAutoBenchmark = true;
 	public bool mFastEnableSOA = true;
 	public bool mFastEnableSuggestedSOA = true;
+	public bool mFastEnableAdjacentSOAMerge = true;
 	public bool mRunSparseSOAValidation = true;
 	public bool mRunSparseSOANegativeValidation = true;
 	public bool mRunNestedSOAValidation = true;
@@ -477,9 +490,16 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	public int mRenderWarmupFrames = 30;
 	public int mRenderSampleFrames = 120;
 	public int mGPUPrimeFrames = 8;
+	public bool mRunGPUWarmStateRepeatValidation = true;
+	// 历史V128/V130/V133-V137一次性诊断已移除；正式Benchmark、当前GPU复测与Compact回归继续保留。
 	public string mCppCompilerConfigurationTag = "Master";
+	protected float mComparisonDisplayScale = 1.0f;
+	protected float mComparisonWindowOffsetX;
 	protected GameObject mFastRoot;
 	protected FastCanvas mFastCanvas;
+	protected Camera mBenchmarkCamera;
+	protected RectTransform mFastWindowRect;
+	protected FastImage mFastWindowBackground;
 	protected RectTransform mFastContent;
 	protected FastSOARenderGroup mFastSOAGroup;
 	protected FastSOARenderGroup mFastCurrencySOAGroup;
@@ -509,15 +529,16 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected bool mNestedSOAValidationComplete;
 	protected bool mNestedSOAValidationValid = true;
 	protected FastItemView[] mFastItems;
-	protected FastRawImage mFastDetailIcon;
+	protected FastImage mFastDetailIcon;
 	protected FastText mFastDetailName;
 	protected FastText mFastDetailDescription;
 	protected GameObject mUGUIRoot;
+	protected RectTransform mUGUIWindowRect;
 	protected Canvas mUGUICanvas;
 	protected RectTransform mUGUIViewportRect;
 	protected RectTransform mUGUIContent;
 	protected UGUIItemView[] mUGUIItems;
-	protected RawImage mUGUIDetailIcon;
+	protected Image mUGUIDetailIcon;
 	protected TextMeshProUGUI mUGUIDetailName;
 	protected TextMeshProUGUI mUGUIDetailDescription;
 	protected string[] mNumberStrings;
@@ -541,7 +562,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected int mFastTextCount;
 	protected int mFastHierarchyDepth;
 	protected int mUGUIRectCount;
+	protected int mFastImageCount;
+	protected int mFastRawImageCount;
 	protected int mUGUIGraphicCount;
+	protected int mUGUIImageCount;
 	protected int mUGUIRawImageCount;
 	protected int mUGUITextCount;
 	protected int mUGUICanvasRendererCount;
@@ -606,30 +630,35 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		mBenchmarkAnalysisLog.Clear();
 		mBenchmarkAnalysisLogFlushed = false;
-		string rootPath = Application.persistentDataPath;
-		try
-		{
-			if (!Application.isEditor && !string.IsNullOrEmpty(Application.dataPath))
-			{
-				DirectoryInfo dataDirectory = Directory.GetParent(Application.dataPath);
-				if (dataDirectory != null)
-				{
-					rootPath = dataDirectory.FullName;
-				}
-			}
-			else if (Application.isEditor)
-			{
-				rootPath = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-			}
-		}
-		catch
-		{
-			rootPath = Application.persistentDataPath;
-		}
+		string rootPath = getBenchmarkAnalysisLogRootPath();
 		mBenchmarkAnalysisLogPath = Path.Combine(rootPath, V125_BENCHMARK_LOG_FILE);
 		appendBenchmarkAnalysisLine("================ FastGUI Benchmark Analysis Log V125 =================");
 		appendBenchmarkAnalysisLine("LogPath=" + mBenchmarkAnalysisLogPath);
 		appendBenchmarkAnalysisLine("StackTrace=DisabledForThisFile");
+	}
+	protected string getBenchmarkAnalysisLogRootPath()
+	{
+		string persistentPath = Application.persistentDataPath;
+		try
+		{
+			if (Application.isEditor)
+			{
+				return Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
+			}
+			RuntimePlatform platform = Application.platform;
+			if (platform == RuntimePlatform.WindowsPlayer || platform == RuntimePlatform.LinuxPlayer || platform == RuntimePlatform.OSXPlayer)
+			{
+				DirectoryInfo dataDirectory = Directory.GetParent(Application.dataPath);
+				if (dataDirectory != null)
+				{
+					return dataDirectory.FullName;
+				}
+			}
+		}
+		catch
+		{
+		}
+		return persistentPath;
 	}
 	protected void benchmarkLog(object message)
 	{
@@ -689,11 +718,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		if (line.StartsWith("[FastUI CPU Stage Breakdown]") || line.StartsWith("[FastUI CPU Stage Detail]") ||
 			line.StartsWith("[FastUI vs UGUI Render V2]") || line.StartsWith("[FastUI vs UGUI EndToEnd V1]") ||
 			line.StartsWith("[FastUI Vertex Upload Decision]") || line.StartsWith("[FastUI Render Diagnosis]") ||
-			line.StartsWith("[UGUI Render Diagnosis]") || line.StartsWith("[V125 Final Text Restore]"))
+			line.StartsWith("[FastUI Batch Diagnosis]") || line.StartsWith("[FastUI Batch Run Diagnosis]") ||
+			line.StartsWith("[UGUI Render Diagnosis]") || line.StartsWith("[V125 Final Text Restore]") ||
+			line.StartsWith("[Extended Benchmark Display]") || line.StartsWith("[Benchmark Complete Display]") ||
+			line.StartsWith("[Benchmark Overlay Text]"))
 		{
 			return true;
 		}
-		if (line.StartsWith("[V125 OneFrame") || line.StartsWith("[V125 Create Breakdown]") ||
+		if (line.StartsWith("[V125 OneFrame") || line.StartsWith("[V125 Create Breakdown]") || line.StartsWith("[V131 Visual") || line.StartsWith("[V132 Vertex") ||
 			line.StartsWith("[V125 Init Render Validation]") || line.StartsWith("[V125 Batch Slot Validation]") || line.StartsWith("[V125 Prefab") ||
 			line.StartsWith("[V125 CPU Checkpoint]") || line.StartsWith("[V125 Benchmark Abort]") ||
 			line.StartsWith("[FastUI Render Checkpoint]"))
@@ -719,6 +751,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		if (line.StartsWith("[FastUIText") || line.StartsWith("[FastText") || line.StartsWith("[V125 Storage") || line.StartsWith("[V125 CanvasLookup") ||
 			line.StartsWith("[V125 CreationLifecycle") || line.StartsWith("[V125 ItemClone") || line.StartsWith("[V125 InstantiateAnatomy"))
+		{
+			return true;
+		}
+		if (line.StartsWith("================ FastGUI vs UGUI Usage Coverage & Weakness Probe") ||
+			line.StartsWith("================ FastImage vs UGUI Image Sprite Benchmark") ||
+			line.StartsWith("[Weakness Probe") || line.StartsWith("[Weakness Compare]") || line.StartsWith("[Weakness Summary]") ||
+			line.StartsWith("[Index Boundary") || line.StartsWith("[SpriteImage Setup]") || line.StartsWith("[SpriteImage FastPath Assert]") ||
+			line.StartsWith("[SpriteImage Compare]") || line.StartsWith("[SpriteImage Summary]"))
 		{
 			return true;
 		}
@@ -770,6 +810,11 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		Application.targetFrameRate = -1;
 		initializeBenchmarkAnalysisLog();
 		applyV125HeavyRuntimeProfile();
+		if (!configureBenchmarkCameraForVisualParity())
+		{
+			abortBenchmark("V131视觉一致性初始化失败：Benchmark需要一个启用的正交MainCamera。");
+			yield break;
+		}
 		mInitializationComplete = false;
 		mInitializationStartTime = Time.realtimeSinceStartup;
 		reportInitializationProgress("Begin", 0, mItemCount, true);
@@ -780,9 +825,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mStressRefreshCount = Mathf.Clamp(mStressRefreshCount, 1, mItemCount);
 		mScatterRefreshCount = Mathf.Clamp(mScatterRefreshCount, 1, mItemCount);
 		mScatterStride = Mathf.Max(mScatterStride, 1);
-		if (mTextureA == null || mFont == null)
+		if (mTextureA == null || mFont == null || !isInventoryAtlasValid())
 		{
-			abortBenchmark("必须设置TextureA和TMP_FontAsset.");
+			abortBenchmark("必须设置RawImage专项Texture、TMP_FontAsset和正常背包Sprite Atlas。请重新执行Tools/FastGUI Benchmark/Generate Inventory Benchmark。");
 			yield break;
 		}
 		if (TMP_Settings.instance == null)
@@ -916,8 +961,18 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mFastCanvas.flushFrameNow();
 		Canvas.ForceUpdateCanvases();
 		yield return null;
+		if (!validateBenchmarkVisualLayout())
+		{
+			abortBenchmark("V131视觉布局验证失败：FastGUI与UGUI没有形成等尺寸、左右镜像的可视窗口，停止性能测试。");
+			yield break;
+		}
+		if (!validateFastVertexCoordinateSpace())
+		{
+			abortBenchmark("V132顶点坐标验证失败：RectTransform与FastGUI Position Stream不一致，停止性能测试。请根据[V132 Vertex]日志定位坐标空间问题。");
+			yield break;
+		}
 		logEnvironment();
-		if (!validateFastClipStencil() || !validateBenchmarkEnvironment())
+		if (!validateNormalSpriteUsage() || !validateFastClipStencil() || !validateBenchmarkEnvironment())
 		{
 			abortBenchmark("初始化环境或FastClipStencil验证失败.");
 			yield break;
@@ -1480,7 +1535,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		{
 			yield break;
 		}
-		yield return runRenderCase(mBatchRefreshCount + "图标Texture变化", InventoryCase.IconTextureRefresh);
+		yield return runRenderCase(mBatchRefreshCount + "图标同图集Sprite变化", InventoryCase.IconSpriteRefresh);
 		if (mBenchmarkAborted)
 		{
 			yield break;
@@ -1519,6 +1574,32 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		if (mBenchmarkAborted)
 		{
 			yield break;
+		}
+		// 正式Render V2 Case保持原采样参数不动；只在重负荷Case刚结束时追加一个短Warm-State诊断。
+		// 这样可比较开头Cold/Idle状态与刚经历重负荷后的GPU时间，不破坏历史Benchmark连续性。
+		if (mRunGPUWarmStateRepeatValidation)
+		{
+			int oldWarmupFrames = mRenderWarmupFrames;
+			int oldSampleFrames = mRenderSampleFrames;
+			int oldGPUPrimeFrames = mGPUPrimeFrames;
+			mRenderWarmupFrames = 2;
+			mRenderSampleFrames = 30;
+			mGPUPrimeFrames = 4;
+			benchmarkLog("================ GPU Warm-State Repeat Validation =================\n" +
+				"Scope:DiagnosticOnly | WarmupFrames:" + mRenderWarmupFrames + " | SampleFrames:" + mRenderSampleFrames + " | GPUPrimeFrames:" + mGPUPrimeFrames);
+			yield return runRenderCase("GPU复测/静态背包", null);
+			if (!mBenchmarkAborted)
+			{
+				yield return runRenderCase("GPU复测/" + mBatchRefreshCount + "图标同图集Sprite变化", InventoryCase.IconSpriteRefresh);
+			}
+			mRenderWarmupFrames = oldWarmupFrames;
+			mRenderSampleFrames = oldSampleFrames;
+			mGPUPrimeFrames = oldGPUPrimeFrames;
+			if (mBenchmarkAborted)
+			{
+				yield break;
+			}
+			benchmarkLog("================ GPU Warm-State Repeat Validation Complete =================");
 		}
 		yield return runRenderCase(mBatchRefreshCount + "图标Material变化", InventoryCase.IconMaterialRefresh);
 		if (mBenchmarkAborted)
@@ -1629,9 +1710,34 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		yield return FastUIItemCloneBenchmark.run(benchmarkLog, transform, mTextureA, mTextureB, mFont, mImageMaterial);
 		FastUICanvasLookupBenchmark.run(benchmarkLog, mFastCanvas);
 		FastUITextStorageLayoutBenchmark.run(benchmarkLog, mFont);
+		int oldFastSortingOrder = mFastCanvas.getSortingOrder();
+		int oldUGUISortingOrder = mUGUICanvas != null ? mUGUICanvas.sortingOrder : 0;
+		resetBothToBaseline();
+		mFastCanvas.flushFrameNow();
+		Canvas.ForceUpdateCanvases();
+		mFastCanvas.setSortingOrder(EXTENDED_BENCHMARK_FAST_SORTING_ORDER);
+		if (mUGUICanvas != null) mUGUICanvas.sortingOrder = EXTENDED_BENCHMARK_UGUI_SORTING_ORDER;
+		benchmarkLog("[Extended Benchmark Display] InventoryVisible=True | ProbeSorting=BehindInventory | ResponsiveIndexBoundary=True");
+		try
+		{
+			benchmarkLog(FastUIImageComparisonBenchmark.run(mFastCanvas, getInventoryIconSprite(0), getInventoryIconSprite(1)));
+			// Sprite/Image专项会销毁临时Canvas和Sprite，先让Unity完成延迟销毁，再进入更大规模的Weakness Probe。
+			yield return new WaitForEndOfFrame();
+			yield return null;
+			yield return StartCoroutine(FastUIWeaknessComparisonBenchmark.runCoroutine(mFastCanvas, mFont, benchmarkLog));
+		}
+		finally
+		{
+			mFastCanvas.setSortingOrder(oldFastSortingOrder);
+			if (mUGUICanvas != null) mUGUICanvas.sortingOrder = oldUGUISortingOrder;
+			resetBothToBaseline();
+			mFastCanvas.flushFrameNow();
+			Canvas.ForceUpdateCanvases();
+		}
 		benchmarkLog("================ FASTGUI BENCHMARK ALL TESTS COMPLETE =================");
-		flushBenchmarkAnalysisLog();
+		benchmarkLog("[Benchmark Complete Display] Mode=CompactOverlay | InventoryVisible=True | FullScreenBlack=False");
 		createBenchmarkCompleteScreen();
+		flushBenchmarkAnalysisLog();
 	}
 	protected void abortBenchmark(string reason)
 	{
@@ -1645,8 +1751,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		stopRenderRecorders();
 		benchmarkLogError("[V125 Benchmark Abort] Reason=" + reason);
 		appendBenchmarkAnalysisLine("================ FASTGUI BENCHMARK ABORTED =================");
-		flushBenchmarkAnalysisLog();
 		createBenchmarkAbortScreen(reason);
+		flushBenchmarkAnalysisLog();
 	}
 	protected void createBenchmarkAbortScreen(string reason)
 	{
@@ -1677,16 +1783,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		textRect.offsetMin = new Vector2(80.0f, 80.0f);
 		textRect.offsetMax = new Vector2(-80.0f, -80.0f);
 		TextMeshProUGUI abortText = textObject.GetComponent<TextMeshProUGUI>();
-		TMP_FontAsset font = mFont != null ? mFont : TMP_Settings.defaultFontAsset;
-		if (font != null)
-		{
-			abortText.font = font;
-		}
 		abortText.fontSize = Mathf.Max(mBenchmarkCompleteFontSize * 0.72f, 32.0f);
 		abortText.alignment = TextAlignmentOptions.Center;
 		abortText.color = Color.white;
 		abortText.raycastTarget = false;
-		abortText.text = "BENCHMARK ABORTED\n\n测试已终止\n" + reason + "\n\n可以关闭程序";
+		string chineseAbort = "BENCHMARK ABORTED\n\n测试已终止\n" + reason + "\n\n可以关闭程序";
+		string englishAbort = "BENCHMARK ABORTED\n\nBenchmark stopped.\nSee FastGUI_Benchmark.txt for details.\n\nYou can close this window.";
+		applyBenchmarkOverlayText(abortText, chineseAbort, englishAbort, "Abort");
 	}
 	protected void createBenchmarkCompleteScreen()
 	{
@@ -1694,37 +1797,88 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		{
 			return;
 		}
+		// 完成提示不能再覆盖整屏。Benchmark结束后保持正式Inventory可见，只在屏幕中央显示一个紧凑提示面板。
+		// 即使TMP字体资源异常，最坏也只是面板没有文字，不会再出现“整屏黑色+一个小点”的误导画面。
 		mBenchmarkCompleteRoot = new GameObject("BenchmarkCompleteScreen", typeof(RectTransform), typeof(Canvas));
 		mBenchmarkCompleteRoot.hideFlags = HideFlags.DontSave;
 		Canvas canvas = mBenchmarkCompleteRoot.GetComponent<Canvas>();
 		canvas.renderMode = RenderMode.ScreenSpaceOverlay;
 		canvas.sortingOrder = 32767;
-
-		GameObject backgroundObject = new GameObject("Background", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-		RectTransform backgroundRect = backgroundObject.GetComponent<RectTransform>();
-		backgroundRect.SetParent(mBenchmarkCompleteRoot.transform, false);
-		backgroundRect.anchorMin = Vector2.zero;
-		backgroundRect.anchorMax = Vector2.one;
-		backgroundRect.offsetMin = Vector2.zero;
-		backgroundRect.offsetMax = Vector2.zero;
-		Image background = backgroundObject.GetComponent<Image>();
-		background.color = new Color(0.0f, 0.0f, 0.0f, 0.88f);
-		background.raycastTarget = false;
-
+		GameObject panelObject = new GameObject("Panel", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+		RectTransform panelRect = panelObject.GetComponent<RectTransform>();
+		panelRect.SetParent(mBenchmarkCompleteRoot.transform, false);
+		panelRect.anchorMin = new Vector2(0.5f, 0.5f);
+		panelRect.anchorMax = new Vector2(0.5f, 0.5f);
+		panelRect.pivot = new Vector2(0.5f, 0.5f);
+		panelRect.anchoredPosition = Vector2.zero;
+		panelRect.sizeDelta = new Vector2(760.0f, 210.0f);
+		Image panel = panelObject.GetComponent<Image>();
+		panel.color = new Color(0.0f, 0.0f, 0.0f, 0.82f);
+		panel.raycastTarget = false;
 		GameObject textObject = new GameObject("CompleteText", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
 		RectTransform textRect = textObject.GetComponent<RectTransform>();
-		textRect.SetParent(mBenchmarkCompleteRoot.transform, false);
+		textRect.SetParent(panelRect, false);
 		textRect.anchorMin = Vector2.zero;
 		textRect.anchorMax = Vector2.one;
-		textRect.offsetMin = Vector2.zero;
-		textRect.offsetMax = Vector2.zero;
+		textRect.offsetMin = new Vector2(24.0f, 18.0f);
+		textRect.offsetMax = new Vector2(-24.0f, -18.0f);
 		TextMeshProUGUI completeText = textObject.GetComponent<TextMeshProUGUI>();
-		completeText.font = mFont;
-		completeText.fontSize = mBenchmarkCompleteFontSize;
+		completeText.fontSize = Mathf.Clamp(mBenchmarkCompleteFontSize * 0.62f, 28.0f, 48.0f);
+		completeText.enableAutoSizing = true;
+		completeText.fontSizeMin = 24.0f;
+		completeText.fontSizeMax = Mathf.Clamp(mBenchmarkCompleteFontSize * 0.62f, 28.0f, 48.0f);
 		completeText.alignment = TextAlignmentOptions.Center;
 		completeText.color = Color.white;
 		completeText.raycastTarget = false;
-		completeText.text = "BENCHMARK COMPLETE\n\n测试已全部完成\n可以关闭程序";
+		applyBenchmarkOverlayText(completeText, "BENCHMARK COMPLETE\n测试已全部完成\n可以关闭程序",
+			"BENCHMARK COMPLETE\nAll tests completed successfully.\nYou can close this window.", "Complete");
+	}
+	protected void applyBenchmarkOverlayText(TextMeshProUGUI text, string chineseText, string englishText, string screenName)
+	{
+		TMP_FontAsset selectedFont = null;
+		bool chineseSupported = false;
+		TMP_FontAsset defaultFont = TMP_Settings.defaultFontAsset;
+		if (mFont != null && canRenderTMPText(mFont, chineseText))
+		{
+			selectedFont = mFont;
+			chineseSupported = true;
+		}
+		else if (defaultFont != null && defaultFont != mFont && canRenderTMPText(defaultFont, chineseText))
+		{
+			selectedFont = defaultFont;
+			chineseSupported = true;
+		}
+		else
+		{
+			selectedFont = defaultFont != null ? defaultFont : mFont;
+		}
+		if (selectedFont != null)
+		{
+			text.font = selectedFont;
+		}
+		text.text = chineseSupported ? chineseText : englishText;
+		benchmarkLog("[Benchmark Overlay Text] Screen=" + screenName + " | Font=" + (selectedFont != null ? selectedFont.name : "null") +
+			" | ChineseGlyphs=" + chineseSupported + " | TextMode=" + (chineseSupported ? "Chinese" : "EnglishFallback"));
+	}
+	protected bool canRenderTMPText(TMP_FontAsset font, string text)
+	{
+		if (font == null || string.IsNullOrEmpty(text))
+		{
+			return false;
+		}
+		for (int i = 0; i < text.Length; ++i)
+		{
+			char character = text[i];
+			if (char.IsWhiteSpace(character) || character < 128)
+			{
+				continue;
+			}
+			if (!font.HasCharacter(character))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 	protected bool validateFinalTMPVertexData(FastUIMeshRenderer renderer, FastText text)
 	{
@@ -1758,6 +1912,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		yield return new WaitForEndOfFrame();
 		yield return null;
 		int compactIndexCount = renderer.getCurrentIndexCount();
+		int compactLiveGeometryIndexCount = renderer.getLiveGeometryIndexCount();
+		int compactGPUCapacity = renderer.getGPUIndexCapacity();
+		bool compactCapacityValid = compactGPUCapacity >= compactIndexCount && compactGPUCapacity >= compactLiveGeometryIndexCount;
+		benchmarkLog("[V144 Compact GPU Capacity] CurrentCompactIndices:" + compactIndexCount +
+			" | LiveGeometryIndices:" + compactLiveGeometryIndexCount + " | GPUCapacity:" + compactGPUCapacity +
+			" | Reserve:" + Mathf.Max(compactGPUCapacity - compactLiveGeometryIndexCount, 0) + " | Valid:" + compactCapacityValid);
 		int savedIndexCount = Mathf.Max(stableIndexCount - compactIndexCount, 0);
 		float savedPercent = stableIndexCount > 0 ? savedIndexCount * 100.0f / stableIndexCount : 0.0f;
 		bool stateValid = stableIndexCount > 0 && compactIndexCount > 0 && compactIndexCount <= stableIndexCount;
@@ -2071,27 +2231,48 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		int mixedRunCount = 0;
 		int materialBreakCount = 0;
 		int textureBreakCount = 0;
+		int sameShaderTextureDifferentMaterialCount = 0;
+		int samePipelineStateDifferentMaterialCount = 0;
 		Material previousMaterial = null;
 		Texture previousTexture = null;
-		StringBuilder builder = new();
-		builder.Append("[FastUI Batch Diagnosis] ").Append(caseName)
-			.Append(" | BatchRuns=").Append(batchRunCount)
-			.Append(" | DrawRuns=").Append(drawRunCount)
-			.Append(" | FastBatch=").Append(renderer.getBatchCount())
-			.Append(" | HiddenRanges=").Append(renderer.getHiddenRenderRangeCount())
-			.Append(" | IndexHiddenRanges=").Append(renderer.getIndexHiddenRenderRangeCount())
-			.Append(" | SOABatchKeyGroups=").Append(mFastCanvas.getSOABatchKeyGroupCount());
+		string previousPipelineState = null;
+		HashSet<int> materialIDs = new();
+		HashSet<int> shaderIDs = new();
+		HashSet<int> textureIDs = new();
+		HashSet<string> pipelineStates = new();
 		for (int runIndex = 0; runIndex < drawRunCount; ++runIndex)
 		{
 			int drawStart = renderer.getEffectiveDrawRunStart(runIndex, renderSlotCount);
 			int drawEnd = renderer.getEffectiveDrawRunEnd(runIndex, renderSlotCount);
 			Material material = renderer.getEffectiveDrawRunMaterial(runIndex, renderSlotCount);
 			Texture texture = renderer.getEffectiveDrawRunTexture(runIndex, renderSlotCount);
+			string pipelineState = getFastMaterialPipelineStateKey(material, texture);
+			if (material != null)
+			{
+				materialIDs.Add(material.GetInstanceID());
+				if (material.shader != null)
+				{
+					shaderIDs.Add(material.shader.GetInstanceID());
+				}
+			}
+			if (texture != null)
+			{
+				textureIDs.Add(texture.GetInstanceID());
+			}
+			pipelineStates.Add(pipelineState);
 			if (runIndex > 0)
 			{
 				if (material != previousMaterial)
 				{
 					++materialBreakCount;
+					if (material != null && previousMaterial != null && material.shader == previousMaterial.shader && texture == previousTexture)
+					{
+						++sameShaderTextureDifferentMaterialCount;
+					}
+					if (pipelineState == previousPipelineState)
+					{
+						++samePipelineStateDifferentMaterialCount;
+					}
 				}
 				else if (texture != previousTexture)
 				{
@@ -2100,6 +2281,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 			previousMaterial = material;
 			previousTexture = texture;
+			previousPipelineState = pipelineState;
 			int laneState = int.MinValue;
 			bool hasSOA = false;
 			bool hasNormal = false;
@@ -2181,27 +2363,107 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 				source = "Mixed";
 				++mixedRunCount;
 			}
-			builder.Append("\n  #").Append(runIndex)
-				.Append(" Draw[").Append(drawStart).Append(',').Append(drawEnd).Append(')')
-				.Append(" Source=").Append(source)
-				.Append(" Elements=").Append(elementCount)
-				.Append(" Hidden=").Append(hiddenElementCount)
-				.Append(" Vertices=").Append(vertexCount)
-				.Append(" LogicalIndices=").Append(logicalIndexCount)
-				.Append(" Material=").Append(getObjectDiagnosticName(material))
-				.Append(" Texture=").Append(getObjectDiagnosticName(texture))
-				.Append(" First=").Append(getFastElementPath(first))
-				.Append(" Last=").Append(getFastElementPath(last));
+			benchmarkLog("[FastUI Batch Run Diagnosis] Case=" + caseName +
+				" | Run=" + runIndex + " | Draw=" + drawStart + "-" + drawEnd +
+				" | Source=" + source + " | Elements=" + elementCount + " | Hidden=" + hiddenElementCount +
+				" | Vertices=" + vertexCount + " | LogicalIndices=" + logicalIndexCount +
+				" | Material=" + getObjectDiagnosticName(material) +
+				" | Shader=" + getObjectDiagnosticName(material != null ? material.shader : null) +
+				" | Texture=" + getObjectDiagnosticName(texture) +
+				" | Queue=" + (material != null ? material.renderQueue : -1) +
+				" | Passes=" + (material != null ? material.passCount : 0) +
+				" | Keywords=" + getMaterialKeywordDiagnostic(material) +
+				" | Stencil=" + getMaterialStencilDiagnostic(material) +
+				" | First=" + getFastElementPath(first) + " | Last=" + getFastElementPath(last));
 		}
-		builder.Append("\n  Summary: SOA=").Append(soaRunCount)
-			.Append(" Normal=").Append(normalRunCount)
-			.Append(" Stencil=").Append(stencilRunCount)
-			.Append(" Mixed=").Append(mixedRunCount)
-			.Append(" MaterialBreak=").Append(materialBreakCount)
-			.Append(" TextureBreak=").Append(textureBreakCount)
-			.Append(" VisibilitySplitExtra=").Append(Mathf.Max(drawRunCount - batchRunCount, 0));
-		benchmarkLog(builder.ToString());
+		benchmarkLog("[FastUI Batch Diagnosis] " + caseName +
+			" | BatchRuns=" + batchRunCount + " | DrawRuns=" + drawRunCount + " | FastBatch=" + renderer.getBatchCount() +
+			" | SOA=" + soaRunCount + " | Normal=" + normalRunCount + " | Stencil=" + stencilRunCount + " | Mixed=" + mixedRunCount +
+			" | UniqueMaterials=" + materialIDs.Count + " | UniqueShaders=" + shaderIDs.Count + " | UniqueTextures=" + textureIDs.Count +
+			" | UniquePipelineStates=" + pipelineStates.Count + " | MaterialBreak=" + materialBreakCount + " | TextureBreak=" + textureBreakCount +
+			" | SameShaderTextureDifferentMaterial=" + sameShaderTextureDifferentMaterialCount +
+			" | SamePipelineStateDifferentMaterial=" + samePipelineStateDifferentMaterialCount +
+			" | VisibilitySplitExtra=" + Mathf.Max(drawRunCount - batchRunCount, 0) +
+			" | SOABatchKeyGroups=" + mFastCanvas.getSOABatchKeyGroupCount());
 	}
+	protected string getFastMaterialPipelineStateKey(Material material, Texture texture)
+	{
+		if (material == null)
+		{
+			return "None|Tex=" + (texture != null ? texture.GetInstanceID() : 0);
+		}
+		StringBuilder builder = new();
+		Shader shader = material.shader;
+		builder.Append("Shader=").Append(shader != null ? shader.GetInstanceID() : 0)
+			.Append("|Tex=").Append(texture != null ? texture.GetInstanceID() : 0)
+			.Append("|Queue=").Append(material.renderQueue)
+			.Append("|Passes=").Append(material.passCount)
+			.Append("|KW=").Append(getMaterialKeywordDiagnostic(material));
+		appendMaterialStateFloat(builder, material, "_Stencil");
+		appendMaterialStateFloat(builder, material, "_StencilComp");
+		appendMaterialStateFloat(builder, material, "_StencilOp");
+		appendMaterialStateFloat(builder, material, "_StencilReadMask");
+		appendMaterialStateFloat(builder, material, "_StencilWriteMask");
+		appendMaterialStateFloat(builder, material, "_ColorMask");
+		appendMaterialStateFloat(builder, material, "_UseUIAlphaClip");
+		appendMaterialStateFloat(builder, material, "_SrcBlend");
+		appendMaterialStateFloat(builder, material, "_DstBlend");
+		appendMaterialStateFloat(builder, material, "_ZWrite");
+		appendMaterialStateFloat(builder, material, "_ZTest");
+		appendMaterialStateFloat(builder, material, "_Cull");
+		return builder.ToString();
+	}
+	protected string getMaterialKeywordDiagnostic(Material material)
+	{
+		if (material == null)
+		{
+			return "None";
+		}
+		string[] keywords = material.shaderKeywords;
+		if (keywords == null || keywords.Length == 0)
+		{
+			return "None";
+		}
+		Array.Sort(keywords, StringComparer.Ordinal);
+		return string.Join(",", keywords);
+	}
+	protected string getMaterialStencilDiagnostic(Material material)
+	{
+		if (material == null)
+		{
+			return "None";
+		}
+		StringBuilder builder = new();
+		appendMaterialDiagnosticFloat(builder, material, "Ref", "_Stencil");
+		appendMaterialDiagnosticFloat(builder, material, "Comp", "_StencilComp");
+		appendMaterialDiagnosticFloat(builder, material, "Op", "_StencilOp");
+		appendMaterialDiagnosticFloat(builder, material, "Read", "_StencilReadMask");
+		appendMaterialDiagnosticFloat(builder, material, "Write", "_StencilWriteMask");
+		appendMaterialDiagnosticFloat(builder, material, "ColorMask", "_ColorMask");
+		appendMaterialDiagnosticFloat(builder, material, "AlphaClip", "_UseUIAlphaClip");
+		return builder.Length > 0 ? builder.ToString() : "NoStencilProperties";
+	}
+	protected void appendMaterialStateFloat(StringBuilder builder, Material material, string propertyName)
+	{
+		if (material == null || !material.HasProperty(propertyName))
+		{
+			return;
+		}
+		builder.Append('|').Append(propertyName).Append('=').Append(material.GetFloat(propertyName).ToString("R"));
+	}
+	protected void appendMaterialDiagnosticFloat(StringBuilder builder, Material material, string label, string propertyName)
+	{
+		if (material == null || !material.HasProperty(propertyName))
+		{
+			return;
+		}
+		if (builder.Length > 0)
+		{
+			builder.Append(',');
+		}
+		builder.Append(label).Append('=').Append(material.GetFloat(propertyName).ToString("R"));
+	}
+
 	protected void logUGUIRenderDiagnosis(string caseName)
 	{
 		if (mUGUIRoot == null)
@@ -2217,6 +2479,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		long culledIndices = 0;
 		int renderedRendererCount = 0;
 		int culledRendererCount = 0;
+		int imageVertices = 0;
 		int rawImageVertices = 0;
 		int textVertices = 0;
 		for (int i = 0; i < renderers.Length; ++i)
@@ -2255,6 +2518,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			{
 				textVertices += vertexCount;
 			}
+			else if (canvasRenderer.GetComponent<Image>() != null)
+			{
+				imageVertices += vertexCount;
+			}
 			else if (canvasRenderer.GetComponent<RawImage>() != null)
 			{
 				rawImageVertices += vertexCount;
@@ -2265,7 +2532,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | Rendered/Culled=" + renderedRendererCount + "/" + culledRendererCount +
 			" | MeshVertices Total/Rendered/Culled=" + totalVertices + "/" + renderedVertices + "/" + culledVertices +
 			" | MeshIndices Total/Rendered/Culled=" + totalIndices + "/" + renderedIndices + "/" + culledIndices +
-			" | RawImage/TextVertices=" + rawImageVertices + "/" + textVertices +
+			" | Image/RawImage/TextVertices=" + imageVertices + "/" + rawImageVertices + "/" + textVertices +
 			" | RenderedLogicalTriangles=" + (renderedIndices / 3));
 	}
 	protected string getFastElementPath(FastUIRenderElement element)
@@ -2385,6 +2652,11 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 					stats.mUVUploadCallCount, stats.mUploadedUVCount, stats.mUVFullUploadCount,
 					stats.mUVFullUploadForceCount, stats.mUVFullUploadRangeLimitCount, stats.mUVFullUploadBufferResizeCount,
 					stats.mUVAdaptivePartialCount, stats.mUVAdaptiveEnvelopeCount, stats.mUVAdaptiveFullCount);
+				result.mFastUV0OnlyDirtyElements += stats.mUV0OnlyDirtyElementCount;
+				result.mFastUV2DirtyRanges += stats.mUV2DirtyRangeCount;
+				result.mFastUV2MergedRangeReuseCount += stats.mUV2MergedRangeReuseCount;
+				result.mFastUV2UploadCalls += stats.mUV2UploadCallCount;
+				result.mFastUploadedUV2Vertices += stats.mUploadedUV2Count;
 				result.mFastRebuiltVertices += stats.mRebuiltVertexCount;
 				result.mFastPositionDirtyRangeEmit += stats.mPositionDirtyRangeEmitCount;
 				result.mFastRenderOriginShifts += stats.mRenderOriginShiftCount;
@@ -2558,8 +2830,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		double indexAcquire = (first.mFastDirectGPUIndexBufferAcquireCount + second.mFastDirectGPUIndexBufferAcquireCount) * inv;
 		double indexCacheHit = (first.mFastDirectGPUIndexBufferCacheHitCount + second.mFastDirectGPUIndexBufferCacheHitCount) * inv;
 		double indexFallback = (first.mFastDirectGPUIndexBufferFallbackCount + second.mFastDirectGPUIndexBufferFallbackCount) * inv;
+		double uploadCPU = (first.mFastUploadCPUTimeMS + second.mFastUploadCPUTimeMS) * inv;
 		benchmarkLog("[FastUI Vertex Upload Decision] " + caseName +
 			" | Backend=" + vertexBackend + "/Index=" + indexBackend +
+			" | UploadPolicy:Mode=" + (fastRenderer != null ? fastRenderer.getDirtyUploadMode().ToString() : "Unavailable") +
+			"/PenaltyBytes=" + (fastRenderer != null ? fastRenderer.getUploadCallPenaltyBytes().ToString() : "Unavailable") +
+			"/UV0OnlyPenaltyBytes=" + (fastRenderer != null ? fastRenderer.getUV0OnlyUploadCallPenaltyBytes().ToString() : "Unavailable") +
+			"/UploadCPU=" + uploadCPU.ToString("F4") + "ms" +
 			" | IndexDirect=" + (fastRenderer != null ? fastRenderer.getDirectGPUIndexStatus() : "Unavailable") +
 			" | VertexAPI:Direct=" + directCalls.ToString("F2") + "/Mesh=" + meshCalls.ToString("F2") + "/Acquire=" + acquire.ToString("F2") + "/CacheHit=" + cacheHit.ToString("F2") + "/Fallback=" + fallback.ToString("F2") +
 			" | IndexAPI:Direct=" + directIndexCalls.ToString("F2") + "/Mesh=" + meshIndexCalls.ToString("F2") + "/Acquire=" + indexAcquire.ToString("F2") + "/CacheHit=" + indexCacheHit.ToString("F2") + "/Fallback=" + indexFallback.ToString("F2") +
@@ -2567,6 +2844,11 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | Position:" + position.format(frames) +
 			" | Color:" + color.format(frames) +
 			" | UV:" + uv.format(frames) +
+			" | UVSplit:UV0Only=" + ((first.mFastUV0OnlyDirtyElements + second.mFastUV0OnlyDirtyElements) * inv).ToString("F1") +
+			"/UV2Dirty=" + ((first.mFastUV2DirtyRanges + second.mFastUV2DirtyRanges) * inv).ToString("F1") +
+			"/UV2Reuse=" + ((first.mFastUV2MergedRangeReuseCount + second.mFastUV2MergedRangeReuseCount) * inv).ToString("F2") +
+			"/UV2Calls=" + ((first.mFastUV2UploadCalls + second.mFastUV2UploadCalls) * inv).ToString("F2") +
+			"/UV2Vertices=" + ((first.mFastUploadedUV2Vertices + second.mFastUploadedUV2Vertices) * inv).ToString("F1") +
 			" | RebuiltVertices=" + ((first.mFastRebuiltVertices + second.mFastRebuiltVertices) * inv).ToString("F1") +
 			" | PositionDirtyEmit=" + ((first.mFastPositionDirtyRangeEmit + second.mFastPositionDirtyRangeEmit) * inv).ToString("F1") +
 			" | RenderOrigin:S" + ((first.mFastRenderOriginShifts + second.mFastRenderOriginShifts) * inv).ToString("F2") +
@@ -2585,9 +2867,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		int expectedGroupCount = mFastEnableSuggestedSOA ? 3 : 1;
 		int expectedRecordCount = mFastEnableSuggestedSOA ? mItemCount + 9 : mItemCount;
-		int expectedLaneCount = mFastEnableSuggestedSOA ? 12 : 8;
+		bool expectAdjacentMerge = mFastEnableSuggestedSOA && mFastEnableAdjacentSOAMerge;
+		int expectedLaneCount = mFastEnableSuggestedSOA ? (expectAdjacentMerge ? 10 : 12) : 8;
 		int expectedElementCount = mFastEnableSuggestedSOA ? mItemCount * 8 + 18 : mItemCount * 8;
-		int expectedBatchKeyGroupCount = mFastEnableSuggestedSOA ? 13 : 9;
+		int expectedBatchKeyGroupCount = mFastEnableSuggestedSOA ? (expectAdjacentMerge ? 10 : 12) : 8;
+		int expectedAdjacentMergeClusters = expectAdjacentMerge ? 1 : 0;
+		int expectedAdjacentMergedGroups = expectAdjacentMerge ? 2 : 0;
 		bool groupsValid = mFastSOAGroup != null && mFastSOAGroup.getLastBuildValid();
 		if (mFastEnableSuggestedSOA)
 		{
@@ -2600,6 +2885,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			mFastCanvas.getSOARootGroupCount() == expectedGroupCount &&
 			mFastCanvas.getSOANestedGroupCount() == 0 &&
 			mFastCanvas.getSOAInvalidGroupCount() == 0 &&
+			mFastCanvas.getSOAAdjacentMergeClusterCount() == expectedAdjacentMergeClusters &&
+			mFastCanvas.getSOAAdjacentMergedGroupCount() == expectedAdjacentMergedGroups &&
 			mFastCanvas.getSOARecordCount() == expectedRecordCount &&
 			mFastCanvas.getSOAProjectedElementCount() == expectedElementCount &&
 			mFastCanvas.getSOALaneCount() == expectedLaneCount &&
@@ -2608,14 +2895,15 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		benchmarkLog("[FastUI vs UGUI Inventory V1] FastSOA:Enabled=True | SuggestedSOA=" + mFastEnableSuggestedSOA +
 			" | Groups=" + mFastCanvas.getSOAGroupCount() + " | Root=" + mFastCanvas.getSOARootGroupCount() +
 			" | Nested=" + mFastCanvas.getSOANestedGroupCount() + " | Converted=" + mFastCanvas.getSOAConvertedGroupCount() +
-			" | Invalid=" + mFastCanvas.getSOAInvalidGroupCount() + " | Records=" + mFastCanvas.getSOARecordCount() +
+			" | Invalid=" + mFastCanvas.getSOAInvalidGroupCount() + " | AdjacentMerge=" + mFastCanvas.getSOAAdjacentMergeClusterCount() + "/" + mFastCanvas.getSOAAdjacentMergedGroupCount() +
+			" | Records=" + mFastCanvas.getSOARecordCount() +
 			" | Lanes=" + mFastCanvas.getSOALaneCount() + " | Elements=" + mFastCanvas.getSOAProjectedElementCount() +
-			" | BatchKeyGroups=" + mFastCanvas.getSOABatchKeyGroupCount() +
+			" | BatchKeyGroups=" + mFastCanvas.getSOABatchKeyGroupCount() + " | ExpectedBatchKeyGroups=" + expectedBatchKeyGroupCount +
 			" | Reordered=" + mFastCanvas.isSOADrawOrderActive() + " | Valid=" + valid);
 		if (!valid)
 		{
-			benchmarkLogError("[FastUI vs UGUI Inventory V1] Fixed-Structure SOA构建无效，停止Benchmark。" +
-				" ContentError=" + (mFastSOAGroup != null ? mFastSOAGroup.getLastBuildError() : "null") +
+			benchmarkLogError("[FastUI vs UGUI Inventory V1] Fixed-Structure SOA构建无效，停止Benchmark。ExpectedBatchKeyGroups=" + expectedBatchKeyGroupCount +
+				",ActualBatchKeyGroups=" + mFastCanvas.getSOABatchKeyGroupCount() + " | ContentError=" + (mFastSOAGroup != null ? mFastSOAGroup.getLastBuildError() : "null") +
 				" | CurrencyError=" + (mFastCurrencySOAGroup != null ? mFastCurrencySOAGroup.getLastBuildError() : "null") +
 				" | TabsError=" + (mFastTabsSOAGroup != null ? mFastTabsSOAGroup.getLastBuildError() : "null"));
 		}
@@ -2629,12 +2917,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			return true;
 		}
 		int batchCount = mFastCanvas.getBatchCount();
-		bool valid = batchCount == 16;
-		benchmarkLog("[FastUI vs UGUI Inventory V1] SuggestedSOABatch:Enabled=True | FastBatch=" + batchCount +
-			" | Baseline=30 | Expected=16 | Reduced=" + (30 - batchCount) + " | Valid=" + valid);
+		int expectedBatchCount = mFastEnableAdjacentSOAMerge ? 11 : 13;
+		bool valid = batchCount == expectedBatchCount;
+		benchmarkLog("[FastUI vs UGUI Inventory V1] SuggestedSOABatch:Enabled=True | AdjacentMerge=" + mFastEnableAdjacentSOAMerge + " | FastBatch=" + batchCount +
+			" | Expected=" + expectedBatchCount + " | Atlas=SingleTextureMultiSprite | Valid=" + valid);
 		if (!valid)
 		{
-			benchmarkLogError("[FastUI vs UGUI Inventory V1] Advisor建议SOA应用后Batch数量不符合预期,Expected=16,Actual=" + batchCount);
+			benchmarkLogError("[FastUI vs UGUI Inventory V1] 正常MultiSprite背包应用SOA后的Batch数量不符合预期,Expected=" + expectedBatchCount + ",Actual=" + batchCount);
 		}
 		return valid;
 	}
@@ -2708,7 +2997,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			case InventoryCase.VisiblePageRefresh: refreshRange(target, getRangeStart(mMutationStep * 13, mVisibleRefreshCount), mVisibleRefreshCount, true, true, true); break;
 			case InventoryCase.FullInventoryRebind: refreshRange(target, 0, mItemCount, true, true, true); break;
 			case InventoryCase.QuantityTextRefresh: refreshRange(target, getRangeStart(mMutationStep * 7, mBatchRefreshCount), mBatchRefreshCount, false, true, false); break;
-			case InventoryCase.IconTextureRefresh: refreshRange(target, getRangeStart(mMutationStep * 11, mBatchRefreshCount), mBatchRefreshCount, true, false, false); break;
+			case InventoryCase.IconSpriteRefresh: refreshRange(target, getRangeStart(mMutationStep * 11, mBatchRefreshCount), mBatchRefreshCount, true, false, false); break;
 			case InventoryCase.ContentScroll: scrollContent(target); break;
 			case InventoryCase.SelectionDetailRefresh: refreshSelectionAndDetail(target); break;
 			case InventoryCase.FilterToggle: toggleFilterItems(target); break;
@@ -2719,7 +3008,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			case InventoryCase.ItemRootPositionRefresh: refreshItemRootPositions(target); break;
 			case InventoryCase.IconSizeRefresh: refreshIconSizes(target); break;
 			case InventoryCase.QualityColorRefresh: refreshQualityColors(target); break;
-			case InventoryCase.IconUVRefresh: refreshIconUVs(target); break;
+			case InventoryCase.ScatteredIconSpriteRefresh: refreshScatteredIconSprites(target); break;
 			case InventoryCase.LeafVisibilityRefresh: refreshLeafVisibility(target); break;
 			case InventoryCase.TextColorRefresh: refreshTextColors(target); break;
 			case InventoryCase.TextFontSizeRefresh: refreshTextFontSizes(target); break;
@@ -2753,11 +3042,11 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 		}
 	}
-	protected void refreshFastItem(FastItemView item, int index, int variant, bool texture, bool text, bool state)
+	protected void refreshFastItem(FastItemView item, int index, int variant, bool image, bool text, bool state)
 	{
-		if (texture)
+		if (image)
 		{
-			item.mIcon.setTexture((variant & 1) == 0 ? mTextureA : mTextureB);
+			item.mIcon.setSprite(getInventoryIconSprite(index + variant));
 		}
 		if (text)
 		{
@@ -2771,11 +3060,11 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mBindIcon.setVisible((variant & 7) <= 1);
 		}
 	}
-	protected void refreshUGUIItem(UGUIItemView item, int index, int variant, bool texture, bool text, bool state)
+	protected void refreshUGUIItem(UGUIItemView item, int index, int variant, bool image, bool text, bool state)
 	{
-		if (texture)
+		if (image)
 		{
-			item.mIcon.texture = (variant & 1) == 0 ? mTextureA : mTextureB;
+			item.mIcon.sprite = getInventoryIconSprite(index + variant);
 		}
 		if (text)
 		{
@@ -2823,7 +3112,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 			mFastItems[index].mSelected.setVisible(true);
 			mFastSelectedIndex = index;
-			mFastDetailIcon.setTexture((mMutationStep & 1) == 0 ? mTextureA : mTextureB);
+			mFastDetailIcon.setSprite(getInventoryIconSprite(index + mMutationStep));
 			mFastDetailName.setText(mItemNames[index]);
 			mFastDetailDescription.setText(mItemDescriptions[index]);
 		}
@@ -2835,7 +3124,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 			mUGUIItems[index].mSelected.enabled = true;
 			mUGUISelectedIndex = index;
-			mUGUIDetailIcon.texture = (mMutationStep & 1) == 0 ? mTextureA : mTextureB;
+			mUGUIDetailIcon.sprite = getInventoryIconSprite(index + mMutationStep);
 			mUGUIDetailName.text = mItemNames[index];
 			mUGUIDetailDescription.text = mItemDescriptions[index];
 		}
@@ -2979,21 +3268,21 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 		}
 	}
-	protected void refreshIconUVs(BenchmarkTarget target)
+	protected void refreshScatteredIconSprites(BenchmarkTarget target)
 	{
 		int count = Mathf.Min(mBatchRefreshCount, mItemCount);
-		int start = getRangeStart(mMutationStep * 11, count);
-		float u = (mMutationStep & 1) == 0 ? 0.0f : 0.125f;
-		Rect uv = new(u, 0.0f, 0.875f, 1.0f);
-		for (int i = start; i < start + count; ++i)
+		int phase = getWrappedIndex(mMutationStep * 17);
+		for (int i = 0; i < count; ++i)
 		{
+			int index = (phase + i * 37) % mItemCount;
+			Sprite sprite = getInventoryIconSprite(index + mMutationStep + 1);
 			if (target == BenchmarkTarget.FastUI)
 			{
-				mFastItems[i].mIcon.setUVRect(uv);
+				mFastItems[index].mIcon.setSprite(sprite);
 			}
 			else
 			{
-				mUGUIItems[i].mIcon.uvRect = uv;
+				mUGUIItems[index].mIcon.sprite = sprite;
 			}
 		}
 	}
@@ -3131,24 +3420,23 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		int count = Mathf.Min(mStressRefreshCount, mItemCount);
 		int start = getRangeStart(mMutationStep * 31, count);
 		float size = (mMutationStep & 1) == 0 ? 60.0f : 48.0f;
-		float u = (mMutationStep & 1) == 0 ? 0.0f : 0.125f;
-		Rect uv = new(u, 0.0f, 0.875f, 1.0f);
 		float offset = (mMutationStep & 1) == 0 ? 4.0f : -4.0f;
 		Vector2 sizeValue = new(size, size);
 		for (int i = start; i < start + count; ++i)
 		{
 			Vector3 position = new(offset, 4.0f + ((i & 1) == 0 ? 2.0f : -2.0f), 0.0f);
+			Sprite sprite = getInventoryIconSprite(i + mMutationStep);
 			if (target == BenchmarkTarget.FastUI)
 			{
 				mFastItems[i].mIcon.setSize(sizeValue);
-				mFastItems[i].mIcon.setUVRect(uv);
+				mFastItems[i].mIcon.setSprite(sprite);
 				mFastItems[i].mIcon.setLocalPosition(position);
 			}
 			else
 			{
-				RawImage image = mUGUIItems[i].mIcon;
+				Image image = mUGUIItems[i].mIcon;
 				image.rectTransform.sizeDelta = sizeValue;
-				image.uvRect = uv;
+				image.sprite = sprite;
 				image.rectTransform.localPosition = position;
 			}
 		}
@@ -3291,9 +3579,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mIcon.setSize(new Vector2(54.0f, 54.0f));
 			item.mIcon.setLocalScale(Vector3.one);
 			item.mIcon.setLocalRotation(Quaternion.identity);
-			item.mIcon.setUVRect(new Rect(0.0f, 0.0f, 1.0f, 1.0f));
 			item.mIcon.setMaterial(null);
-			item.mIcon.setTexture((i & 1) == 0 ? mTextureA : mTextureB);
+			item.mIcon.setSprite(getInventoryIconSprite(i));
 			item.mQualityFrame.setColor(getQualityColor(i));
 			item.mBindIcon.setVisible((i & 7) == 0);
 			item.mLockIcon.setVisible((i & 15) == 0);
@@ -3304,7 +3591,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mLevelText.setText(mNumberStrings[(i % 99) + 1]);
 		}
 		mFastSelectedIndex = -1;
-		mFastDetailIcon.setTexture(mTextureA);
+		mFastDetailIcon.setSprite(getInventoryIconSprite(0));
 		mFastDetailName.setText(mItemNames[0]);
 		mFastDetailDescription.setText(mItemDescriptions[0]);
 	}
@@ -3334,9 +3621,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mIcon.rectTransform.sizeDelta = new Vector2(54.0f, 54.0f);
 			item.mIcon.rectTransform.localScale = Vector3.one;
 			item.mIcon.rectTransform.localRotation = Quaternion.identity;
-			item.mIcon.uvRect = new Rect(0.0f, 0.0f, 1.0f, 1.0f);
 			item.mIcon.material = mImageMaterial;
-			item.mIcon.texture = (i & 1) == 0 ? mTextureA : mTextureB;
+			item.mIcon.sprite = getInventoryIconSprite(i);
 			item.mQualityFrame.color = getQualityColor(i);
 			item.mBindIcon.enabled = (i & 7) == 0;
 			item.mLockIcon.enabled = (i & 15) == 0;
@@ -3347,7 +3633,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mLevelText.text = mNumberStrings[(i % 99) + 1];
 		}
 		mUGUISelectedIndex = -1;
-		mUGUIDetailIcon.texture = mTextureA;
+		mUGUIDetailIcon.sprite = getInventoryIconSprite(0);
 		mUGUIDetailName.text = mItemNames[0];
 		mUGUIDetailDescription.text = mItemDescriptions[0];
 	}
@@ -3749,6 +4035,276 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		return drawIndex == 15;
 	}
+	protected bool configureBenchmarkCameraForVisualParity()
+	{
+		mBenchmarkCamera = Camera.main;
+		if (mBenchmarkCamera == null || !mBenchmarkCamera.enabled)
+		{
+			benchmarkLogError("[V131 Visual Camera] MainCamera=null或未启用 | Valid=False");
+			return false;
+		}
+		mBenchmarkCamera.orthographic = true;
+		int pixelWidth = Mathf.Max(Screen.width, 1);
+		int pixelHeight = Mathf.Max(Screen.height, 1);
+		mBenchmarkCamera.orthographicSize = pixelHeight * 0.5f;
+		float pixelsPerWorldUnit = pixelHeight / Mathf.Max(mBenchmarkCamera.orthographicSize * 2.0f, 0.0001f);
+		float halfScreenWidth = pixelWidth * 0.5f;
+		float availableWindowWidth = Mathf.Max(halfScreenWidth - BENCHMARK_COMPARISON_MARGIN_X * 2.0f, 1.0f);
+		float availableWindowHeight = Mathf.Max(pixelHeight - BENCHMARK_COMPARISON_MARGIN_Y * 2.0f, 1.0f);
+		float widthScale = availableWindowWidth / Mathf.Max(mWindowSize.x, 1.0f);
+		float heightScale = availableWindowHeight / Mathf.Max(mWindowSize.y, 1.0f);
+		mComparisonDisplayScale = Mathf.Clamp(Mathf.Min(widthScale, heightScale), 0.01f, 1.0f);
+		mComparisonWindowOffsetX = pixelWidth * 0.25f;
+		bool valid = Mathf.Abs(pixelsPerWorldUnit - 1.0f) <= 0.001f && mComparisonDisplayScale > 0.0f;
+		benchmarkLog("[V131 Visual Camera] Screen=" + Screen.width + "x" + Screen.height +
+			" | OrthographicSize=" + mBenchmarkCamera.orthographicSize.ToString("F2") +
+			" | PixelsPerWorldUnit=" + pixelsPerWorldUnit.ToString("F4") +
+			" | Target=1.0000 | Valid=" + valid);
+		benchmarkLog("[V141 Comparison Layout] Scale=" + mComparisonDisplayScale.ToString("F4") +
+			" | WindowOffsetX=" + mComparisonWindowOffsetX.ToString("F2") +
+			" | LogicalWindow=" + mWindowSize.x.ToString("F0") + "x" + mWindowSize.y.ToString("F0") +
+			" | DisplayWindow=" + (mWindowSize.x * mComparisonDisplayScale).ToString("F1") + "x" +
+			(mWindowSize.y * mComparisonDisplayScale).ToString("F1") +
+			" | Margin=" + BENCHMARK_COMPARISON_MARGIN_X.ToString("F0") + "/" + BENCHMARK_COMPARISON_MARGIN_Y.ToString("F0") +
+			" | Valid=" + valid);
+		return valid;
+	}
+	protected bool validateBenchmarkVisualLayout()
+	{
+		if (mBenchmarkCamera == null || mFastRoot == null || mFastCanvas == null || mFastWindowRect == null || mUGUIWindowRect == null ||
+			mFastViewportRect == null || mUGUIViewportRect == null || mFastItems == null || mUGUIItems == null || mFastItems.Length == 0 || mUGUIItems.Length == 0)
+		{
+			benchmarkLogError("[V131 Visual Layout Validation] RequiredReferenceMissing=True | Valid=False");
+			return false;
+		}
+		Rect fastWindow = projectFastRectToScreen(mFastWindowRect);
+		Rect uguiWindow = projectUGUIRectToScreen(mUGUIWindowRect);
+		Rect fastViewport = projectFastRectToScreen(mFastViewportRect);
+		Rect uguiViewport = projectUGUIRectToScreen(mUGUIViewportRect);
+		Rect fastItem = projectFastRectToScreen(mFastItems[0].mRoot);
+		Rect uguiItem = projectUGUIRectToScreen(mUGUIItems[0].mRoot);
+		FastUIMeshRenderer fastMeshRenderer = mFastCanvas.getMeshRenderer();
+		Renderer unityRenderer = fastMeshRenderer != null ? fastMeshRenderer.getRenderer() : null;
+		bool fastRootAtOrigin = mFastRoot.transform.localPosition.sqrMagnitude <= 0.0001f &&
+			Quaternion.Angle(mFastRoot.transform.localRotation, Quaternion.identity) <= 0.001f &&
+			(mFastRoot.transform.localScale - Vector3.one).sqrMagnitude <= 0.0001f;
+		bool rendererAtCanvasOrigin = unityRenderer != null && (unityRenderer.transform.position - mFastRoot.transform.position).sqrMagnitude <= 0.0001f;
+		bool windowLocalValid = Mathf.Abs(mFastWindowRect.localPosition.x + mComparisonWindowOffsetX) <= 0.01f &&
+			Mathf.Abs(mUGUIWindowRect.localPosition.x - mComparisonWindowOffsetX) <= 0.01f;
+		bool windowScaleValid = Mathf.Abs(mFastWindowRect.localScale.x - mComparisonDisplayScale) <= 0.0001f &&
+			Mathf.Abs(mFastWindowRect.localScale.y - mComparisonDisplayScale) <= 0.0001f &&
+			Mathf.Abs(mUGUIWindowRect.localScale.x - mComparisonDisplayScale) <= 0.0001f &&
+			Mathf.Abs(mUGUIWindowRect.localScale.y - mComparisonDisplayScale) <= 0.0001f;
+		Vector2 displayWindowSize = mWindowSize * mComparisonDisplayScale;
+		Vector2 displayViewportSize = mViewportSize * mComparisonDisplayScale;
+		Vector2 displayItemSize = mItemSize * mComparisonDisplayScale;
+		bool windowSizeValid = rectSizeNear(fastWindow, uguiWindow, 1.0f) && rectSizeNear(fastWindow, displayWindowSize, 1.0f);
+		bool viewportSizeValid = rectSizeNear(fastViewport, uguiViewport, 1.0f) && rectSizeNear(fastViewport, displayViewportSize, 1.0f);
+		bool itemSizeValid = rectSizeNear(fastItem, uguiItem, 1.0f) && rectSizeNear(fastItem, displayItemSize, 1.0f);
+		float expectedHorizontalDelta = mComparisonWindowOffsetX * 2.0f;
+		bool windowOffsetValid = Mathf.Abs((uguiWindow.center.x - fastWindow.center.x) - expectedHorizontalDelta) <= 1.0f &&
+			Mathf.Abs(fastWindow.center.y - uguiWindow.center.y) <= 1.0f;
+		bool viewportOffsetValid = Mathf.Abs((uguiViewport.center.x - fastViewport.center.x) - expectedHorizontalDelta) <= 1.0f &&
+			Mathf.Abs(fastViewport.center.y - uguiViewport.center.y) <= 1.0f;
+		bool itemOffsetValid = Mathf.Abs((uguiItem.center.x - fastItem.center.x) - expectedHorizontalDelta) <= 1.0f &&
+			Mathf.Abs(fastItem.center.y - uguiItem.center.y) <= 1.0f;
+		bool valid = fastRootAtOrigin && windowLocalValid && windowScaleValid && windowSizeValid && viewportSizeValid && itemSizeValid &&
+			windowOffsetValid && viewportOffsetValid && itemOffsetValid;
+		benchmarkLog("[V131 Visual Layout Validation] FastRootAtOrigin=" + fastRootAtOrigin +
+			" | RendererAtCanvasOrigin=" + rendererAtCanvasOrigin + " | WindowLocalValid=" + windowLocalValid +
+			" | WindowScaleValid=" + windowScaleValid + " | WindowSizeValid=" + windowSizeValid + " | ViewportSizeValid=" + viewportSizeValid + " | ItemSizeValid=" + itemSizeValid +
+			" | WindowOffsetValid=" + windowOffsetValid + " | ViewportOffsetValid=" + viewportOffsetValid + " | ItemOffsetValid=" + itemOffsetValid +
+			" | Valid=" + valid);
+		benchmarkLog("[V131 Visual Screen Bounds] FastWindow=" + formatScreenRect(fastWindow) + " | UGUIWindow=" + formatScreenRect(uguiWindow) +
+			" | FastViewport=" + formatScreenRect(fastViewport) + " | UGUIViewport=" + formatScreenRect(uguiViewport) +
+			" | FastItem0=" + formatScreenRect(fastItem) + " | UGUIItem0=" + formatScreenRect(uguiItem));
+		return valid;
+	}
+	protected bool validateFastVertexCoordinateSpace()
+	{
+		FastUIMeshRenderer renderer = mFastCanvas != null ? mFastCanvas.getMeshRenderer() : null;
+		if (renderer == null || mFastWindowBackground == null || mFastItems == null || mFastItems.Length == 0 || mFastItems[0] == null || mFastItems[0].mIcon == null)
+		{
+			benchmarkLogError("[V132 Vertex Validation] RequiredReferenceMissing=True | Valid=False");
+			return false;
+		}
+		Vector3 streamMin;
+		Vector3 streamMax;
+		int nonFiniteCount;
+		int nonZeroZCount;
+		int extremeCount;
+		bool streamBoundsValid = renderer.tryGetPositionStreamBounds(out streamMin, out streamMax, out nonFiniteCount, out nonZeroZCount, out extremeCount);
+		Vector3 origin = renderer.getRenderOriginOffset();
+		Renderer unityRenderer = renderer.getRenderer();
+		Matrix4x4 rendererLocalToWorld = unityRenderer != null ? unityRenderer.transform.localToWorldMatrix : Matrix4x4.identity;
+		benchmarkLog("[V132 Vertex Stream Bounds] Valid=" + streamBoundsValid +
+			" | Min=" + formatVector3(streamMin) + " | Max=" + formatVector3(streamMax) +
+			" | Size=" + formatVector3(streamMax - streamMin) + " | NonFinite=" + nonFiniteCount +
+			" | NonZeroZ=" + nonZeroZCount + " | Extreme=" + extremeCount +
+			" | RenderOrigin=" + formatVector3(origin));
+		benchmarkLog("[V132 Vertex Renderer Transform] Position=" + formatVector3(unityRenderer != null ? unityRenderer.transform.position : Vector3.zero) +
+			" | LocalPosition=" + formatVector3(unityRenderer != null ? unityRenderer.transform.localPosition : Vector3.zero) +
+			" | LossyScale=" + formatVector3(unityRenderer != null ? unityRenderer.transform.lossyScale : Vector3.one) +
+			" | M00=" + rendererLocalToWorld.m00.ToString("F4") + " | M01=" + rendererLocalToWorld.m01.ToString("F4") +
+			" | M03=" + rendererLocalToWorld.m03.ToString("F4") + " | M10=" + rendererLocalToWorld.m10.ToString("F4") +
+			" | M11=" + rendererLocalToWorld.m11.ToString("F4") + " | M13=" + rendererLocalToWorld.m13.ToString("F4") +
+			" | M20=" + rendererLocalToWorld.m20.ToString("F4") + " | M21=" + rendererLocalToWorld.m21.ToString("F4") +
+			" | M22=" + rendererLocalToWorld.m22.ToString("F4") + " | M23=" + rendererLocalToWorld.m23.ToString("F4"));
+		bool windowValid = validateFastGeometryBounds("WindowBackground", mFastWindowBackground, renderer, 1.0f);
+		bool itemBackgroundValid = validateFastGeometryBounds("Item0/Background", mFastItems[0].mBackground, renderer, 1.0f);
+		bool iconValid = validateFastSimpleQuadPositions("Item0/Icon", mFastItems[0].mIcon, renderer, origin, 0.05f);
+		bool qualityValid = validateFastSimpleQuadPositions("Item0/QualityFrame", mFastItems[0].mQualityFrame, renderer, origin, 0.05f);
+		bool globalValid = streamBoundsValid && nonFiniteCount == 0 && nonZeroZCount == 0 && extremeCount == 0;
+		bool valid = globalValid && windowValid && itemBackgroundValid && iconValid && qualityValid;
+		benchmarkLog("[V132 Vertex Validation] Global=" + globalValid + " | Window=" + windowValid +
+			" | ItemBackground=" + itemBackgroundValid + " | Icon=" + iconValid + " | Quality=" + qualityValid + " | Valid=" + valid);
+		return valid;
+	}
+	protected bool validateFastGeometryBounds(string label, FastImage image, FastUIMeshRenderer renderer, float tolerance)
+	{
+		if (image == null)
+		{
+			benchmarkLogError("[V132 Vertex Bounds] " + label + " | Image=null | Valid=False");
+			return false;
+		}
+		RectTransform rect = image.transform as RectTransform;
+		int slot = image.getVertexSlot();
+		int vertexStart = renderer.getGeometryVertexStart(slot);
+		int vertexCount = renderer.getGeometryVertexCount(slot);
+		FastUISpatialBoundsData actualBounds;
+		bool actualValid = renderer.tryGetGeometryBounds(slot, out actualBounds);
+		Vector3 expectedMin;
+		Vector3 expectedMax;
+		getRectCanvasLocalBounds(rect, out expectedMin, out expectedMax);
+		bool boundsNear = actualValid &&
+			Mathf.Abs(actualBounds.mMinX - expectedMin.x) <= tolerance && Mathf.Abs(actualBounds.mMaxX - expectedMax.x) <= tolerance &&
+			Mathf.Abs(actualBounds.mMinY - expectedMin.y) <= tolerance && Mathf.Abs(actualBounds.mMaxY - expectedMax.y) <= tolerance &&
+			Mathf.Abs(actualBounds.mCenterZ - (expectedMin.z + expectedMax.z) * 0.5f) <= tolerance;
+		benchmarkLog("[V132 Vertex Bounds] " + label + " | Slot=" + slot + " | Start=" + vertexStart + " | Count=" + vertexCount +
+			" | ExpectedMin=" + formatVector3(expectedMin) + " | ExpectedMax=" + formatVector3(expectedMax) +
+			" | ActualValid=" + actualValid +
+			" | ActualMin=(" + actualBounds.mMinX.ToString("F3") + "," + actualBounds.mMinY.ToString("F3") + ")" +
+			" | ActualMax=(" + actualBounds.mMaxX.ToString("F3") + "," + actualBounds.mMaxY.ToString("F3") + ")" +
+			" | ActualZ=" + actualBounds.mCenterZ.ToString("F3") + " | Valid=" + boundsNear);
+		return boundsNear;
+	}
+	protected bool validateFastSimpleQuadPositions(string label, FastImage image, FastUIMeshRenderer renderer, Vector3 renderOrigin, float tolerance)
+	{
+		if (image == null)
+		{
+			benchmarkLogError("[V132 Vertex Quad] " + label + " | Image=null | Valid=False");
+			return false;
+		}
+		RectTransform rect = image.transform as RectTransform;
+		int slot = image.getVertexSlot();
+		int vertexStart = renderer.getGeometryVertexStart(slot);
+		int vertexCount = renderer.getGeometryVertexCount(slot);
+		if (rect == null || slot < 0 || vertexStart < 0 || vertexCount != 4)
+		{
+			benchmarkLogError("[V132 Vertex Quad] " + label + " | Slot=" + slot + " | Start=" + vertexStart + " | Count=" + vertexCount + " | ExpectedCount=4 | Valid=False");
+			return false;
+		}
+		Vector3[] expectedCanvas = new Vector3[4];
+		rect.GetWorldCorners(expectedCanvas);
+		for (int i = 0; i < 4; ++i)
+		{
+			expectedCanvas[i] = mFastRoot.transform.InverseTransformPoint(expectedCanvas[i]);
+		}
+		Vector3[] actualRaw = new Vector3[4];
+		bool readValid = true;
+		float maxRenderLocalDelta = 0.0f;
+		float maxCanvasLocalDelta = 0.0f;
+		for (int i = 0; i < 4; ++i)
+		{
+			if (!renderer.tryGetRawPosition(vertexStart + i, out actualRaw[i]))
+			{
+				readValid = false;
+				continue;
+			}
+			Vector3 expectedRenderLocal = expectedCanvas[i] - renderOrigin;
+			maxRenderLocalDelta = Mathf.Max(maxRenderLocalDelta, Vector3.Distance(actualRaw[i], expectedRenderLocal));
+			maxCanvasLocalDelta = Mathf.Max(maxCanvasLocalDelta, Vector3.Distance(actualRaw[i], expectedCanvas[i]));
+		}
+		bool renderLocalValid = readValid && maxRenderLocalDelta <= tolerance;
+		benchmarkLog("[V132 Vertex Quad] " + label + " | Slot=" + slot + " | Start=" + vertexStart + " | Count=" + vertexCount +
+			" | Origin=" + formatVector3(renderOrigin) + " | MaxDeltaRenderLocal=" + maxRenderLocalDelta.ToString("F4") +
+			" | MaxDeltaCanvasLocal=" + maxCanvasLocalDelta.ToString("F4") + " | ReadValid=" + readValid + " | Valid=" + renderLocalValid);
+		for (int i = 0; i < 4; ++i)
+		{
+			benchmarkLog("[V132 Vertex Quad Point] " + label + " | I=" + i + " | Canvas=" + formatVector3(expectedCanvas[i]) +
+				" | RenderExpected=" + formatVector3(expectedCanvas[i] - renderOrigin) + " | Raw=" + formatVector3(actualRaw[i]));
+		}
+		return renderLocalValid;
+	}
+	protected void getRectCanvasLocalBounds(RectTransform rect, out Vector3 min, out Vector3 max)
+	{
+		Vector3[] corners = new Vector3[4];
+		rect.GetWorldCorners(corners);
+		for (int i = 0; i < 4; ++i)
+		{
+			corners[i] = mFastRoot.transform.InverseTransformPoint(corners[i]);
+		}
+		min = corners[0];
+		max = corners[0];
+		for (int i = 1; i < 4; ++i)
+		{
+			min = Vector3.Min(min, corners[i]);
+			max = Vector3.Max(max, corners[i]);
+		}
+	}
+	protected string formatVector3(Vector3 value)
+	{
+		return "(" + value.x.ToString("F3") + "," + value.y.ToString("F3") + "," + value.z.ToString("F3") + ")";
+	}
+	protected Rect projectFastRectToScreen(RectTransform rect)
+	{
+		Vector3[] corners = new Vector3[4];
+		rect.GetWorldCorners(corners);
+		return projectCornersToScreen(corners, true);
+	}
+	protected Rect projectUGUIRectToScreen(RectTransform rect)
+	{
+		Vector3[] corners = new Vector3[4];
+		rect.GetWorldCorners(corners);
+		return projectCornersToScreen(corners, false);
+	}
+	protected Rect projectCornersToScreen(Vector3[] corners, bool useBenchmarkCamera)
+	{
+		float minX = float.MaxValue;
+		float minY = float.MaxValue;
+		float maxX = float.MinValue;
+		float maxY = float.MinValue;
+		for (int i = 0; i < corners.Length; ++i)
+		{
+			Vector2 screenPoint;
+			if (useBenchmarkCamera)
+			{
+				Vector3 projected = mBenchmarkCamera.WorldToScreenPoint(corners[i]);
+				screenPoint = new Vector2(projected.x, projected.y);
+			}
+			else
+			{
+				screenPoint = RectTransformUtility.WorldToScreenPoint(null, corners[i]);
+			}
+			minX = Mathf.Min(minX, screenPoint.x);
+			minY = Mathf.Min(minY, screenPoint.y);
+			maxX = Mathf.Max(maxX, screenPoint.x);
+			maxY = Mathf.Max(maxY, screenPoint.y);
+		}
+		return Rect.MinMaxRect(minX, minY, maxX, maxY);
+	}
+	protected bool rectSizeNear(Rect a, Rect b, float tolerance)
+	{
+		return Mathf.Abs(a.width - b.width) <= tolerance && Mathf.Abs(a.height - b.height) <= tolerance;
+	}
+	protected bool rectSizeNear(Rect rect, Vector2 expectedSize, float tolerance)
+	{
+		return Mathf.Abs(rect.width - expectedSize.x) <= tolerance && Mathf.Abs(rect.height - expectedSize.y) <= tolerance;
+	}
+	protected string formatScreenRect(Rect rect)
+	{
+		return "C(" + rect.center.x.ToString("F1") + "," + rect.center.y.ToString("F1") + ")/S(" + rect.width.ToString("F1") + "," + rect.height.ToString("F1") + ")";
+	}
 	protected void createFastInventoryOneFrame()
 	{
 		reportInitializationProgress("FastGUI.OneFrameCreate", 0, mItemCount, true);
@@ -3756,9 +4312,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mFastRoot = new GameObject("FastUI_Inventory", typeof(RectTransform));
 		RectTransform rootRect = mFastRoot.GetComponent<RectTransform>();
 		rootRect.SetParent(transform, false);
-		setupRect(rootRect, mWindowSize, new Vector3(-650.0f, 0.0f, 0.0f));
+		// FastCanvas/MeshRenderer必须保持在世界原点。窗口偏移放到Canvas下面的Window节点，避免顶点世界坐标与Renderer Transform重复应用位移。
+		setupRect(rootRect, mWindowSize, Vector3.zero);
 		mFastCanvas = mFastRoot.AddComponent<FastCanvas>();
-		// V125基准继续显式开启RenderOrigin；生产默认仍关闭。Vertex/Index上传后端均默认DirectGPUBuffer，不支持时各自稳定回退MeshCPUCopy。
+		// 历史V125/V1基准继续固定Stable Index，保证与既有版本统计口径连续；
+		// V55 CompactIndex专项会单独切换到V140正式Compact路径进行A/B。
+		mFastCanvas.setCompactIndexMode(false);
 		mFastCanvas.setRenderOriginShiftEnabled(true);
 		if (mImageMaterial != null)
 		{
@@ -3766,10 +4325,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		mFastCanvas.setSortingLayer("Default");
 		mFastCanvas.setSortingOrder(0);
-		createFastRawImage("WindowBackground", rootRect, mWindowSize, Vector3.zero, mTextureA, new Color(0.10f, 0.11f, 0.14f, 1.0f));
-		createFastHeader(rootRect);
-		createFastTabs(rootRect);
-		RectTransform viewport = createRect("Viewport", rootRect, mViewportSize, new Vector3(-150.0f, -40.0f, 0.0f));
+		mFastWindowRect = createRect("Window", rootRect, mWindowSize, new Vector3(-mComparisonWindowOffsetX, 0.0f, 0.0f));
+		mFastWindowRect.localScale = new Vector3(mComparisonDisplayScale, mComparisonDisplayScale, 1.0f);
+		mFastWindowBackground = createFastImage("WindowBackground", mFastWindowRect, mWindowSize, Vector3.zero, mInventoryAtlas.mDetailBackground, new Color(0.10f, 0.11f, 0.14f, 1.0f), FastUIImageType.Sliced);
+		createFastHeader(mFastWindowRect);
+		createFastTabs(mFastWindowRect);
+		RectTransform viewport = createRect("Viewport", mFastWindowRect, mViewportSize, new Vector3(-150.0f, -40.0f, 0.0f));
 		mFastViewportRect = viewport;
 		mFastViewportClip = viewport.gameObject.AddComponent<FastRectMask2D>();
 		float contentHeight = getContentHeight();
@@ -3786,7 +4347,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		mFastCreateItemsMS = (Stopwatch.GetTimestamp() - createStageStart) * TICK_TO_MS;
 		createStageStart = Stopwatch.GetTimestamp();
-		createFastDetailPanel(rootRect);
+		createFastDetailPanel(mFastWindowRect);
 		mFastCreateDetailMS = (Stopwatch.GetTimestamp() - createStageStart) * TICK_TO_MS;
 		reportInitializationProgress("FastGUI.OneFrameCreated", mItemCount, mItemCount, true);
 	}
@@ -3802,8 +4363,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mUGUICanvas.sortingOrder = 100;
 		CanvasScaler scaler = mUGUIRoot.GetComponent<CanvasScaler>();
 		scaler.uiScaleMode = CanvasScaler.ScaleMode.ConstantPixelSize;
-		RectTransform window = createRect("Window", rootRect, mWindowSize, new Vector3(650.0f, 0.0f, 0.0f));
-		createUGUIRawImage("WindowBackground", window, mWindowSize, Vector3.zero, mTextureA, new Color(0.10f, 0.11f, 0.14f, 1.0f));
+		RectTransform window = createRect("Window", rootRect, mWindowSize, new Vector3(mComparisonWindowOffsetX, 0.0f, 0.0f));
+		window.localScale = new Vector3(mComparisonDisplayScale, mComparisonDisplayScale, 1.0f);
+		mUGUIWindowRect = window;
+		createUGUIImage("WindowBackground", window, mWindowSize, Vector3.zero, mInventoryAtlas.mDetailBackground, new Color(0.10f, 0.11f, 0.14f, 1.0f), Image.Type.Sliced);
 		createUGUIHeader(window);
 		createUGUITabs(window);
 		RectTransform viewport = createRect("Viewport", window, mViewportSize, new Vector3(-150.0f, -40.0f, 0.0f));
@@ -3828,17 +4391,17 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		Vector3 itemPosition = getItemPosition(index);
 		RectTransform root = createRect("Item_" + index, parent, mItemSize, itemPosition);
 		FastUIVisibility visibility = root.gameObject.AddComponent<FastUIVisibility>();
-		FastRawImage background = createFastRawImage("Background", root, mItemSize, Vector3.zero, mTextureA, new Color(0.16f, 0.17f, 0.20f, 1.0f));
+		FastImage background = createFastImage("Background", root, mItemSize, Vector3.zero, mInventoryAtlas.mSlotBackground, new Color(0.86f, 0.90f, 1.0f, 1.0f), FastUIImageType.Sliced);
 		RectTransform content = createRect("ContentLayer", root, mItemSize, Vector3.zero);
-		FastRawImage icon = createFastRawImage("Icon", content, new Vector2(54.0f, 54.0f), new Vector3(0.0f, 4.0f, 0.0f), (index & 1) == 0 ? mTextureA : mTextureB, Color.white);
-		FastRawImage quality = createFastRawImage("QualityFrame", content, new Vector2(62.0f, 62.0f), new Vector3(0.0f, 4.0f, 0.0f), mTextureA, getQualityColor(index));
+		FastImage icon = createFastImage("Icon", content, new Vector2(54.0f, 54.0f), new Vector3(0.0f, 4.0f, 0.0f), getInventoryIconSprite(index), Color.white);
+		FastImage quality = createFastImage("QualityFrame", content, new Vector2(62.0f, 62.0f), new Vector3(0.0f, 4.0f, 0.0f), mInventoryAtlas.mQualityFrame, getQualityColor(index));
 		RectTransform state = createRect("StateLayer", content, mItemSize, Vector3.zero);
-		FastRawImage bind = createFastRawImage("Bind", state, new Vector2(15.0f, 15.0f), new Vector3(-24.0f, 24.0f, 0.0f), mTextureB, new Color(0.4f, 0.8f, 1.0f, 1.0f));
-		FastRawImage lockIcon = createFastRawImage("Lock", state, new Vector2(15.0f, 15.0f), new Vector3(24.0f, 24.0f, 0.0f), mTextureB, new Color(1.0f, 0.65f, 0.2f, 1.0f));
+		FastImage bind = createFastImage("Bind", state, new Vector2(15.0f, 15.0f), new Vector3(-24.0f, 24.0f, 0.0f), mInventoryAtlas.mBindIcon, Color.white);
+		FastImage lockIcon = createFastImage("Lock", state, new Vector2(15.0f, 15.0f), new Vector3(24.0f, 24.0f, 0.0f), mInventoryAtlas.mLockIcon, Color.white);
 		RectTransform textLayer = createRect("TextLayer", content, mItemSize, Vector3.zero);
 		FastText count = createFastText("Count", textLayer, new Vector2(42.0f, 18.0f), new Vector3(15.0f, -25.0f, 0.0f), "0", 15.0f, FastUITextHorizontalAlignment.Right);
 		FastText level = createFastText("Level", textLayer, new Vector2(30.0f, 18.0f), new Vector3(-20.0f, -25.0f, 0.0f), "1", 14.0f, FastUITextHorizontalAlignment.Left);
-		FastRawImage selected = createFastRawImage("Selected", root, new Vector2(68.0f, 68.0f), Vector3.zero, mTextureA, new Color(1.0f, 0.85f, 0.2f, 0.32f));
+		FastImage selected = createFastImage("Selected", root, new Vector2(68.0f, 68.0f), Vector3.zero, mInventoryAtlas.mSelected, Color.white);
 		selected.setVisible(false);
 		return new FastItemView
 		{
@@ -3858,17 +4421,17 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		Vector3 itemPosition = getItemPosition(index);
 		RectTransform root = createRect("Item_" + index, parent, mItemSize, itemPosition);
-		RawImage background = createUGUIRawImage("Background", root, mItemSize, Vector3.zero, mTextureA, new Color(0.16f, 0.17f, 0.20f, 1.0f));
+		Image background = createUGUIImage("Background", root, mItemSize, Vector3.zero, mInventoryAtlas.mSlotBackground, new Color(0.86f, 0.90f, 1.0f, 1.0f), Image.Type.Sliced);
 		RectTransform content = createRect("ContentLayer", root, mItemSize, Vector3.zero);
-		RawImage icon = createUGUIRawImage("Icon", content, new Vector2(54.0f, 54.0f), new Vector3(0.0f, 4.0f, 0.0f), (index & 1) == 0 ? mTextureA : mTextureB, Color.white);
-		RawImage quality = createUGUIRawImage("QualityFrame", content, new Vector2(62.0f, 62.0f), new Vector3(0.0f, 4.0f, 0.0f), mTextureA, getQualityColor(index));
+		Image icon = createUGUIImage("Icon", content, new Vector2(54.0f, 54.0f), new Vector3(0.0f, 4.0f, 0.0f), getInventoryIconSprite(index), Color.white);
+		Image quality = createUGUIImage("QualityFrame", content, new Vector2(62.0f, 62.0f), new Vector3(0.0f, 4.0f, 0.0f), mInventoryAtlas.mQualityFrame, getQualityColor(index));
 		RectTransform state = createRect("StateLayer", content, mItemSize, Vector3.zero);
-		RawImage bind = createUGUIRawImage("Bind", state, new Vector2(15.0f, 15.0f), new Vector3(-24.0f, 24.0f, 0.0f), mTextureB, new Color(0.4f, 0.8f, 1.0f, 1.0f));
-		RawImage lockIcon = createUGUIRawImage("Lock", state, new Vector2(15.0f, 15.0f), new Vector3(24.0f, 24.0f, 0.0f), mTextureB, new Color(1.0f, 0.65f, 0.2f, 1.0f));
+		Image bind = createUGUIImage("Bind", state, new Vector2(15.0f, 15.0f), new Vector3(-24.0f, 24.0f, 0.0f), mInventoryAtlas.mBindIcon, Color.white);
+		Image lockIcon = createUGUIImage("Lock", state, new Vector2(15.0f, 15.0f), new Vector3(24.0f, 24.0f, 0.0f), mInventoryAtlas.mLockIcon, Color.white);
 		RectTransform textLayer = createRect("TextLayer", content, mItemSize, Vector3.zero);
 		TextMeshProUGUI count = createUGUIText("Count", textLayer, new Vector2(42.0f, 18.0f), new Vector3(15.0f, -25.0f, 0.0f), "0", 15.0f, TextAlignmentOptions.Right);
 		TextMeshProUGUI level = createUGUIText("Level", textLayer, new Vector2(30.0f, 18.0f), new Vector3(-20.0f, -25.0f, 0.0f), "1", 14.0f, TextAlignmentOptions.Left);
-		RawImage selected = createUGUIRawImage("Selected", root, new Vector2(68.0f, 68.0f), Vector3.zero, mTextureA, new Color(1.0f, 0.85f, 0.2f, 0.32f));
+		Image selected = createUGUIImage("Selected", root, new Vector2(68.0f, 68.0f), Vector3.zero, mInventoryAtlas.mSelected, Color.white);
 		selected.enabled = false;
 		return new UGUIItemView
 		{
@@ -3886,35 +4449,34 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected void createFastHeader(RectTransform window)
 	{
 		RectTransform header = createRect("Header", window, new Vector2(1080.0f, 90.0f), new Vector3(0.0f, 470.0f, 0.0f));
-		createFastRawImage("HeaderBG", header, new Vector2(1080.0f, 90.0f), Vector3.zero, mTextureA, new Color(0.12f, 0.13f, 0.17f, 1.0f));
+		createFastImage("HeaderBG", header, new Vector2(1080.0f, 90.0f), Vector3.zero, mInventoryAtlas.mHeaderBackground, Color.white, FastUIImageType.Sliced);
 		createFastText("Title", header, new Vector2(260.0f, 52.0f), new Vector3(-380.0f, 0.0f, 0.0f), "背包", 30.0f, FastUITextHorizontalAlignment.Left);
 		RectTransform currencies = createRect("Currencies", header, new Vector2(570.0f, 54.0f), new Vector3(380.0f, 0.0f, 0.0f));
 		if (mFastEnableSOA && mFastEnableSuggestedSOA)
 		{
 			mFastCurrencySOAGroup = currencies.gameObject.AddComponent<FastSOARenderGroup>();
+			mFastCurrencySOAGroup.setAllowAdjacentGroupMerge(mFastEnableAdjacentSOAMerge);
 		}
 		for (int i = 0; i < 3; ++i)
 		{
 			float localX = -190.0f + i * 190.0f;
 			RectTransform record = createRect("Currency_" + i, currencies, new Vector2(180.0f, 54.0f), new Vector3(localX, 0.0f, 0.0f));
-			createFastRawImage("Icon", record, new Vector2(32.0f, 32.0f), new Vector3(-54.0f, 0.0f, 0.0f), mTextureB, Color.white);
-			createFastText("Text", record, new Vector2(120.0f, 36.0f), new Vector3(21.0f, 0.0f, 0.0f),
-				mNumberStrings[1000 + i * 357], 20.0f, FastUITextHorizontalAlignment.Left);
+			createFastImage("Icon", record, new Vector2(32.0f, 32.0f), new Vector3(-54.0f, 0.0f, 0.0f), getInventoryIconSprite(20 + i), Color.white);
+			createFastText("Text", record, new Vector2(120.0f, 36.0f), new Vector3(21.0f, 0.0f, 0.0f), mNumberStrings[1000 + i * 357], 20.0f, FastUITextHorizontalAlignment.Left);
 		}
 	}
 	protected void createUGUIHeader(RectTransform window)
 	{
 		RectTransform header = createRect("Header", window, new Vector2(1080.0f, 90.0f), new Vector3(0.0f, 470.0f, 0.0f));
-		createUGUIRawImage("HeaderBG", header, new Vector2(1080.0f, 90.0f), Vector3.zero, mTextureA, new Color(0.12f, 0.13f, 0.17f, 1.0f));
+		createUGUIImage("HeaderBG", header, new Vector2(1080.0f, 90.0f), Vector3.zero, mInventoryAtlas.mHeaderBackground, Color.white, Image.Type.Sliced);
 		createUGUIText("Title", header, new Vector2(260.0f, 52.0f), new Vector3(-380.0f, 0.0f, 0.0f), "背包", 30.0f, TextAlignmentOptions.Left);
 		RectTransform currencies = createRect("Currencies", header, new Vector2(570.0f, 54.0f), new Vector3(380.0f, 0.0f, 0.0f));
 		for (int i = 0; i < 3; ++i)
 		{
 			float localX = -190.0f + i * 190.0f;
 			RectTransform record = createRect("Currency_" + i, currencies, new Vector2(180.0f, 54.0f), new Vector3(localX, 0.0f, 0.0f));
-			createUGUIRawImage("Icon", record, new Vector2(32.0f, 32.0f), new Vector3(-54.0f, 0.0f, 0.0f), mTextureB, Color.white);
-			createUGUIText("Text", record, new Vector2(120.0f, 36.0f), new Vector3(21.0f, 0.0f, 0.0f),
-				mNumberStrings[1000 + i * 357], 20.0f, TextAlignmentOptions.Left);
+			createUGUIImage("Icon", record, new Vector2(32.0f, 32.0f), new Vector3(-54.0f, 0.0f, 0.0f), getInventoryIconSprite(20 + i), Color.white);
+			createUGUIText("Text", record, new Vector2(120.0f, 36.0f), new Vector3(21.0f, 0.0f, 0.0f), mNumberStrings[1000 + i * 357], 20.0f, TextAlignmentOptions.Left);
 		}
 	}
 	protected void createFastTabs(RectTransform window)
@@ -3923,11 +4485,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		if (mFastEnableSOA && mFastEnableSuggestedSOA)
 		{
 			mFastTabsSOAGroup = tabs.gameObject.AddComponent<FastSOARenderGroup>();
+			mFastTabsSOAGroup.setAllowAdjacentGroupMerge(mFastEnableAdjacentSOAMerge);
 		}
 		for (int i = 0; i < 6; ++i)
 		{
 			RectTransform tab = createRect("Tab_" + i, tabs, new Vector2(124.0f, 48.0f), new Vector3(-330.0f + i * 132.0f, 0.0f, 0.0f));
-			createFastRawImage("BG", tab, new Vector2(124.0f, 48.0f), Vector3.zero, mTextureA, i == 0 ? new Color(0.35f, 0.42f, 0.62f, 1.0f) : new Color(0.18f, 0.20f, 0.26f, 1.0f));
+			createFastImage("BG", tab, new Vector2(124.0f, 48.0f), Vector3.zero, mInventoryAtlas.mTabBackground, i == 0 ? Color.white : new Color(0.62f, 0.68f, 0.78f, 1.0f), FastUIImageType.Sliced);
 			createFastText("Text", tab, new Vector2(100.0f, 32.0f), Vector3.zero, "分类" + (i + 1), 18.0f, FastUITextHorizontalAlignment.Center);
 		}
 	}
@@ -3937,15 +4500,15 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		for (int i = 0; i < 6; ++i)
 		{
 			RectTransform tab = createRect("Tab_" + i, tabs, new Vector2(124.0f, 48.0f), new Vector3(-330.0f + i * 132.0f, 0.0f, 0.0f));
-			createUGUIRawImage("BG", tab, new Vector2(124.0f, 48.0f), Vector3.zero, mTextureA, i == 0 ? new Color(0.35f, 0.42f, 0.62f, 1.0f) : new Color(0.18f, 0.20f, 0.26f, 1.0f));
+			createUGUIImage("BG", tab, new Vector2(124.0f, 48.0f), Vector3.zero, mInventoryAtlas.mTabBackground, i == 0 ? Color.white : new Color(0.62f, 0.68f, 0.78f, 1.0f), Image.Type.Sliced);
 			createUGUIText("Text", tab, new Vector2(100.0f, 32.0f), Vector3.zero, "分类" + (i + 1), 18.0f, TextAlignmentOptions.Center);
 		}
 	}
 	protected void createFastDetailPanel(RectTransform window)
 	{
 		RectTransform detail = createRect("Detail", window, new Vector2(300.0f, 900.0f), new Vector3(425.0f, -40.0f, 0.0f));
-		createFastRawImage("BG", detail, new Vector2(300.0f, 900.0f), Vector3.zero, mTextureA, new Color(0.13f, 0.14f, 0.18f, 1.0f));
-		mFastDetailIcon = createFastRawImage("Icon", detail, new Vector2(120.0f, 120.0f), new Vector3(0.0f, 320.0f, 0.0f), mTextureA, Color.white);
+		createFastImage("BG", detail, new Vector2(300.0f, 900.0f), Vector3.zero, mInventoryAtlas.mDetailBackground, Color.white, FastUIImageType.Sliced);
+		mFastDetailIcon = createFastImage("Icon", detail, new Vector2(120.0f, 120.0f), new Vector3(0.0f, 320.0f, 0.0f), getInventoryIconSprite(0), Color.white);
 		mFastDetailName = createFastText("Name", detail, new Vector2(250.0f, 46.0f), new Vector3(0.0f, 230.0f, 0.0f), mItemNames[0], 24.0f, FastUITextHorizontalAlignment.Center);
 		mFastDetailDescription = createFastText("Description", detail, new Vector2(250.0f, 260.0f), new Vector3(0.0f, 70.0f, 0.0f), mItemDescriptions[0], 17.0f, FastUITextHorizontalAlignment.Left);
 		mFastDetailDescription.setVerticalAlignment(FastUITextVerticalAlignment.Top);
@@ -3958,14 +4521,37 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected void createUGUIDetailPanel(RectTransform window)
 	{
 		RectTransform detail = createRect("Detail", window, new Vector2(300.0f, 900.0f), new Vector3(425.0f, -40.0f, 0.0f));
-		createUGUIRawImage("BG", detail, new Vector2(300.0f, 900.0f), Vector3.zero, mTextureA, new Color(0.13f, 0.14f, 0.18f, 1.0f));
-		mUGUIDetailIcon = createUGUIRawImage("Icon", detail, new Vector2(120.0f, 120.0f), new Vector3(0.0f, 320.0f, 0.0f), mTextureA, Color.white);
+		createUGUIImage("BG", detail, new Vector2(300.0f, 900.0f), Vector3.zero, mInventoryAtlas.mDetailBackground, Color.white, Image.Type.Sliced);
+		mUGUIDetailIcon = createUGUIImage("Icon", detail, new Vector2(120.0f, 120.0f), new Vector3(0.0f, 320.0f, 0.0f), getInventoryIconSprite(0), Color.white);
 		mUGUIDetailName = createUGUIText("Name", detail, new Vector2(250.0f, 46.0f), new Vector3(0.0f, 230.0f, 0.0f), mItemNames[0], 24.0f, TextAlignmentOptions.Center);
 		mUGUIDetailDescription = createUGUIText("Description", detail, new Vector2(250.0f, 260.0f), new Vector3(0.0f, 70.0f, 0.0f), mItemDescriptions[0], 17.0f, TextAlignmentOptions.TopLeft);
 		for (int i = 0; i < 6; ++i)
 		{
 			createUGUIText("Property_" + i, detail, new Vector2(240.0f, 28.0f), new Vector3(0.0f, -120.0f - i * 34.0f, 0.0f), "属性" + (i + 1) + "  +" + (20 + i * 7), 16.0f, TextAlignmentOptions.Left);
 		}
+	}
+	protected FastImage createFastImage(string name, RectTransform parent, Vector2 size, Vector3 position, Sprite sprite, Color color, FastUIImageType type = FastUIImageType.Simple)
+	{
+		RectTransform rect = createRect(name, parent, size, position);
+		FastImage image = rect.gameObject.AddComponent<FastImage>();
+		image.setSprite(sprite);
+		image.setType(type);
+		image.setColor(color);
+		return image;
+	}
+	protected Image createUGUIImage(string name, RectTransform parent, Vector2 size, Vector3 position, Sprite sprite, Color color, Image.Type type = Image.Type.Simple)
+	{
+		RectTransform rect = createRect(name, parent, size, position);
+		Image image = rect.gameObject.AddComponent<Image>();
+		image.sprite = sprite;
+		image.type = type;
+		image.color = color;
+		image.raycastTarget = false;
+		if (mImageMaterial != null)
+		{
+			image.material = mImageMaterial;
+		}
+		return image;
 	}
 	protected FastRawImage createFastRawImage(string name, RectTransform parent, Vector2 size, Vector3 position, Texture texture, Color color)
 	{
@@ -4050,14 +4636,52 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		mFastRectCount = mFastRoot.GetComponentsInChildren<RectTransform>(true).Length;
 		mFastRenderElementCount = mFastRoot.GetComponentsInChildren<FastUIRenderElement>(true).Length;
+		mFastImageCount = mFastRoot.GetComponentsInChildren<FastImage>(true).Length;
+		mFastRawImageCount = mFastRoot.GetComponentsInChildren<FastRawImage>(true).Length;
 		mFastTextCount = mFastRoot.GetComponentsInChildren<FastText>(true).Length;
 		mFastHierarchyDepth = getMaxHierarchyDepth(mFastRoot.transform);
 		mUGUIRectCount = mUGUIRoot.GetComponentsInChildren<RectTransform>(true).Length;
 		mUGUIGraphicCount = mUGUIRoot.GetComponentsInChildren<Graphic>(true).Length;
+		mUGUIImageCount = mUGUIRoot.GetComponentsInChildren<Image>(true).Length;
 		mUGUIRawImageCount = mUGUIRoot.GetComponentsInChildren<RawImage>(true).Length;
 		mUGUITextCount = mUGUIRoot.GetComponentsInChildren<TextMeshProUGUI>(true).Length;
 		mUGUICanvasRendererCount = mUGUIRoot.GetComponentsInChildren<CanvasRenderer>(true).Length;
 		mUGUIHierarchyDepth = getMaxHierarchyDepth(mUGUIRoot.transform);
+	}
+	protected bool isInventoryAtlasValid()
+	{
+		return mInventoryAtlas != null && mInventoryAtlas.mTexture != null && mInventoryAtlas.mSlotBackground != null &&
+			mInventoryAtlas.mQualityFrame != null && mInventoryAtlas.mBindIcon != null && mInventoryAtlas.mLockIcon != null &&
+			mInventoryAtlas.mSelected != null && mInventoryAtlas.mHeaderBackground != null && mInventoryAtlas.mTabBackground != null &&
+			mInventoryAtlas.mDetailBackground != null && mInventoryAtlas.mItemIcons != null && mInventoryAtlas.mItemIcons.Length > 1;
+	}
+	protected Sprite getInventoryIconSprite(int index)
+	{
+		return mInventoryAtlas != null ? mInventoryAtlas.getItemIcon(index) : null;
+	}
+	protected bool validateNormalSpriteUsage()
+	{
+		Texture atlasTexture = mInventoryAtlas != null ? mInventoryAtlas.mTexture : null;
+		bool fastItemsValid = true;
+		bool uguiItemsValid = true;
+		for (int i = 0; i < mItemCount; ++i)
+		{
+			FastItemView fast = mFastItems[i];
+			UGUIItemView ugui = mUGUIItems[i];
+			fastItemsValid &= fast != null && fast.mIcon != null && fast.mIcon.getSprite() != null && fast.mIcon.getRenderTexture() == atlasTexture;
+			uguiItemsValid &= ugui != null && ugui.mIcon != null && ugui.mIcon.sprite != null && ugui.mIcon.sprite.texture == atlasTexture;
+		}
+		bool valid = isInventoryAtlasValid() && fastItemsValid && uguiItemsValid && mFastImageCount > 0 && mUGUIImageCount > 0 &&
+			mFastRawImageCount == 0 && mUGUIRawImageCount == 0;
+		benchmarkLog("[Inventory Sprite Usage] Atlas=" + (atlasTexture != null ? atlasTexture.name : "null") +
+			" | FastImage=" + mFastImageCount + " | FastRawImage=" + mFastRawImageCount + " | UGUIImage=" + mUGUIImageCount +
+			" | UGUIRawImage=" + mUGUIRawImageCount + " | ItemSpriteTextureShared=" + (fastItemsValid && uguiItemsValid) +
+			" | NormalSpriteUsage=" + valid);
+		if (!valid)
+		{
+			benchmarkLogError("[Inventory Sprite Usage] 主背包不是正常Sprite/Image模型，停止Benchmark。请重新生成Inventory Benchmark场景。");
+		}
+		return valid;
 	}
 	protected int getMaxHierarchyDepth(Transform root)
 	{
@@ -4086,13 +4710,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | CppConfiguration:" + getCppConfigurationName() + "\n" +
 			"EasyECS:Unsafe=" + unsafeBackend + (renderer != null ? " | Position=" + renderer.getPositionBackendName() + " | Range=" + renderer.getRangeBackendName() +
 			" | TransformNode=" + mFastCanvas.getTransformNodeBackendName() : "") + "\n" +
-			"Inventory:Profile=V125_AutoIndex_BaselineInventory | Items=" + mItemCount + " | Columns=" + mColumnCount + " | VisibleRefresh=" + mVisibleRefreshCount +
+			"Inventory:Profile=NormalSpriteInventory | Items=" + mItemCount + " | Columns=" + mColumnCount + " | VisibleRefresh=" + mVisibleRefreshCount +
 			" | BatchRefresh=" + mBatchRefreshCount + " | StressRefresh=" + mStressRefreshCount + "x" + V125_STRESS_MUTATION_PASSES +
 			" | ScatterRefresh=" + mScatterRefreshCount + " | InitMode=OneFrameSync" +
 			" | VisualElements/Item=8 | Text/Item=2 | Mask=FastRectMask2D(Stencil)/RectMask2D | Layout=ManualSamePositions" +
-			" | FastSOA=" + mFastEnableSOA + " | SuggestedSOA=" + mFastEnableSuggestedSOA + " | SOAMode=FixedStructure\n" +
-			"FastUI:Rects=" + mFastRectCount + " | RenderElements=" + mFastRenderElementCount + " | Text=" + mFastTextCount + " | HierarchyDepth=" + mFastHierarchyDepth + "\n" +
-			"UGUI:Rects=" + mUGUIRectCount + " | Graphics=" + mUGUIGraphicCount + " | RawImage=" + mUGUIRawImageCount + " | TMP=" + mUGUITextCount +
+			" | FastSOA=" + mFastEnableSOA + " | SuggestedSOA=" + mFastEnableSuggestedSOA + " | AdjacentSOAMerge=" + mFastEnableAdjacentSOAMerge + " | SOAMode=FixedStructure\n" +
+			"FastUI:Rects=" + mFastRectCount + " | RenderElements=" + mFastRenderElementCount + " | FastImage=" + mFastImageCount + " | FastRawImage=" + mFastRawImageCount + " | Text=" + mFastTextCount + " | HierarchyDepth=" + mFastHierarchyDepth + "\n" +
+			"UGUI:Rects=" + mUGUIRectCount + " | Graphics=" + mUGUIGraphicCount + " | Image=" + mUGUIImageCount + " | RawImage=" + mUGUIRawImageCount + " | TMP=" + mUGUITextCount +
 			" | CanvasRenderer=" + mUGUICanvasRendererCount + " | HierarchyDepth=" + mUGUIHierarchyDepth + "\n" +
 			"Sequence:FastUI-A -> UGUI-A -> UGUI-B -> FastUI-B | StabilitySpread<=20%\n" +
 			"V1 Scope:FastUI=Mutation+FastCanvas CPU; UGUI=Mutation+Canvas.ForceUpdateCanvases. Native Canvas.BuildBatch/RenderThread/GPU不在本轮统计范围.");
@@ -4266,7 +4890,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			case InventoryCase.VisiblePageRefresh: return "可见区批量" + mVisibleRefreshCount + "道具混合刷新";
 			case InventoryCase.FullInventoryRebind: return "整理背包" + mItemCount + "道具全量重绑";
 			case InventoryCase.QuantityTextRefresh: return mBatchRefreshCount + "数量文字变化";
-			case InventoryCase.IconTextureRefresh: return mBatchRefreshCount + "图标Texture变化";
+			case InventoryCase.IconSpriteRefresh: return mBatchRefreshCount + "图标同图集Sprite变化";
 			case InventoryCase.ContentScroll: return "背包Content持续滚动+裁剪";
 			case InventoryCase.SelectionDetailRefresh: return "选中道具+详情面板刷新";
 			case InventoryCase.FilterToggle: return "筛选显隐" + mBatchRefreshCount + "个Item(FastVisibility vs SetActive)";
@@ -4277,18 +4901,18 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			case InventoryCase.ItemRootPositionRefresh: return mVisibleRefreshCount + "Item Root整体移动";
 			case InventoryCase.IconSizeRefresh: return mBatchRefreshCount + "图标Size变化";
 			case InventoryCase.QualityColorRefresh: return mBatchRefreshCount + "Quality Color变化";
-			case InventoryCase.IconUVRefresh: return mBatchRefreshCount + "图标UV变化";
+			case InventoryCase.ScatteredIconSpriteRefresh: return mBatchRefreshCount + "离散图标同图集Sprite变化";
 			case InventoryCase.LeafVisibilityRefresh: return mBatchRefreshCount + "叶节点显隐(FastVisible vs Graphic.enabled)";
 			case InventoryCase.TextColorRefresh: return mBatchRefreshCount + "文本Color变化";
 			case InventoryCase.TextFontSizeRefresh: return mBatchRefreshCount + "文本FontSize变化";
 			case InventoryCase.IconTransformRefresh: return mVisibleRefreshCount + "图标Scale+Rotation变化";
 			case InventoryCase.RectMaskResize: return "Viewport FastRectMask2D尺寸变化";
-			case InventoryCase.StressMixedRefresh: return mStressRefreshCount + "Item重负荷复合刷新(Texture+Text+State+Geometry+Scroll)";
+			case InventoryCase.StressMixedRefresh: return mStressRefreshCount + "Item重负荷复合刷新(Sprite+Text+State+Geometry+Scroll)";
 			case InventoryCase.FullTextRefresh: return mItemCount + "Item全量双文本内容变化";
 			case InventoryCase.FullStateRefresh: return mItemCount + "Item全量状态变化(Color+2 Visibility)";
 			case InventoryCase.FullLeafVisibilityRefresh: return mItemCount + "叶节点全量显隐";
 			case InventoryCase.ScatteredFilterToggle: return mScatterRefreshCount + "Item离散子树显隐(FastUIVisibility vs SetActive)";
-			case InventoryCase.StressIconGeometryRefresh: return mStressRefreshCount + "图标复合Geometry变化(Size+UV+Position)";
+			case InventoryCase.StressIconGeometryRefresh: return mStressRefreshCount + "图标复合Geometry变化(Size+Sprite+Position)";
 			case InventoryCase.StressItemRootPositionRefresh: return mStressRefreshCount + "Item Root批量整体移动";
 			case InventoryCase.IconMaterialRefresh: return mBatchRefreshCount + "图标Material变化";
 			case InventoryCase.RectMaskPaddingRefresh: return "Viewport FastRectMask2D Padding变化";

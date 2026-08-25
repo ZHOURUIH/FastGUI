@@ -5,6 +5,7 @@ using UnityEngine;
 
 // 只在Editor事件触发时扫描，不进入Player，也不在Editor每帧扫描。
 // FixedStructure与单层SparseStructure都可以给出建议；不会自动添加组件或修改StructureMode。
+// Adjacent SOA Merge只分析相邻顶层Fixed Group的Batch收益，不做空间重叠检测；是否允许跨Group重排由开发者显式确认。
 [InitializeOnLoad]
 public static class FastSOAEditorAdvisor
 {
@@ -16,7 +17,7 @@ public static class FastSOAEditorAdvisor
 		public BatchKey(FastUIRenderElement element)
 		{
 			mCompatibilityID = element != null ? element.getSOACompatibilityID() : 0;
-			mMaterial = element is FastUIGraphicElement graphic ? graphic.getMaterial() : null;
+			mMaterial = element != null ? element.getMaterial() : null;
 			mTexture = element != null ? element.getRenderTexture() : null;
 		}
 		public bool equals(BatchKey other) { return mCompatibilityID == other.mCompatibilityID && mMaterial == other.mMaterial && mTexture == other.mTexture; }
@@ -35,6 +36,8 @@ public static class FastSOAEditorAdvisor
 	private const int MIN_BATCH_SAVING = 2;
 	private static readonly HashSet<int> mWarnedCandidates = new();
 	private static readonly HashSet<int> mCurrentCandidates = new();
+	private static readonly HashSet<long> mWarnedAdjacentPairs = new();
+	private static readonly HashSet<long> mCurrentAdjacentPairs = new();
 	private static bool mScanScheduled;
 	static FastSOAEditorAdvisor()
 	{
@@ -48,6 +51,7 @@ public static class FastSOAEditorAdvisor
 	public static void scanFromMenu()
 	{
 		mWarnedCandidates.Clear();
+		mWarnedAdjacentPairs.Clear();
 		int candidateCount = scanNow();
 		Debug.Log("[FastGUI SOA建议] 扫描完成 | Mode=" + (Application.isPlaying ? "Play" : "Edit") + " | Candidates=" + candidateCount);
 	}
@@ -79,6 +83,7 @@ public static class FastSOAEditorAdvisor
 			return 0;
 		}
 		mCurrentCandidates.Clear();
+		mCurrentAdjacentPairs.Clear();
 		FastCanvas[] canvases = Resources.FindObjectsOfTypeAll<FastCanvas>();
 		for (int i = 0; i < canvases.Length; ++i)
 		{
@@ -88,9 +93,11 @@ public static class FastSOAEditorAdvisor
 				continue;
 			}
 			scanTransform(canvas.transform, canvas, true);
+			scanAdjacentMergeSuggestions(canvas);
 		}
 		mWarnedCandidates.RemoveWhere(instanceID => !mCurrentCandidates.Contains(instanceID));
-		return mCurrentCandidates.Count;
+		mWarnedAdjacentPairs.RemoveWhere(pairKey => !mCurrentAdjacentPairs.Contains(pairKey));
+		return mCurrentCandidates.Count + mCurrentAdjacentPairs.Count;
 	}
 	private static bool isSceneObject(FastCanvas canvas)
 	{
@@ -141,6 +148,195 @@ public static class FastSOAEditorAdvisor
 		{
 			scanTransform(root.GetChild(i), canvas, false);
 		}
+	}
+	private sealed class AdjacentGroupCandidate
+	{
+		public FastSOARenderGroup mGroup;
+		public int mFirstOrder;
+		public int mLastOrder;
+		public int mElementCount;
+		public readonly List<List<FastUIRenderElement>> mRecords = new();
+	}
+	private static void scanAdjacentMergeSuggestions(FastCanvas canvas)
+	{
+		if (canvas == null)
+		{
+			return;
+		}
+		List<FastUIRenderElement> canvasOrder = new();
+		collectCanvasRenderElements(canvas.transform, canvas, canvasOrder);
+		if (canvasOrder.Count == 0)
+		{
+			return;
+		}
+		Dictionary<FastUIRenderElement, int> orderMap = new(canvasOrder.Count);
+		for (int i = 0; i < canvasOrder.Count; ++i)
+		{
+			if (canvasOrder[i] != null && !orderMap.ContainsKey(canvasOrder[i]))
+			{
+				orderMap.Add(canvasOrder[i], i);
+			}
+		}
+		FastSOARenderGroup[] groups = canvas.GetComponentsInChildren<FastSOARenderGroup>(true);
+		List<AdjacentGroupCandidate> candidates = new();
+		for (int i = 0; i < groups.Length; ++i)
+		{
+			FastSOARenderGroup group = groups[i];
+			if (group == null || !group.enabled || !group.gameObject.activeInHierarchy || group.getStructureMode() != FastSOAStructureMode.FixedStructure ||
+				hasSOAAncestor(group.transform, canvas) || hasSOADescendant(group.transform))
+			{
+				continue;
+			}
+			if (tryBuildAdjacentCandidate(group, canvas, orderMap, out AdjacentGroupCandidate candidate))
+			{
+				candidates.Add(candidate);
+			}
+		}
+		candidates.Sort((a, b) => a.mFirstOrder.CompareTo(b.mFirstOrder));
+		for (int i = 0; i + 1 < candidates.Count; ++i)
+		{
+			AdjacentGroupCandidate first = candidates[i];
+			AdjacentGroupCandidate second = candidates[i + 1];
+			if (first.mLastOrder + 1 != second.mFirstOrder || first.mElementCount != second.mElementCount ||
+				!haveSameSlotCompatibility(first.mRecords, second.mRecords, first.mElementCount))
+			{
+				continue;
+			}
+			List<BatchKey> currentKeys = new();
+			appendFixedSOAKeys(first.mRecords, first.mElementCount, currentKeys);
+			appendFixedSOAKeys(second.mRecords, second.mElementCount, currentKeys);
+			int currentRuns = countKeyRuns(currentKeys);
+			List<List<FastUIRenderElement>> mergedRecords = new(first.mRecords.Count + second.mRecords.Count);
+			mergedRecords.AddRange(first.mRecords);
+			mergedRecords.AddRange(second.mRecords);
+			List<BatchKey> mergedKeys = new();
+			appendFixedSOAKeys(mergedRecords, first.mElementCount, mergedKeys);
+			int mergedRuns = countKeyRuns(mergedKeys);
+			if (currentRuns - mergedRuns < 1 || (first.mGroup.getAllowAdjacentGroupMerge() && second.mGroup.getAllowAdjacentGroupMerge()))
+			{
+				continue;
+			}
+			long pairKey = makePairKey(first.mGroup.GetInstanceID(), second.mGroup.GetInstanceID());
+			mCurrentAdjacentPairs.Add(pairKey);
+			if (!mWarnedAdjacentPairs.Add(pairKey))
+			{
+				continue;
+			}
+			Debug.LogWarning("[FastGUI SOA建议] 检测到相邻FastSOARenderGroup存在进一步Batch合并空间." +
+				" First=" + getHierarchyPath(first.mGroup.transform) +
+				" | Second=" + getHierarchyPath(second.mGroup.transform) +
+				" | EstimatedBatch=" + currentRuns + "->" + mergedRuns +
+				" | Saving=" + (currentRuns - mergedRuns) +
+				"。如果确认两个Group之间不存在必须保持的绘制层级依赖，请在双方开启‘允许相邻SOA合并’；这里只分析Batch收益，不做空间重叠检测，也不会自动修改.", first.mGroup);
+		}
+	}
+	private static bool tryBuildAdjacentCandidate(FastSOARenderGroup group, FastCanvas canvas, Dictionary<FastUIRenderElement, int> orderMap,
+		out AdjacentGroupCandidate candidate)
+	{
+		candidate = null;
+		RectTransform root = group.getRectTransform();
+		if (root == null || root.childCount < 2)
+		{
+			return false;
+		}
+		AdjacentGroupCandidate result = new() { mGroup = group, mFirstOrder = int.MaxValue, mLastOrder = -1 };
+		for (int recordIndex = 0; recordIndex < root.childCount; ++recordIndex)
+		{
+			List<FastUIRenderElement> elements = new();
+			bool hasBarrier = false;
+			collectRenderElements(root.GetChild(recordIndex), canvas, elements, ref hasBarrier);
+			if (hasBarrier || elements.Count == 0 || (result.mElementCount > 0 && result.mElementCount != elements.Count))
+			{
+				return false;
+			}
+			if (result.mElementCount == 0)
+			{
+				result.mElementCount = elements.Count;
+			}
+			result.mRecords.Add(elements);
+			for (int elementIndex = 0; elementIndex < elements.Count; ++elementIndex)
+			{
+				if (!orderMap.TryGetValue(elements[elementIndex], out int order))
+				{
+					return false;
+				}
+				result.mFirstOrder = Mathf.Min(result.mFirstOrder, order);
+				result.mLastOrder = Mathf.Max(result.mLastOrder, order);
+			}
+		}
+		if (!tryGetFixedElementCount(result.mRecords, out int fixedCount) || fixedCount != result.mElementCount ||
+			result.mLastOrder - result.mFirstOrder + 1 != root.childCount * result.mElementCount)
+		{
+			return false;
+		}
+		candidate = result;
+		return true;
+	}
+	private static void collectCanvasRenderElements(Transform root, FastCanvas canvas, List<FastUIRenderElement> result)
+	{
+		if (root == null)
+		{
+			return;
+		}
+		if (root != canvas.transform && root.TryGetComponent(out FastCanvas nestedCanvas) && nestedCanvas != canvas)
+		{
+			return;
+		}
+		FastUIRenderElement[] elements = root.GetComponents<FastUIRenderElement>();
+		for (int i = 0; i < elements.Length; ++i)
+		{
+			result.Add(elements[i]);
+		}
+		for (int i = 0; i < root.childCount; ++i)
+		{
+			collectCanvasRenderElements(root.GetChild(i), canvas, result);
+		}
+	}
+	private static bool haveSameSlotCompatibility(List<List<FastUIRenderElement>> first, List<List<FastUIRenderElement>> second, int elementCount)
+	{
+		if (first.Count == 0 || second.Count == 0)
+		{
+			return false;
+		}
+		for (int slot = 0; slot < elementCount; ++slot)
+		{
+			if (first[0][slot].getSOACompatibilityID() != second[0][slot].getSOACompatibilityID())
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	private static void appendFixedSOAKeys(List<List<FastUIRenderElement>> records, int elementCount, List<BatchKey> output)
+	{
+		for (int slot = 0; slot < elementCount; ++slot)
+		{
+			for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
+			{
+				output.Add(new BatchKey(records[recordIndex][slot]));
+			}
+		}
+	}
+	private static int countKeyRuns(List<BatchKey> keys)
+	{
+		int runs = 0;
+		bool hasPrevious = false;
+		BatchKey previous = default;
+		for (int i = 0; i < keys.Count; ++i)
+		{
+			BatchKey current = keys[i];
+			if (!hasPrevious || !current.equals(previous))
+			{
+				++runs;
+			}
+			previous = current;
+			hasPrevious = true;
+		}
+		return runs;
+	}
+	private static long makePairKey(int first, int second)
+	{
+		return ((long)(uint)first << 32) | (uint)second;
 	}
 	private static bool tryEvaluateCandidate(Transform root, FastCanvas canvas, out int recordCount, out int minElementCount,
 		out int maxElementCount, out int currentRuns, out int soaRuns, out FastSOAStructureMode suggestedMode)

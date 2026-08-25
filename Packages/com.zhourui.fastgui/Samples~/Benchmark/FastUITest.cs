@@ -63,12 +63,27 @@ public class FastUITest : MonoBehaviour
 		FastUIStructureTestMode.FastClipNested,
 		FastUIStructureTestMode.FastClipMoveLeaf,
 		FastUIStructureTestMode.FastClipFastImageSliced,
+		FastUIStructureTestMode.Color1000,
+		FastUIStructureTestMode.UV1000,
+		FastUIStructureTestMode.ToggleMaterial100Sparse,
+		FastUIStructureTestMode.MoveLeaves100,
+		FastUIStructureTestMode.MoveLeaves5000,
+		FastUIStructureTestMode.ScaleLeaves1000,
+		FastUIStructureTestMode.Size1,
+		FastUIStructureTestMode.Size100,
+		FastUIStructureTestMode.Size1000,
+		FastUIStructureTestMode.ChangeSibling100,
+		FastUIStructureTestMode.DynamicCreateDestroy32,
+		FastUIStructureTestMode.DynamicCreateDestroy256,
 	};
 	public Texture mTextureA;
 	public Texture mTextureB;
 	public Material mMaterialA;
 	public Material mMaterialB;
 	public TMP_FontAsset mTextBenchmarkFont;
+	public FastUIInventoryBenchmarkAtlas mInventoryAtlas;
+	public GameObject mFastInventoryItemPrefab;
+	public GameObject mUGUIInventoryItemPrefab;
 	public int mGroupCount = 100;
 	public int mItemsPerGroup = 100;
 	public int mGroupColumnCount = 10;
@@ -86,7 +101,7 @@ public class FastUITest : MonoBehaviour
 	protected FastUIVisibility mWindowVisibility;
 	protected RectTransform[] mGroups;
 	protected FastUIVisibility[] mGroupVisibility;
-	protected FastUIGraphicElement[] mImages;
+	protected FastUIRenderElement[] mImages;
 	protected Vector3[] mImageBasePositions;
 	protected RectTransform[] mImageRects;
 	protected Vector3[] mMutationOldPositions;
@@ -263,7 +278,7 @@ public class FastUITest : MonoBehaviour
 		mTotalImageCount = mGroupCount * mItemsPerGroup;
 		mGroups = new RectTransform[mGroupCount];
 		mGroupVisibility = new FastUIVisibility[mGroupCount];
-		mImages = new FastUIGraphicElement[mTotalImageCount];
+		mImages = new FastUIRenderElement[mTotalImageCount];
 		mImageBasePositions = new Vector3[mTotalImageCount];
 		mImageRects = new RectTransform[mTotalImageCount];
 		mMutationOldPositions = new Vector3[mTotalImageCount];
@@ -274,11 +289,11 @@ public class FastUITest : MonoBehaviour
 			mImageRects, mMutationOldPositions, mTextureA, mTextureB, mMaterialA, mMaterialB, mGroupCount, mItemsPerGroup, mItemColumnCount,
 			mItemSize, mInterval, mMoveAmplitude);
 		mReporter = new FastUIBenchmarkReporter(mResults, mCanvas, mWindow, mCppCompilerConfigurationTag, mTextBenchmarkFont,
-			mCachedPositionFastAPIValidation, mCachedPositionExternalNotifyValidation);
+			mCachedPositionFastAPIValidation, mCachedPositionExternalNotifyValidation, mInventoryAtlas, mFastInventoryItemPrefab, mUGUIInventoryItemPrefab);
 		mReadyTime = Time.realtimeSinceStartup + Mathf.Max(mStartDelay, 0.0f);
 		if (mAutoBenchmark)
 		{
-			Debug.Log("[FastUI Benchmark] 已创建" + mTotalImageCount + "个FastRawImage,开始运行正式生产路径回归测试.");
+			Debug.Log("[FastUI Benchmark] 低层结构回归场景已创建。该场景保留RawImage专项路径；真实背包对比会另外使用FastImage/Image + 同Atlas Sprite Prefab。");
 			Debug.Log("[FastUI Benchmark] Runtime:" + Application.unityVersion + " | Platform:" + Application.platform +
 				" | Editor:" + Application.isEditor + " | VSync:" + QualitySettings.vSyncCount + " | TargetFPS:" + Application.targetFrameRate +
 				" | ScriptingBackend:" + getScriptingBackendName() + " | CppConfigurationTag:" + getCppCompilerConfigurationTag() + " | Architecture:" +
@@ -378,7 +393,8 @@ public class FastUITest : MonoBehaviour
 			for (int itemIndex = 0; itemIndex < mItemsPerGroup; ++itemIndex)
 			{
 				int imageIndex = groupIndex * mItemsPerGroup + itemIndex;
-				GameObject itemObject = new("FastRawImage_" + imageIndex, typeof(RectTransform));
+				bool useFastImage = imageIndex == fastImageIndex;
+				GameObject itemObject = new((useFastImage ? "FastImage_" : "FastRawImage_") + imageIndex, typeof(RectTransform));
 				RectTransform rect = itemObject.GetComponent<RectTransform>();
 				rect.SetParent(group, false);
 				rect.anchorMin = new Vector2(0.5f, 0.5f);
@@ -390,8 +406,8 @@ public class FastUITest : MonoBehaviour
 				Vector3 itemPosition = new(itemX * mInterval.x, -itemY * mInterval.y, 0.0f);
 				rect.localPosition = itemPosition;
 				// 中部元素使用独立FastImage。FastImage不再伪装成RawImage，RawImage专属Texture/UV测试不会调用它。
-				FastUIGraphicElement image;
-				if (imageIndex == fastImageIndex)
+				FastUIRenderElement image;
+				if (useFastImage)
 				{
 					image = itemObject.AddComponent<FastImage>();
 				}
@@ -507,7 +523,7 @@ public class FastUITest : MonoBehaviour
 		mCaseExecutor.resetState();
 		Debug.Log("[FastUI Benchmark] 重新开始自动测试");
 	}
-	// 每个Case先恢复Baseline，再进入Warmup。历史Dynamic Spatial Case已从生产回归列表移除。
+	// 每个Case先恢复Baseline，再进入Warmup。
 	protected void beginCase(int caseIndex)
 	{
 		mCaseIndex = caseIndex;

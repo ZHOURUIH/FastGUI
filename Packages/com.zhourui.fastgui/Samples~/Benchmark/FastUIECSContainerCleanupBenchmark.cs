@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Text;
+using EasyECS;
 
 public static class FastUIECSContainerCleanupBenchmark
 {
@@ -28,7 +29,7 @@ public static class FastUIECSContainerCleanupBenchmark
 		bool range64Gate = passSortGate(rangeFast64, rangeEasy64);
 		bool range256Gate = passSortGate(rangeFast256, rangeEasy256);
 		bool readyToRemoveSortFast = int64Gate && int256Gate && range64Gate && range256Gate;
-		builder.AppendLine("[ECS Container Setup] Utility:EnsureCount+SortFast | RemoveRange:EasyECSBuiltIn | InsertRange:EasyECSBuiltIn | SortCandidate:SortByValue/SortByStart | SortGate:EasyECS<=SortFast*1.05");
+		builder.AppendLine("[ECS Container Setup] Utility:EnsureCount+SortFast | RemoveRange:EasyECSBuiltIn | InsertRange:EasyECSBuiltIn | SortCandidate:Int.Sort/Range.SortByStart | SortGate:EasyECS<=SortFast*1.05");
 		builder.AppendLine("[ECS Container Assert] EnsureCount:" + ensureCount +
 			" | IntRemoveRange:" + intRemoveRange +
 			" | RangeRemoveRange:" + rangeRemoveRange +
@@ -45,12 +46,12 @@ public static class FastUIECSContainerCleanupBenchmark
 	}
 	private static bool validateEnsureCount()
 	{
-		FastUIIntDataECSList intList = new(1);
-		FastUIBoolDataECSList boolList = new(1);
-		FastUISpatialBoundsDataECSList boundsList = new(1);
+		Int_ECSList intList = new(1);
+		Bool_ECSList boolList = new(1);
+		FastUISpatialBoundsData_ECSList boundsList = new(1);
 		try
 		{
-			intList.Add(new FastUIIntData { mValue = 7 });
+			intList.Add(7);
 			intList.EnsureCount(8, -1);
 			boolList.EnsureCount(8, true);
 			boundsList.EnsureCount(8);
@@ -82,12 +83,12 @@ public static class FastUIECSContainerCleanupBenchmark
 	}
 	private static bool validateIntRemoveRange()
 	{
-		FastUIIntDataECSList list = new(10);
+		Int_ECSList list = new(10);
 		try
 		{
 			for (int i = 0; i < 10; ++i)
 			{
-				list.Add(new FastUIIntData { mValue = i });
+				list.Add(i);
 			}
 			list.RemoveRange(2, 4);
 			if (list.Count != 6)
@@ -112,7 +113,7 @@ public static class FastUIECSContainerCleanupBenchmark
 	}
 	private static bool validateRangeRemoveRange()
 	{
-		FastUIRangeDataECSList list = new(8);
+		FastUIRangeData_ECSList list = new(8);
 		try
 		{
 			for (int i = 0; i < 8; ++i)
@@ -135,8 +136,8 @@ public static class FastUIECSContainerCleanupBenchmark
 	}
 	private static bool validateBatchRange()
 	{
-		FastUIBatchRunDataECSList target = new(8);
-		FastUIBatchRunDataECSList source = new(4);
+		FastUIBatchRunData_ECSList target = new(8);
+		FastUIBatchRunData_ECSList source = new(4);
 		try
 		{
 			target.Add(new FastUIBatchRunData(0, null, null));
@@ -169,12 +170,12 @@ public static class FastUIECSContainerCleanupBenchmark
 	}
 	private static bool validateIntSortEquivalent()
 	{
-		FastUIIntDataECSList fast = createIntSortList(257);
-		FastUIIntDataECSList easy = createIntSortList(257);
+		Int_ECSList fast = createIntSortList(257);
+		Int_ECSList easy = createIntSortList(257);
 		try
 		{
 			fast.SortFast();
-			easy.SortByValue();
+			easy.Sort();
 			var fastValues = fast.getValueColumn();
 			var easyValues = easy.getValueColumn();
 			for (int i = 0; i < fast.Count; ++i)
@@ -194,8 +195,8 @@ public static class FastUIECSContainerCleanupBenchmark
 	}
 	private static bool validateRangeSortEquivalent()
 	{
-		FastUIRangeDataECSList fast = createRangeSortList(257);
-		FastUIRangeDataECSList easy = createRangeSortList(257);
+		FastUIRangeData_ECSList fast = createRangeSortList(257);
+		FastUIRangeData_ECSList easy = createRangeSortList(257);
 		try
 		{
 			fast.SortFast();
@@ -219,18 +220,18 @@ public static class FastUIECSContainerCleanupBenchmark
 			easy.Dispose();
 		}
 	}
-	private static FastUIIntDataECSList createIntSortList(int count)
+	private static Int_ECSList createIntSortList(int count)
 	{
-		FastUIIntDataECSList list = new(count);
+		Int_ECSList list = new(count);
 		for (int i = 0; i < count; ++i)
 		{
-			list.Add(new FastUIIntData { mValue = (i * 37) % count });
+			list.Add((i * 37) % count);
 		}
 		return list;
 	}
-	private static FastUIRangeDataECSList createRangeSortList(int count)
+	private static FastUIRangeData_ECSList createRangeSortList(int count)
 	{
-		FastUIRangeDataECSList list = new(count);
+		FastUIRangeData_ECSList list = new(count);
 		for (int i = 0; i < count; ++i)
 		{
 			int start = (i * 37) % count;
@@ -243,11 +244,11 @@ public static class FastUIECSContainerCleanupBenchmark
 		double[] samples = new double[SAMPLE_COUNT];
 		for (int sample = 0; sample < SAMPLE_COUNT; ++sample)
 		{
-			FastUIIntDataECSList list = createIntSortList(count);
+			Int_ECSList list = createIntSortList(count);
 			long begin = Stopwatch.GetTimestamp();
 			if (easyECS)
 			{
-				list.SortByValue();
+				list.Sort();
 			}
 			else
 			{
@@ -265,7 +266,7 @@ public static class FastUIECSContainerCleanupBenchmark
 		double[] samples = new double[SAMPLE_COUNT];
 		for (int sample = 0; sample < SAMPLE_COUNT; ++sample)
 		{
-			FastUIRangeDataECSList list = createRangeSortList(count);
+			FastUIRangeData_ECSList list = createRangeSortList(count);
 			long begin = Stopwatch.GetTimestamp();
 			if (easyECS)
 			{

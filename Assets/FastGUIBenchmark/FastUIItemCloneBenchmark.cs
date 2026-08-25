@@ -17,6 +17,7 @@ public static class FastUIItemCloneBenchmark
 		public double mCloneMS;
 		public double mFlushMS;
 		public double mTotalReadyMS;
+		public FastUIFrameStats mFlushStats;
 		public bool mValid;
 	}
 	private struct DataCloneSample
@@ -27,6 +28,7 @@ public static class FastUIItemCloneBenchmark
 		public double mBulkRegisterMS;
 		public int mBulkRegisterCount;
 		public int mBulkRegisterFlushCount;
+		public FastUIFrameStats mFlushStats;
 		public bool mValid;
 	}
 	public static IEnumerator run(Action<object> log, Transform host, Texture textureA, Texture textureB, TMP_FontAsset font, Material imageMaterial)
@@ -41,8 +43,13 @@ public static class FastUIItemCloneBenchmark
 		yield return validateTemplateShape(log, textureA, textureB, font, imageMaterial);
 		double baselineFastClone = 0.0;
 		double baselineFastTotal = 0.0;
+		double utilityClone = 0.0;
+		double utilityFlush = 0.0;
+		double utilityTotal = 0.0;
+		double uguiTotal = 0.0;
 		yield return runSyncLoop(log, host, textureA, textureB, font, imageMaterial, (cloneMS, totalMS) => { baselineFastClone = cloneMS; baselineFastTotal = totalMS; });
-		yield return runCloneData(log, host, textureA, textureB, font, imageMaterial, baselineFastClone, baselineFastTotal);
+		yield return runCloneData(log, host, textureA, textureB, font, imageMaterial, baselineFastClone, baselineFastTotal, (cloneMS, flushMS, totalMS, currentUGUITotal) => { utilityClone = cloneMS; utilityFlush = flushMS; utilityTotal = totalMS; uguiTotal = currentUGUITotal; });
+		yield return runParentSOACloneData(log, host, textureA, textureB, font, imageMaterial, utilityClone, utilityFlush, utilityTotal, uguiTotal);
 		yield return runInstantiateAnatomy(log, textureA, textureB, font);
 		log("[V125 ItemClone] Complete");
 	}
@@ -198,7 +205,7 @@ public static class FastUIItemCloneBenchmark
 		int fastTexts = fastTemplate.GetComponentsInChildren<FastText>(true).Length;
 		int uguiTexts = uguiTemplate.GetComponentsInChildren<TextMeshProUGUI>(true).Length;
 		int fastVisibility = fastTemplate.GetComponentsInChildren<FastUIVisibility>(true).Length;
-		int fastGraphics = fastTemplate.GetComponentsInChildren<FastUIGraphicElement>(true).Length;
+		int fastGraphics = fastTemplate.GetComponentsInChildren<FastUIRenderElement>(true).Length;
 		bool valid = fastRects == uguiRects && fastImages == uguiImages && fastTexts == uguiTexts && fastRects == 12 && fastImages == 6 && fastTexts == 2 && fastVisibility == 1 && fastGraphics == 8;
 		log("[V125 ItemClone Shape] Fast Rects=" + fastRects + "/Images=" + fastImages + "/Texts=" + fastTexts + "/Visibility=" + fastVisibility + "/Render=" + fastGraphics + " | UGUI Rects=" + uguiRects + "/Images=" + uguiImages + "/Texts=" + uguiTexts + " | PublicAPI=Template+Parent+Count | Valid=" + valid);
 		UnityEngine.Object.Destroy(fastHost);
@@ -232,10 +239,12 @@ public static class FastUIItemCloneBenchmark
 		log("[V125 ItemClone SyncBaseline FirstFullFlush] Fast=" + fastFlush.ToString("F4") + "ms | UGUI=" + uguiFlush.ToString("F4") + "ms | UGUI/Fast=" + ratio(uguiFlush, fastFlush).ToString("F2") + "x");
 		log("[V125 ItemClone SyncBaseline TotalReady] Fast=" + fastTotal.ToString("F4") + "ms | UGUI=" + uguiTotal.ToString("F4") + "ms | UGUI/Fast=" + ratio(uguiTotal, fastTotal).ToString("F2") + "x | FastValid=" + allValid(fastSamples) + " | UGUIValid=" + allValid(uguiSamples));
 		log("[V125 ItemClone SyncBaseline Distribution] FastCloneShare=" + ratio(fastClone, fastTotal).ToString("P1") + " | FastFlushShare=" + ratio(fastFlush, fastTotal).ToString("P1") + " | UGUICloneShare=" + ratio(uguiClone, uguiTotal).ToString("P1") + " | UGUIFlushShare=" + ratio(uguiFlush, uguiTotal).ToString("P1"));
+		CloneSample medianFlushSample = getMedianFlushSample(fastSamples);
+		logFlushBreakdown(log, "SyncBaseline", medianFlushSample.mFlushMS, medianFlushSample.mFlushStats);
 		completed?.Invoke(fastClone, fastTotal);
 	}
 	private static IEnumerator runCloneData(Action<object> log, Transform host, Texture textureA, Texture textureB, TMP_FontAsset font, Material imageMaterial,
-		double baselineFastClone, double baselineFastTotal)
+		double baselineFastClone, double baselineFastTotal, Action<double, double, double, double> completed)
 	{
 		DataCloneSample[] fastSamples = new DataCloneSample[SAMPLE_COUNT];
 		CloneSample[] uguiSamples = new CloneSample[SAMPLE_COUNT];
@@ -264,6 +273,31 @@ public static class FastUIItemCloneBenchmark
 		log("[V125 ItemClone FastUtility BulkRegister] Elements=" + bulkRegisterCount + " | Flushes=" + bulkRegisterFlushCount + " | CPU=" + bulkRegisterMS.ToString("F4") + "ms | ShareOfClone=" + ratio(bulkRegisterMS, clone).ToString("P1") + " | CloneWithoutBulkRegister=" + Math.Max(0.0, clone - bulkRegisterMS).ToString("F4") + "ms");
 		log("[V125 ItemClone FastUtility FirstFullFlush] Fast=" + flush.ToString("F4") + "ms");
 		log("[V125 ItemClone FastUtility TotalReady] Fast=" + total.ToString("F4") + "ms | BaselineFast=" + baselineFastTotal.ToString("F4") + "ms/Improvement=" + percentImprovement(baselineFastTotal, total).ToString("F1") + "% | UGUI=" + uguiTotal.ToString("F4") + "ms | UGUI/Fast=" + ratio(uguiTotal, total).ToString("F2") + "x | FastValid=" + allDataValid(fastSamples) + " | UGUIValid=" + allValid(uguiSamples));
+		DataCloneSample medianFlushSample = getMedianFlushSample(fastSamples);
+		logFlushBreakdown(log, "FastUtility", medianFlushSample.mFlushMS, medianFlushSample.mFlushStats);
+		completed?.Invoke(clone, flush, total, uguiTotal);
+	}
+	private static IEnumerator runParentSOACloneData(Action<object> log, Transform host, Texture textureA, Texture textureB, TMP_FontAsset font, Material imageMaterial,
+		double utilityClone, double utilityFlush, double utilityTotal, double uguiTotal)
+	{
+		DataCloneSample[] samples = new DataCloneSample[SAMPLE_COUNT];
+		for (int sample = 0; sample < SAMPLE_COUNT; ++sample)
+		{
+			yield return measureFastParentSOACloneData(host, textureA, textureB, font, imageMaterial, value => samples[sample] = value);
+		}
+		double clone = medianData(samples, value => value.mCloneMS);
+		double flush = medianData(samples, value => value.mFlushMS);
+		double total = medianData(samples, value => value.mTotalReadyMS);
+		double bulkRegisterMS = medianData(samples, value => value.mBulkRegisterMS);
+		int bulkRegisterCount = medianDataInt(samples, value => value.mBulkRegisterCount);
+		int bulkRegisterFlushCount = medianDataInt(samples, value => value.mBulkRegisterFlushCount);
+		DataCloneSample medianFlushSample = getMedianFlushSample(samples);
+		FastUIFrameStats stats = medianFlushSample.mFlushStats;
+		bool valid = allDataValid(samples);
+		log("[V125 ItemClone ParentSOA Clone2000] Fast=" + clone.ToString("F4") + "ms(" + perItemUS(clone).ToString("F3") + "us/item) | FastUtility=" + utilityClone.ToString("F4") + "ms | Delta=" + (clone - utilityClone).ToString("F4") + "ms | BulkRegister=" + bulkRegisterCount + "/" + bulkRegisterFlushCount + "/" + bulkRegisterMS.ToString("F4") + "ms");
+		log("[V125 ItemClone ParentSOA FirstFullFlush] Fast=" + flush.ToString("F4") + "ms | FastUtility=" + utilityFlush.ToString("F4") + "ms | Improvement=" + percentImprovement(utilityFlush, flush).ToString("F1") + "% | Speedup=" + ratio(utilityFlush, flush).ToString("F2") + "x | Batch=" + stats.mBatchCount + " | SOAConverted=" + stats.mSOAConvertedGroupCount + " | Records=" + stats.mSOARecordCount + " | Lanes=" + stats.mSOALaneCount);
+		log("[V125 ItemClone ParentSOA TotalReady] Fast=" + total.ToString("F4") + "ms | FastUtility=" + utilityTotal.ToString("F4") + "ms/Improvement=" + percentImprovement(utilityTotal, total).ToString("F1") + "% | UGUI=" + uguiTotal.ToString("F4") + "ms | UGUI/Fast=" + ratio(uguiTotal, total).ToString("F2") + "x | FastValid=" + valid);
+		logFlushBreakdown(log, "ParentSOA", medianFlushSample.mFlushMS, stats);
 	}
 	private static IEnumerator measureFastBaseline(Transform host, Texture textureA, Texture textureB, TMP_FontAsset font, Material imageMaterial, Action<CloneSample> completed)
 	{
@@ -280,10 +314,10 @@ public static class FastUIItemCloneBenchmark
 		}
 		double cloneMS = elapsedMS(start);
 		start = Stopwatch.GetTimestamp();
-		canvas.flushFrameNow();
+		FastUIFrameStats flushStats = canvas.flushFrameNow();
 		double flushMS = elapsedMS(start);
 		bool valid = validateFastResult(content, canvas.getRenderElementCount());
-		completed?.Invoke(new CloneSample { mCloneMS = cloneMS, mFlushMS = flushMS, mTotalReadyMS = cloneMS + flushMS, mValid = valid });
+		completed?.Invoke(new CloneSample { mCloneMS = cloneMS, mFlushMS = flushMS, mTotalReadyMS = cloneMS + flushMS, mFlushStats = flushStats, mValid = valid });
 		UnityEngine.Object.Destroy(canvasRoot);
 		UnityEngine.Object.Destroy(templateHost);
 		yield return null;
@@ -303,10 +337,34 @@ public static class FastUIItemCloneBenchmark
 		int bulkRegisterCount = FastUICloneUtility.getLastBulkRegisterCount();
 		int bulkRegisterFlushCount = FastUICloneUtility.getLastBulkRegisterFlushCount();
 		start = Stopwatch.GetTimestamp();
-		canvas.flushFrameNow();
+		FastUIFrameStats flushStats = canvas.flushFrameNow();
 		double flushMS = elapsedMS(start);
 		bool valid = validateFastResult(content, canvas.getRenderElementCount());
-		completed?.Invoke(new DataCloneSample { mCloneMS = cloneMS, mFlushMS = flushMS, mTotalReadyMS = cloneMS + flushMS, mBulkRegisterMS = bulkRegisterMS, mBulkRegisterCount = bulkRegisterCount, mBulkRegisterFlushCount = bulkRegisterFlushCount, mValid = valid });
+		completed?.Invoke(new DataCloneSample { mCloneMS = cloneMS, mFlushMS = flushMS, mTotalReadyMS = cloneMS + flushMS, mBulkRegisterMS = bulkRegisterMS, mBulkRegisterCount = bulkRegisterCount, mBulkRegisterFlushCount = bulkRegisterFlushCount, mFlushStats = flushStats, mValid = valid });
+		UnityEngine.Object.Destroy(canvasRoot);
+		UnityEngine.Object.Destroy(templateHost);
+		yield return null;
+	}
+	private static IEnumerator measureFastParentSOACloneData(Transform host, Texture textureA, Texture textureB, TMP_FontAsset font, Material imageMaterial, Action<DataCloneSample> completed)
+	{
+		GameObject canvasRoot = createFastCanvasRoot(host, imageMaterial, out FastCanvas canvas, out RectTransform content);
+		FastSOARenderGroup group = content.gameObject.AddComponent<FastSOARenderGroup>();
+		GameObject templateHost = createInactiveTemplateHost("V125_FastParentSOACloneTemplateHost");
+		RectTransform template = createFastItemTemplate((RectTransform)templateHost.transform, textureA, textureB, font);
+		template.gameObject.SetActive(true);
+		canvas.flushFrameNow();
+		collectGC();
+		long start = Stopwatch.GetTimestamp();
+		FastUICloneUtility.instantiate(template.gameObject, content, CLONE_COUNT);
+		double cloneMS = elapsedMS(start);
+		double bulkRegisterMS = FastUICloneUtility.getLastBulkRegisterCPUTimeMS();
+		int bulkRegisterCount = FastUICloneUtility.getLastBulkRegisterCount();
+		int bulkRegisterFlushCount = FastUICloneUtility.getLastBulkRegisterFlushCount();
+		start = Stopwatch.GetTimestamp();
+		FastUIFrameStats flushStats = canvas.flushFrameNow();
+		double flushMS = elapsedMS(start);
+		bool valid = validateFastResult(content, canvas.getRenderElementCount()) && group != null && group.getLastBuildValid() && flushStats.mSOAConvertedGroupCount >= 1 && flushStats.mSOARecordCount >= CLONE_COUNT && flushStats.mBatchCount <= 4;
+		completed?.Invoke(new DataCloneSample { mCloneMS = cloneMS, mFlushMS = flushMS, mTotalReadyMS = cloneMS + flushMS, mBulkRegisterMS = bulkRegisterMS, mBulkRegisterCount = bulkRegisterCount, mBulkRegisterFlushCount = bulkRegisterFlushCount, mFlushStats = flushStats, mValid = valid });
 		UnityEngine.Object.Destroy(canvasRoot);
 		UnityEngine.Object.Destroy(templateHost);
 		yield return null;
@@ -384,6 +442,34 @@ public static class FastUIItemCloneBenchmark
 	{
 		for (int i = 0; i < values.Length; ++i) { if (!values[i].mValid) { return false; } }
 		return true;
+	}
+	private static CloneSample getMedianFlushSample(CloneSample[] values)
+	{
+		double target = median(values, value => value.mFlushMS);
+		for (int i = 0; i < values.Length; ++i)
+		{
+			if (values[i].mFlushMS == target)
+			{
+				return values[i];
+			}
+		}
+		return values.Length > 0 ? values[0] : default;
+	}
+	private static DataCloneSample getMedianFlushSample(DataCloneSample[] values)
+	{
+		double target = medianData(values, value => value.mFlushMS);
+		for (int i = 0; i < values.Length; ++i)
+		{
+			if (values[i].mFlushMS == target)
+			{
+				return values[i];
+			}
+		}
+		return values.Length > 0 ? values[0] : default;
+	}
+	private static void logFlushBreakdown(Action<object> log, string mode, double flushMS, FastUIFrameStats stats)
+	{
+		log("[V125 ItemClone Flush Breakdown] Mode=" + mode + " | Flush=" + flushMS.ToString("F4") + "ms | CanvasCPU=" + stats.mCPUTimeMS.ToString("F4") + "ms | Deferred=" + stats.mDeferredStructureFlushCPUTimeMS.ToString("F4") + "ms(H=" + stats.mDeferredHierarchyCollectCPUTimeMS.ToString("F4") + "/Order=" + stats.mDeferredRenderOrderCPUTimeMS.ToString("F4") + "/Range=" + stats.mDeferredTransformRangeCPUTimeMS.ToString("F4") + ") | Dirty=" + stats.mDirtyProcessStageCPUTimeMS.ToString("F4") + "ms | DirtyDetail=E" + stats.mDirtyElementCount + "/T" + stats.mTransformDirtyElementCount + "/G" + stats.mGeometryDirtyElementCount + "/C" + stats.mColorDirtyElementCount + "/UV" + stats.mUVDirtyElementCount + "/QuadFast" + stats.mSimpleQuadGeometryFastPathElementCount + "/Rebuilt" + stats.mRebuiltVertexCount + " | TextBatch=Q" + stats.mSimpleTextBatchQueuedCount + "/W" + stats.mSimpleTextBatchWorkCount + "/R" + stats.mSimpleTextBatchRejectedCount + "/G" + stats.mSimpleTextBatchGlyphCount + "/P" + stats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") + "/A" + stats.mSimpleTextBatchApplyCPUTimeMS.ToString("F4") + "ms | Visibility=" + stats.mVisibilityStageCPUTimeMS.ToString("F4") + "ms | Draw=" + stats.mDrawStructureStageCPUTimeMS.ToString("F4") + "ms | SOA=" + stats.mSOABuildCPUTimeMS.ToString("F4") + "ms | Batch=" + stats.mBatchCount + " | BatchApply=" + stats.mBatchBuildCPUTimeMS.ToString("F4") + "ms(Fused=" + stats.mBatchFusedDirectCPUTimeMS.ToString("F4") + "/SubMesh=" + stats.mBatchSubMeshApplyCPUTimeMS.ToString("F4") + "/Material=" + stats.mBatchMaterialApplyCPUTimeMS.ToString("F4") + "/Texture=" + stats.mBatchTextureApplyCPUTimeMS.ToString("F4") + ") | SubMeshDescriptors=" + stats.mSubMeshDescriptorApplyCount + " | PropertyBlocks=" + stats.mPropertyBlockApplyCallCount + " | MaterialCalls=" + stats.mMaterialApplyCallCount);
 	}
 	private static double percentImprovement(double baseline, double current) { return baseline > 0.0 ? (baseline - current) / baseline * 100.0 : 0.0; }
 	private static GameObject createFastCanvasRoot(Transform host, Material imageMaterial, out FastCanvas canvas, out RectTransform content)

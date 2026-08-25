@@ -15,7 +15,7 @@ public struct FastUIVirtualRawImageQuad
 // 多个静态RawImage叶子在删除各自GameObject/RectTransform后，由父RectTransform上的一个逻辑Graphic继续提交。
 // 一个Group只合并原Hierarchy中连续、且Material/Texture完全相同的RawImage，因此不会改变Batch边界和覆盖顺序。
 [AddComponentMenu("")]
-public sealed class FastUIVirtualRawImageGroup : FastUIGraphicElement
+public sealed class FastUIVirtualRawImageGroup : FastUIRenderElement
 {
 	[SerializeField] private Texture mTexture;
 	[SerializeField] private FastUIVirtualRawImageQuad[] mQuads;

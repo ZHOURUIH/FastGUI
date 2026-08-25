@@ -70,7 +70,7 @@ public class FastRectMask2D : MonoBehaviour
 		refreshCanvas();
 		cacheState();
 		refreshStencilStates();
-		if (mCanvas != null && oldCanvas == mCanvas && !TryGetComponent<FastUIGraphicElement>(out _))
+		if (mCanvas != null && oldCanvas == mCanvas && !TryGetComponent<FastUIRenderElement>(out _))
 		{
 			mCanvas.notifyTransformHierarchyOrderChanged(mRectTransform);
 		}
@@ -188,6 +188,7 @@ public class FastRectMask2D : MonoBehaviour
 	{
 		mWriterGraphic?.notifySourceGeometryChanged();
 		mPopGraphic?.notifySourceGeometryChanged();
+		mCanvas?.markClipCullBoundsDirty();
 	}
 	public void refreshStencilStates()
 	{

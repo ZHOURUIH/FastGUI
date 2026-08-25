@@ -31,15 +31,15 @@ public static class FastUIInputFieldInputAdapterBenchmark
 	public static string run(FastCanvas canvas, TMP_FontAsset font)
 	{
 		StringBuilder builder = new();
-		builder.AppendLine("================ V53 FastInputField Input Adapter Validation =============================================");
+		builder.AppendLine("================ FastInputField Input Adapter Validation =============================================");
 		if (canvas == null)
 		{
-			builder.AppendLine("[V53 FastInputField Input Assert] Setup:False | Reason:FastCanvas为空");
+			builder.AppendLine("[FastInputField Input Assert] Setup:False | Reason:FastCanvas为空");
 			return builder.ToString();
 		}
 		if (font == null)
 		{
-			builder.AppendLine("[V53 FastInputField Input Assert] Setup:False | Reason:TMP_FontAsset为空");
+			builder.AppendLine("[FastInputField Input Assert] Setup:False | Reason:TMP_FontAsset为空");
 			return builder.ToString();
 		}
 		GameObject root = null;
@@ -50,7 +50,7 @@ public static class FastUIInputFieldInputAdapterBenchmark
 		{
 			FastInputField.unregisterInput();
 			bool defaultWhenUnregistered = !FastInputField.hasRegisteredInput() && FastInputField.getInput() == null;
-			root = new GameObject("V53FastInputFieldInputAdapterBenchmark", typeof(RectTransform));
+			root = new GameObject("FastInputFieldInputAdapterBenchmark", typeof(RectTransform));
 			RectTransform rootRect = (RectTransform)root.transform;
 			rootRect.SetParent(canvas.transform, false);
 			rootRect.anchorMin = new Vector2(0.5f, 0.5f);
@@ -67,7 +67,7 @@ public static class FastUIInputFieldInputAdapterBenchmark
 			FastInputField.registerInput(adapter);
 			bool registerExisting = adapter.contains(input);
 			bool registeredDisablesDefault = FastInputField.hasRegisteredInput() && FastInputField.getInput() == adapter;
-			secondRoot = new GameObject("V53FastInputFieldInputAdapterSecond", typeof(RectTransform));
+			secondRoot = new GameObject("FastInputFieldInputAdapterSecond", typeof(RectTransform));
 			RectTransform secondRect = (RectTransform)secondRoot.transform;
 			secondRect.SetParent(canvas.transform, false);
 			secondRect.sizeDelta = new Vector2(200.0f, 80.0f);
@@ -88,13 +88,13 @@ public static class FastUIInputFieldInputAdapterBenchmark
 			int unregisterBefore = adapter.mUnregisterCount;
 			FastInputField.unregisterInput(adapter);
 			bool unregisterRestoresDefault = !FastInputField.hasRegisteredInput() && FastInputField.getInput() == null && adapter.mUnregisterCount > unregisterBefore && !adapter.contains(input);
-			builder.AppendLine("[V53 FastInputField Input Setup] Adapter:IFastInputFieldInput | DefaultHit:RectTransformOnly | RegisteredTakeover:Exclusive | ExternalPointer:ScreenOrTextLocal");
-			builder.AppendLine("[V53 FastInputField Input] Register:" + adapter.mRegisterCount + " | Unregister:" + adapter.mUnregisterCount + " | Selection:" + input.getSelectionStart() + "-" + input.getSelectionEnd());
-			builder.AppendLine("[V53 FastInputField Input Assert] DefaultWhenUnregistered:" + defaultWhenUnregistered + " | RegisterExisting:" + registerExisting + " | RegisteredDisablesDefault:" + registeredDisablesDefault + " | RegisterNew:" + registerNew + " | UnregisterDisabled:" + unregisterDisabled + " | ExternalPointer:" + externalPointer + " | ExternalDragSelection:" + externalDragSelection + " | ExternalOutsideDefocus:" + externalOutsideDefocus + " | UnregisterRestoresDefault:" + unregisterRestoresDefault);
+			builder.AppendLine("[FastInputField Input Setup] Adapter:IFastInputFieldInput | DefaultHit:RectTransformOnly | RegisteredTakeover:Exclusive | ExternalPointer:ScreenOrTextLocal");
+			builder.AppendLine("[FastInputField Input] Register:" + adapter.mRegisterCount + " | Unregister:" + adapter.mUnregisterCount + " | Selection:" + input.getSelectionStart() + "-" + input.getSelectionEnd());
+			builder.AppendLine("[FastInputField Input Assert] DefaultWhenUnregistered:" + defaultWhenUnregistered + " | RegisterExisting:" + registerExisting + " | RegisteredDisablesDefault:" + registeredDisablesDefault + " | RegisterNew:" + registerNew + " | UnregisterDisabled:" + unregisterDisabled + " | ExternalPointer:" + externalPointer + " | ExternalDragSelection:" + externalDragSelection + " | ExternalOutsideDefocus:" + externalOutsideDefocus + " | UnregisterRestoresDefault:" + unregisterRestoresDefault);
 		}
 		catch (System.Exception e)
 		{
-			builder.AppendLine("[V53 FastInputField Input Assert] Exception:False | Type:" + e.GetType().FullName + " | Message:" + e.Message + " | Stack:" + e.StackTrace);
+			builder.AppendLine("[FastInputField Input Assert] Exception:False | Type:" + e.GetType().FullName + " | Message:" + e.Message + " | Stack:" + e.StackTrace);
 		}
 		finally
 		{

@@ -360,6 +360,7 @@ public class FastCanvas : MonoBehaviour
 			long stageStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			processDirtyElements(ref stats);
 			stats.mDirtyProcessStageCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+			bool clipWindowChanged = refreshFrameClipCull();
 #if UNITY_EDITOR
 			if (mEditorGPUBufferValidationPending)
 			{
@@ -377,7 +378,7 @@ public class FastCanvas : MonoBehaviour
 			bool visibilityDrawChanged = refreshFrameVisibility(ref stats);
 			stats.mVisibilityStageCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
 			stageStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			refreshFrameDrawStructure(visibilityDrawChanged, ref stats);
+			refreshFrameDrawStructure(visibilityDrawChanged, clipWindowChanged, ref stats);
 			stats.mDrawStructureStageCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
 			finalizeFrameStats(startTick, ref stats);
 		}
@@ -798,6 +799,7 @@ public class FastCanvas : MonoBehaviour
 		}
 		// Compact/Stable切换属于低频结构切换。除Index Prefix外，同时恢复TMP Geometry/UV和Texture绑定，
 		// 避免实验模式结束后留下与Stable结构不一致的文字渲染状态。
+		mClipSystem?.markCullAllDirty();
 		forceTMPTextRenderRefresh();
 	}
 	// 强制恢复Canvas中所有TMP文字的最终GPU输入状态。
@@ -850,6 +852,8 @@ public class FastCanvas : MonoBehaviour
 	public int getSOANestedGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getNestedGroupCount() : 0; }
 	public int getSOAMaxNestedDepth() { return mSOARenderSystem != null ? mSOARenderSystem.getMaxNestedDepth() : 0; }
 	public int getSOAInvalidGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getInvalidGroupCount() : 0; }
+	public int getSOAAdjacentMergeClusterCount() { return mSOARenderSystem != null ? mSOARenderSystem.getAdjacentMergeClusterCount() : 0; }
+	public int getSOAAdjacentMergedGroupCount() { return mSOARenderSystem != null ? mSOARenderSystem.getAdjacentMergedGroupCount() : 0; }
 	public int getSOARecordCount() { return mSOARenderSystem != null ? mSOARenderSystem.getRecordCount() : 0; }
 	public int getSOALaneCount() { return mSOARenderSystem != null ? mSOARenderSystem.getLaneCount() : 0; }
 	public int getSOAProjectedElementCount() { return mSOARenderSystem != null ? mSOARenderSystem.getProjectedElementCount() : 0; }
@@ -1024,6 +1028,19 @@ public class FastCanvas : MonoBehaviour
 			return;
 		}
 		mVertexSlotRuntimeECS.getPersistentTextGlyphCountColumn()[slot] = Mathf.Max(glyphCount, 0);
+	}
+	public int getPersistentTextGlyphCapacity(FastText element)
+	{
+		if (element == null || element.getCanvas() != this)
+		{
+			return 0;
+		}
+		int slot = element.getVertexSlot();
+		if (slot < 0 || slot >= mVertexSlotRuntimeECS.Count)
+		{
+			return 0;
+		}
+		return Mathf.Max(mVertexSlotRuntimeECS.getPersistentTextGlyphCapacityColumn()[slot], 0);
 	}
 	public bool tryGetPersistentTextGlyphRange(FastText element, out FastUITextSimpleGlyphData_ECSList glyphData,
 		out int glyphStart, out int glyphCount)
@@ -1320,7 +1337,7 @@ public class FastCanvas : MonoBehaviour
 		return visibilityDrawChanged;
 	}
 	// Full只用于Hierarchy/SOA结构变化。运行期BatchKey变化只处理Dirty Lane，不再把Lane局部重排升级为全量Index/Batch重建。
-	protected void refreshFrameDrawStructure(bool visibilityDrawChanged, ref FastUIFrameStats stats)
+	protected void refreshFrameDrawStructure(bool visibilityDrawChanged, bool clipWindowChanged, ref FastUIFrameStats stats)
 	{
 		Material defaultMaterial = getDefaultMaterial();
 		if (defaultMaterial == null)
@@ -1361,7 +1378,7 @@ public class FastCanvas : MonoBehaviour
 			mBatchDrawDirtyRanges.Clear();
 			return;
 		}
-		refreshMergedBatchRanges(defaultMaterial, visibilityDrawChanged, indexLayoutChanged, soaLaneDirty, ref stats);
+		refreshMergedBatchRanges(defaultMaterial, visibilityDrawChanged, indexLayoutChanged, soaLaneDirty, clipWindowChanged, ref stats);
 	}
 	protected bool patchMergedIndexRanges(ref FastUIFrameStats stats)
 	{
@@ -1377,13 +1394,6 @@ public class FastCanvas : MonoBehaviour
 			return changed;
 		}
 		int rangeCount = buildMergedRenderRanges(mIndexDirtyRanges);
-		if (rangeCount > 0 && mMeshRenderer.getCompactIndexMode())
-		{
-			mMeshRenderer.rebuildIndexBuffer(mRenderRegistry.getElements(), ref stats);
-			mIndexDirtyRanges.Clear();
-			mIndexCapacityDirty = false;
-			return true;
-		}
 		var rangeStarts = mMergedRenderRanges.getStartColumn();
 		var rangeEnds = mMergedRenderRanges.getEndColumn();
 		bool indexLayoutChanged = false;
@@ -1396,7 +1406,7 @@ public class FastCanvas : MonoBehaviour
 		return indexLayoutChanged;
 	}
 	protected void refreshMergedBatchRanges(Material defaultMaterial, bool visibilityDrawChanged, bool indexLayoutChanged, bool soaLaneDirty,
-		ref FastUIFrameStats stats)
+		bool clipWindowChanged, ref FastUIFrameStats stats)
 	{
 		mMeshRenderer.convertRenderRangesToDrawRanges(mBatchDirtyRanges, mBatchDrawDirtyRanges, mRenderRegistry.Count);
 		if (soaLaneDirty)
@@ -1426,8 +1436,9 @@ public class FastCanvas : MonoBehaviour
 		{
 			mMeshRenderer.refreshVisibility(defaultMaterial, mRenderRegistry.Count, ref stats);
 		}
-		else if (indexLayoutChanged)
+		else if (indexLayoutChanged || clipWindowChanged)
 		{
+			// V149 Clip窗口只改SubMesh Descriptor边界，不改Index Buffer；因此复用Descriptor Refresh即可。
 			mMeshRenderer.refreshIndexLayoutDescriptors(defaultMaterial, mRenderRegistry.Count, ref stats);
 		}
 		if (indexLayoutChanged && rangeCount > 0 && mMeshRenderer.getCompactIndexMode())
@@ -1465,10 +1476,18 @@ public class FastCanvas : MonoBehaviour
 		stats.mCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		mLastFrameStats = stats;
 	}
-	protected void queueInitialElementAllVertexDirty(int slot)
+	protected void queueInitialElementAllVertexDirty(int slot, bool textElement)
 	{
 		var dirtyStateColumn = mVertexSlotRuntimeECS.getDirtyStateColumn();
-		dirtyStateColumn[slot] = (int)FastUIDirtyFlags.AllVertex | VERTEX_DIRTY_QUEUED_BIT;
+		int state = (int)FastUIDirtyFlags.AllVertex | VERTEX_DIRTY_QUEUED_BIT;
+		// 初次注册的FastText已经携带最终序列化文本，但不会像运行期setText那样经过markTextElementGeometryDirty。
+		// 必须在这里直接加入Text Dirty队列，否则Clone/Prefab首次Flush会绕过Canvas Text Batch，逐Text走GeometryBuilder。
+		if (textElement)
+		{
+			state |= TEXT_DIRTY_QUEUED_BIT;
+			mDirtyTextVertexSlots.Add(slot);
+		}
+		dirtyStateColumn[slot] = state;
 		mDirtyVertexSlots.Add(slot);
 		++mPendingDirtySlotQueueAppendCount;
 	}
@@ -1543,7 +1562,7 @@ public class FastCanvas : MonoBehaviour
 			mClipSystem.markStructureDirty();
 		}
 	}
-	public void registerClone(FastUIGraphicElement element)
+	public void registerClone(FastUIRenderElement element)
 	{
 		if (element == null || element.getVertexSlot() >= 0)
 		{
@@ -1590,7 +1609,7 @@ public class FastCanvas : MonoBehaviour
 		{
 			++mActiveRenderElementCount;
 		}
-		queueInitialElementAllVertexDirty(slot);
+		queueInitialElementAllVertexDirty(slot, element is FastText);
 		++mInitialRegisterFastPathCount;
 		++mPendingDeferredStructureRegisterCount;
 		mCloneRegistrationStructureDirty = true;
@@ -1601,7 +1620,7 @@ public class FastCanvas : MonoBehaviour
 	}
 	// FastUICloneUtility批量Instantiate专用：两遍处理一次拿齐ECS Column，并把Structure Dirty合并为一次。
 	// 第一遍分配稳定VertexSlot并原地压紧有效Graphic；第二遍连续写Registry/ECS，避免每个OnEnable重复Ensure/Column获取/调度。
-	public int registerCloneBatch(FastUIGraphicElement[] elements, int count)
+	public int registerCloneBatch(FastUIRenderElement[] elements, int count)
 	{
 		if (elements == null || count <= 0)
 		{
@@ -1614,7 +1633,7 @@ public class FastCanvas : MonoBehaviour
 			int fallbackCount = 0;
 			for (int i = 0; i < count; ++i)
 			{
-				FastUIGraphicElement element = elements[i];
+				FastUIRenderElement element = elements[i];
 				if (element == null)
 				{
 					continue;
@@ -1641,7 +1660,7 @@ public class FastCanvas : MonoBehaviour
 		int maxSlot = -1;
 		for (int i = 0; i < count; ++i)
 		{
-			FastUIGraphicElement element = elements[i];
+			FastUIRenderElement element = elements[i];
 			if (element == null)
 			{
 				continue;
@@ -1683,7 +1702,7 @@ public class FastCanvas : MonoBehaviour
 		var slotGeometryControlsColorColumn = mVertexSlotRuntimeECS.getGeometryControlsVertexColorColumn();
 		for (int i = 0; i < validCount; ++i)
 		{
-			FastUIGraphicElement element = elements[i];
+			FastUIRenderElement element = elements[i];
 			int slot = element.getVertexSlot();
 			mRenderRegistry.setVertexSlotOwner(slot, element);
 			slotDirtyStateColumn[slot] = 0;
@@ -1707,7 +1726,13 @@ public class FastCanvas : MonoBehaviour
 			{
 				++mActiveRenderElementCount;
 			}
-			slotDirtyStateColumn[slot] = (int)FastUIDirtyFlags.AllVertex | VERTEX_DIRTY_QUEUED_BIT;
+			int initialDirtyState = (int)FastUIDirtyFlags.AllVertex | VERTEX_DIRTY_QUEUED_BIT;
+			if (element is FastText)
+			{
+				initialDirtyState |= TEXT_DIRTY_QUEUED_BIT;
+				mDirtyTextVertexSlots.Add(slot);
+			}
+			slotDirtyStateColumn[slot] = initialDirtyState;
 			mDirtyVertexSlots.Add(slot);
 			++mPendingDirtySlotQueueAppendCount;
 			if (!element.getVisible())
@@ -1774,7 +1799,7 @@ public class FastCanvas : MonoBehaviour
 			++mActiveRenderElementCount;
 		}
 		// 上面已经一次性写入Color/UV/Metadata，初次AllVertex直接入队，避免markElementDirty再次做同一批virtual状态读取。
-		queueInitialElementAllVertexDirty(slot);
+		queueInitialElementAllVertexDirty(slot, element is FastText);
 		++mInitialRegisterFastPathCount;
 		++mPendingDeferredStructureRegisterCount;
 		scheduleDeferredStructure(false);
@@ -2011,7 +2036,7 @@ public class FastCanvas : MonoBehaviour
 		{
 			mVertexSlotRuntimeECS.getColorColumn()[slot] = (Color32)element.getColor();
 		}
-		if ((flags & FastUIDirtyFlags.UV) != 0)
+		if ((flags & FastUIDirtyFlags.AnyUV) != 0)
 		{
 			if (element.tryGetSimpleUVRect(out Rect uvRect))
 			{
@@ -2019,7 +2044,7 @@ public class FastCanvas : MonoBehaviour
 			}
 			else
 			{
-				flags = (flags & ~FastUIDirtyFlags.UV) | FastUIDirtyFlags.Geometry;
+				flags = (flags & ~FastUIDirtyFlags.AnyUV) | FastUIDirtyFlags.Geometry;
 			}
 		}
 		// RuntimeMetadata只会随Geometry语义变化；单纯Color变化不会改变requiresGeometryRebuildForColor/geometryControlsVertexColor。
@@ -2027,6 +2052,10 @@ public class FastCanvas : MonoBehaviour
 		if ((flags & FastUIDirtyFlags.Geometry) != 0)
 		{
 			syncVertexSlotRuntimeMetadata(slot, element);
+		}
+		if ((flags & (FastUIDirtyFlags.Transform | FastUIDirtyFlags.Geometry)) != 0)
+		{
+			mClipSystem?.markGeometryDirty(element.getRenderOrderIndex());
 		}
 		queueElementDirtySlot(element, slot, flags);
 	}
@@ -2113,6 +2142,7 @@ public class FastCanvas : MonoBehaviour
 		}
 		++mPendingTransformNotifyCallCount;
 		++mPendingFastPositionNotifyCallCount;
+		mClipSystem?.markGeometryDirty(element.getRenderOrderIndex());
 		int dirtyState = mVertexSlotRuntimeECS.getDirtyStateColumn()[vertexSlot];
 		FastUIDirtyFlags queuedFlags = (FastUIDirtyFlags)(dirtyState & VERTEX_DIRTY_FLAGS_MASK);
 		if ((dirtyState & VERTEX_DIRTY_QUEUED_BIT) != 0 &&
@@ -2175,6 +2205,24 @@ public class FastCanvas : MonoBehaviour
 		}
 		mPendingTransformRangeAffectedElementCount += renderCount;
 		markRenderRangeDirty(renderStart, renderCount, FastUIDirtyFlags.Transform);
+	}
+	// 只更新当前RenderElement自身Geometry。
+	// 适用于Rect尺寸变化但不存在可渲染子节点的叶节点，避免为单个Quad重复构建Transform Range并传播Transform Dirty。
+	// DeferredStructure期间仍退回完整Geometry+Transform路径，保证Hierarchy尚未稳定时的正确性。
+	public void notifyElementOwnGeometryDirty(FastUIRenderElement element)
+	{
+		if (element == null || element.getCanvas() != this || element.getVertexSlot() < 0)
+		{
+			return;
+		}
+		if (mDeferredStructureDirty && !mFlushingDeferredStructure)
+		{
+			markElementDirty(element, FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform);
+			mDeferredStructureTransformAllDirty = true;
+			++mPendingDeferredStructureMutationSkipCount;
+			return;
+		}
+		markElementDirty(element, FastUIDirtyFlags.Geometry);
 	}
 	public void notifyElementGeometryDirty(FastUIRenderElement element)
 	{
@@ -2285,6 +2333,7 @@ public class FastCanvas : MonoBehaviour
 				int renderCount = countColumn[i];
 				Vector3 canvasDelta = deltaColumn[i];
 				int changedVertexCount = offsetRenderRange(renderStart, renderCount, canvasDelta, out int fastElementCount);
+				mClipSystem?.markTranslatedRange(renderStart, renderCount, canvasDelta);
 				mPendingTransformPositionBatchElementCount += renderCount;
 				mPendingPositionFastPathElementCount += fastElementCount;
 				mPendingPositionFastPathVertexCount += changedVertexCount;
@@ -2568,7 +2617,8 @@ public class FastCanvas : MonoBehaviour
 					bool positionDeltaDirty = !fullPositionDirty && (flags & FastUIDirtyFlags.PositionDelta) != 0;
 					bool positionUpdated = false;
 					bool colorDirty = (flags & FastUIDirtyFlags.Color) != 0;
-					bool uvDirty = (flags & FastUIDirtyFlags.UV) != 0;
+					bool uvDirty = (flags & FastUIDirtyFlags.AnyUV) != 0;
+					bool uv0OnlyDirty = (flags & FastUIDirtyFlags.UV0Only) != 0 && (flags & FastUIDirtyFlags.UV) == 0;
 					if ((flags & FastUIDirtyFlags.Transform) != 0)
 					{
 						++stats.mTransformDirtyElementCount;
@@ -2645,7 +2695,15 @@ public class FastCanvas : MonoBehaviour
 					if (uvDirty && !fullPositionDirty)
 					{
 						mMeshRenderer.setUVSlot(slot, slotUVRectColumn[slot]);
-						mMeshRenderer.markUVSlotDirty(slot);
+						if (uv0OnlyDirty)
+						{
+							mMeshRenderer.markUV0SlotDirty(slot);
+							++stats.mUV0OnlyDirtyElementCount;
+						}
+						else
+						{
+							mMeshRenderer.markUVSlotDirty(slot);
+						}
 						stats.mRebuiltUVCount += geometryVertexCountColumn[slot];
 					}
 					++stats.mDirtyElementCount;
@@ -2734,7 +2792,8 @@ public class FastCanvas : MonoBehaviour
 					bool positionDeltaDirty = !fullPositionDirty && (flags & FastUIDirtyFlags.PositionDelta) != 0;
 					bool positionUpdated = false;
 					bool colorDirty = (flags & FastUIDirtyFlags.Color) != 0;
-					bool uvDirty = (flags & FastUIDirtyFlags.UV) != 0;
+					bool uvDirty = (flags & FastUIDirtyFlags.AnyUV) != 0;
+					bool uv0OnlyDirty = (flags & FastUIDirtyFlags.UV0Only) != 0 && (flags & FastUIDirtyFlags.UV) == 0;
 					if ((flags & FastUIDirtyFlags.Transform) != 0)
 					{
 						++stats.mTransformDirtyElementCount;
@@ -2809,7 +2868,15 @@ public class FastCanvas : MonoBehaviour
 					if (uvDirty && !fullPositionDirty)
 					{
 						mMeshRenderer.setUVSlot(slot, slotUVRectColumn[slot]);
-						mMeshRenderer.markUVSlotDirty(slot);
+						if (uv0OnlyDirty)
+						{
+							mMeshRenderer.markUV0SlotDirty(slot);
+							++stats.mUV0OnlyDirtyElementCount;
+						}
+						else
+						{
+							mMeshRenderer.markUVSlotDirty(slot);
+						}
 						stats.mRebuiltUVCount += geometryVertexCountColumn[slot];
 					}
 					++stats.mDirtyElementCount;
@@ -2843,6 +2910,7 @@ public class FastCanvas : MonoBehaviour
 		{
 			syncVertexSlotDeltaTransform(slot, element, canvasWorldToLocal);
 		}
+		int previousSimpleTextActiveVertexCount = element is FastText ? mMeshRenderer.getSimpleTextActiveVertexCount(slot) : 0;
 		if (element is FastText fastText &&
 			fastText.tryRebuildSimplePrimaryGeometryDirect(mMeshRenderer, slot, canvasWorldToLocal, mVertexSlotRuntimeECS.getColorColumn()[slot],
 				out FastUIGeometryUpdateResult textResult, out int textGlyphCount))
@@ -2853,8 +2921,9 @@ public class FastCanvas : MonoBehaviour
 			stats.mRebuiltUVCount += textVertexCount;
 			++stats.mSimpleTextECSFastPathElementCount;
 			stats.mSimpleTextECSFastPathGlyphCount += textGlyphCount;
-			// 非富文本Simple路径的顶点色只是元素统一Color。文本内容变化且顶点数量不变时无需重复上传Color Stream。
-			if ((flags & FastUIDirtyFlags.Color) != 0 || textResult.mVertexRangeChanged || textResult.mIndexCountChanged || textResult.mIndexCapacityChanged)
+			// Stable Glyph Slot增长到此前未使用的Slot时需要初始化Color；同GlyphCount换字符仍不重复上传Color Stream。
+			if ((flags & FastUIDirtyFlags.Color) != 0 || textGlyphCount * 4 > previousSimpleTextActiveVertexCount ||
+				textResult.mVertexRangeChanged || textResult.mIndexCountChanged || textResult.mIndexCapacityChanged)
 			{
 				mMeshRenderer.markColorSlotDirty(slot);
 				stats.mRebuiltColorCount += textVertexCount;
@@ -2876,10 +2945,19 @@ public class FastCanvas : MonoBehaviour
 				mMeshRenderer.markColorSlotDirty(slot);
 				stats.mRebuiltColorCount += 4;
 			}
-			if (((flags & FastUIDirtyFlags.UV) != 0 || rangeChanged) && element.tryGetSimpleUVRect(out Rect simpleUVRect))
+			if (((flags & FastUIDirtyFlags.AnyUV) != 0 || rangeChanged) && element.tryGetSimpleUVRect(out Rect simpleUVRect))
 			{
 				mMeshRenderer.setUVSlot(slot, simpleUVRect);
-				mMeshRenderer.markUVSlotDirty(slot);
+				bool uv0OnlyDirty = !rangeChanged && (flags & FastUIDirtyFlags.UV0Only) != 0 && (flags & FastUIDirtyFlags.UV) == 0;
+				if (uv0OnlyDirty)
+				{
+					mMeshRenderer.markUV0SlotDirty(slot);
+					++stats.mUV0OnlyDirtyElementCount;
+				}
+				else
+				{
+					mMeshRenderer.markUVSlotDirty(slot);
+				}
 				stats.mRebuiltUVCount += 4;
 			}
 			return quadResult;
@@ -2889,7 +2967,7 @@ public class FastCanvas : MonoBehaviour
 		int vertexCount = result.mVertexCount;
 		stats.mRebuiltPositionCount += vertexCount;
 		bool transformRebuildsGeometryUV = (flags & FastUIDirtyFlags.Transform) != 0 && element.requiresGeometryRebuildForMatrixTransform();
-		if ((flags & (FastUIDirtyFlags.Geometry | FastUIDirtyFlags.UV)) != 0 || result.mVertexRangeChanged || transformRebuildsGeometryUV)
+		if ((flags & (FastUIDirtyFlags.Geometry | FastUIDirtyFlags.AnyUV)) != 0 || result.mVertexRangeChanged || transformRebuildsGeometryUV)
 		{
 			mMeshRenderer.markUVSlotDirty(slot);
 			stats.mRebuiltUVCount += vertexCount;
@@ -3031,6 +3109,7 @@ public class FastCanvas : MonoBehaviour
 				changedVertexCount = offsetRenderRange(renderStart, renderCount, canvasDelta, out fastElementCount);
 			}
 			mPendingPositionFastPathVertexCount += changedVertexCount;
+			mClipSystem?.markTranslatedRange(renderStart, renderCount, canvasDelta);
 		}
 		mPendingPositionFastPathCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		if (addAffectedCount)
@@ -3257,6 +3336,7 @@ public class FastCanvas : MonoBehaviour
 				deltaMatrix = Matrix4x4.Translate(-mRenderOriginOffset) * deltaMatrix * Matrix4x4.Translate(mRenderOriginOffset);
 			}
 			mPendingMatrixFastPathVertexCount += transformRenderRange(renderStart, renderCount, deltaMatrix, canvasWorldToLocal, out fastElementCount);
+			mClipSystem?.markGeometryRangeDirty(renderStart, renderCount);
 		}
 		mPendingMatrixFastPathCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		mPendingMatrixFastPathElementCount += fastElementCount;
@@ -3730,6 +3810,38 @@ public class FastCanvas : MonoBehaviour
 		ensureECSCollections();
 		return mClipSystem.getLastHierarchyNodeCount();
 	}
+	public int getClipCullOutsideCount() { return mClipSystem != null ? mClipSystem.getClipCullOutsideCount() : 0; }
+	public void markClipCullBoundsDirty() { mClipSystem?.markClipBoundsDirty(); }
+	public void patchClipCullState(int renderIndex, bool outside)
+	{
+		if (renderIndex < 0 || mMeshRenderer == null)
+		{
+			return;
+		}
+		mMeshRenderer.patchBatchElementClipCullState(renderIndex, outside);
+	}
+	public bool tryGetClipCullGeometryBounds(FastUIRenderElement element, out FastUISpatialBoundsData bounds)
+	{
+		bounds = default;
+		if (element == null || element.getCanvas() != this || mMeshRenderer == null)
+		{
+			return false;
+		}
+		int slot = element.getVertexSlot();
+		if (slot < 0)
+		{
+			return false;
+		}
+		if (element is FastText)
+		{
+			int activeVertexCount = mMeshRenderer.getSimpleTextActiveVertexCount(slot);
+			if (activeVertexCount > 0)
+			{
+				return mMeshRenderer.tryGetGeometryBounds(slot, activeVertexCount, out bounds);
+			}
+		}
+		return mMeshRenderer.tryGetGeometryBounds(slot, out bounds);
+	}
 	public void registerRectMask(FastRectMask2D clip)
 	{
 		if (mDestroying || clip == null)
@@ -3749,6 +3861,15 @@ public class FastCanvas : MonoBehaviour
 		mClipSystem.unregister(clip);
 	}
 	public void markClipStructureDirty() { mClipSystem?.markStructureDirty(); }
+	protected bool refreshFrameClipCull()
+	{
+		if (mClipSystem == null || mMeshRenderer == null || !mMeshRenderer.getCompactIndexMode())
+		{
+			return false;
+		}
+		ensureTransformRanges();
+		return mClipSystem.refreshCull(mRenderRegistry.getElements(), this, mTransformRanges, true, mFullDrawStructureDirty);
+	}
 	protected void refreshFrameClipStructure(ref FastUIFrameStats stats)
 	{
 		if (mClipSystem == null || !mClipSystem.isStructureDirty())

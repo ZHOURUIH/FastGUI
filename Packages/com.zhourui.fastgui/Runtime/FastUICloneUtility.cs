@@ -75,7 +75,7 @@ public static class FastUICloneUtility
 			{
 				instantiateTemplate = template;
 			}
-			List<FastUIGraphicElement> graphics = new(16);
+			List<FastUIRenderElement> graphics = new(16);
 			instantiateTemplate.GetComponentsInChildren(true, graphics);
 			List<FastText> texts = new(4);
 			instantiateTemplate.GetComponentsInChildren(true, texts);
@@ -110,12 +110,12 @@ public static class FastUICloneUtility
 		public Transform mTargetParent;
 		public FastCanvas mCanvas;
 		public bool mRegistrationFastPath;
-		public FastUIGraphicElement[] mPendingGraphics;
+		public FastUIRenderElement[] mPendingGraphics;
 		public int mPendingGraphicCount;
 		public int mBulkRegisterCount;
 		public int mBulkRegisterFlushCount;
 		public double mBulkRegisterCPUTimeMS;
-		public void appendPendingGraphic(FastUIGraphicElement element)
+		public void appendPendingGraphic(FastUIRenderElement element)
 		{
 			if (element == null)
 			{
@@ -123,7 +123,7 @@ public static class FastUICloneUtility
 			}
 			if (mPendingGraphics == null)
 			{
-				mPendingGraphics = new FastUIGraphicElement[16];
+				mPendingGraphics = new FastUIRenderElement[16];
 			}
 			else if (mPendingGraphicCount >= mPendingGraphics.Length)
 			{
@@ -217,7 +217,7 @@ public static class FastUICloneUtility
 			mTargetParent = parent,
 			mCanvas = canvas,
 			mRegistrationFastPath = fastRegistration,
-			mPendingGraphics = fastRegistration && expectedRenderElementCount > 0 ? new FastUIGraphicElement[expectedRenderElementCount] : null,
+			mPendingGraphics = fastRegistration && expectedRenderElementCount > 0 ? new FastUIRenderElement[expectedRenderElementCount] : null,
 		};
 		sCurrentSession = session;
 		return session;
@@ -294,7 +294,7 @@ public static class FastUICloneUtility
 		long result = (long)Mathf.Max(value, 0) * Mathf.Max(count, 0);
 		return result >= int.MaxValue ? int.MaxValue : (int)result;
 	}
-	public static bool tryBindGraphic(FastUIGraphicElement element, bool registerIfActive)
+	public static bool tryBindGraphic(FastUIRenderElement element, bool registerIfActive)
 	{
 		CloneSession session = sCurrentSession;
 		if (session == null || !session.mRegistrationFastPath || element == null || session.mCanvas == null || session.mTargetParent == null)

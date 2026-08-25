@@ -20,7 +20,7 @@ public enum FastUIImageFillMethod
 }
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastImage : FastUIGraphicElement
+public class FastImage : FastUIRenderElement
 {
 	[SerializeField] protected Sprite mSprite;
 	protected Texture mCachedSpriteTexture;
@@ -43,6 +43,35 @@ public class FastImage : FastUIGraphicElement
 	public float getPixelsPerUnitMultiplier() { return mPixelsPerUnitMultiplier; }
 	public override Texture getRenderTexture() { return mSprite != null && mSprite.texture != null ? mSprite.texture : Texture2D.whiteTexture; }
 	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.Image; }
+	public override bool tryGetSimpleUVRect(out Rect uvRect)
+	{
+		if (mType != FastUIImageType.Simple || mPreserveAspect)
+		{
+			uvRect = default;
+			return false;
+		}
+		uvRect = FastUIImageUtility.getOuterUVRect(mSprite);
+		return true;
+	}
+	public override bool tryGetSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		if (mType != FastUIImageType.Simple || mPreserveAspect)
+		{
+			bottomLeft = default;
+			topLeft = default;
+			topRight = default;
+			bottomRight = default;
+			return false;
+		}
+		ensureInit();
+		refreshLocalGeometryCache();
+		syncLocalTransformCache();
+		bottomLeft = transformGeometryPoint(canvasWorldToLocal, mLocalBottomLeft);
+		topLeft = transformGeometryPoint(canvasWorldToLocal, mLocalTopLeft);
+		topRight = transformGeometryPoint(canvasWorldToLocal, mLocalTopRight);
+		bottomRight = transformGeometryPoint(canvasWorldToLocal, mLocalBottomRight);
+		return true;
+	}
 	public void setSprite(Sprite sprite)
 	{
 		if (mSprite == sprite)
@@ -57,7 +86,9 @@ public class FastImage : FastUIGraphicElement
 		{
 			notifyBatchChanged();
 		}
-		markVertexDirty(FastUIDirtyFlags.Geometry);
+		// 普通Simple图片切换Sprite时，Rect和顶点拓扑都不变，只需要更新UV。
+		// PreserveAspect会受Sprite宽高比影响，因此仍走Geometry重建。
+		markVertexDirty(mType == FastUIImageType.Simple && !mPreserveAspect ? FastUIDirtyFlags.UV0Only : FastUIDirtyFlags.Geometry);
 	}
 	public void setType(FastUIImageType type)
 	{

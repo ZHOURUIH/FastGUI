@@ -17,7 +17,7 @@ public enum FastUITextVerticalAlignment
 }
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastText : FastUIGraphicElement
+public class FastText : FastUIRenderElement
 {
 	protected sealed class SharedAsciiCharacterCache
 	{
@@ -860,6 +860,11 @@ public class FastText : FastUIGraphicElement
 		glyphStart = mSimpleGlyphDataStart;
 		return glyphData != null;
 	}
+	protected int getSimpleGlyphSlotCapacity(int glyphCount)
+	{
+		int canvasCapacity = mCanvas != null ? mCanvas.getPersistentTextGlyphCapacity(this) : 0;
+		return canvasCapacity > 0 ? canvasCapacity : Mathf.NextPowerOfTwo(Mathf.Max(glyphCount, 4));
+	}
 	protected void markTextGeometryDirty()
 	{
 		if (mCanvas != null)
@@ -1405,6 +1410,7 @@ public class FastText : FastUIGraphicElement
 			return false;
 		}
 		glyphCount = mGlyphLayoutCount;
+		int glyphCapacity = getSimpleGlyphSlotCapacity(glyphCount);
 		FaceInfo faceInfo = mFont.faceInfo;
 		float fontScale = getFontScale(faceInfo);
 		float ascent = faceInfo.ascentLine * fontScale;
@@ -1414,7 +1420,7 @@ public class FastText : FastUIGraphicElement
 		float lineStartX = getLineStartX(rect, getLineWidthValue(0));
 		bool translationOnly = tryGetGeometryTranslation(out Vector3 translation);
 		Matrix4x4 geometryMatrix = translationOnly ? Matrix4x4.identity : getGeometryLocalToCanvasMatrix(canvasWorldToLocal);
-		result = renderer.rebuildSimpleTMPTextSlot(slot, glyphData, glyphStart, glyphCount, lineStartX, baseline,
+		result = renderer.rebuildSimpleTMPTextSlot(slot, glyphData, glyphStart, glyphCount, glyphCapacity, lineStartX, baseline,
 			translationOnly, translation, geometryMatrix, color);
 		return true;
 	}
@@ -1443,10 +1449,12 @@ public class FastText : FastUIGraphicElement
 			return false;
 		}
 		glyphCount = persistentGlyphCount;
-		result = renderer.prepareSimpleTMPTextSlot(slot, glyphCount);
+		int glyphCapacity = mCanvas.getPersistentTextGlyphCapacity(this);
+		int previousActiveVertexCount = renderer.getSimpleTextActiveVertexCount(slot);
+		result = renderer.prepareSimpleTMPTextSlot(slot, glyphCount, glyphCapacity);
 		writeUV = (flags & (FastUIDirtyFlags.Geometry | FastUIDirtyFlags.UV)) != 0 ||
 			result.mVertexRangeChanged || result.mIndexCountChanged || result.mIndexCapacityChanged;
-		writeColor = (flags & FastUIDirtyFlags.Color) != 0 ||
+		writeColor = (flags & FastUIDirtyFlags.Color) != 0 || glyphCount * 4 > previousActiveVertexCount ||
 			result.mVertexRangeChanged || result.mIndexCountChanged || result.mIndexCapacityChanged;
 		FaceInfo faceInfo = mFont.faceInfo;
 		float fontScale = getFontScale(faceInfo);

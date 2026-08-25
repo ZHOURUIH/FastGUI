@@ -49,6 +49,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureInit();
 		return mMeshRenderer;
 	}
+	public Vector3 getRenderOriginOffset() { return mOwner != null ? mOwner.getRenderOriginOffset() : Vector3.zero; }
 	public bool getRenderVisible()
 	{
 		ensureInit();
@@ -77,6 +78,8 @@ public class FastUIMeshRenderer : MonoBehaviour
 	public void setDirtyUploadMode(FastUIDirtyUploadMode mode) { ensureSystems(); mVertexStreams.setDirtyUploadMode(mode); }
 	public int getUploadCallPenaltyBytes() { ensureSystems(); return mVertexStreams.getUploadCallPenaltyBytes(); }
 	public void setUploadCallPenaltyBytes(int bytes) { ensureSystems(); mVertexStreams.setUploadCallPenaltyBytes(bytes); }
+	public int getUV0OnlyUploadCallPenaltyBytes() { ensureSystems(); return mVertexStreams.getUV0OnlyUploadCallPenaltyBytes(); }
+	public void setUV0OnlyUploadCallPenaltyBytes(int bytes) { ensureSystems(); mVertexStreams.setUV0OnlyUploadCallPenaltyBytes(bytes); }
 	public string getPositionDeltaBackendName() { return FastUIPositionDeltaData_ECSList.BackendName; }
 	public string getPositionDeltaBackendReason() { return FastUIPositionDeltaData_ECSList.BackendReason; }
 	public bool isPositionDeltaUnsafeBackend() { return FastUIPositionDeltaData_ECSList.IsUnsafeBackend; }
@@ -180,7 +183,14 @@ public class FastUIMeshRenderer : MonoBehaviour
 		return mVertexStreams.prewarmInitialCPUVertexStorage(minimumVertexCount);
 	}
 	public int getLiveVertexCount() { return mVertexStreams != null ? mVertexStreams.getLiveVertexCount() : 0; }
+	public int getLiveGeometryIndexCount() { return mVertexStreams != null ? mVertexStreams.getLiveGeometryIndexCount() : 0; }
 	public int getCurrentIndexCount() { return mVertexStreams != null ? mVertexStreams.getCurrentIndexCount() : 0; }
+	public int getIndexDataCount() { return mVertexStreams != null ? mVertexStreams.getIndexDataCount() : 0; }
+	public bool tryGetRawIndex(int indexOffset, out int vertexIndex)
+	{
+		ensureSystems();
+		return mVertexStreams.tryGetRawIndex(indexOffset, out vertexIndex);
+	}
 	public int getGPUIndexCapacity() { return mVertexStreams != null ? mVertexStreams.getGPUIndexCapacity() : 0; }
 	public IndexFormat getGPUIndexFormat() { return mVertexStreams != null ? mVertexStreams.getGPUIndexFormat() : IndexFormat.UInt16; }
 	public int getGPUIndexStride() { return mVertexStreams != null ? mVertexStreams.getGPUIndexStride() : sizeof(ushort); }
@@ -250,6 +260,11 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		mBatchSystem.patchElementCullState(renderIndex, culled);
 	}
+	public void patchBatchElementClipCullState(int renderIndex, bool outside)
+	{
+		ensureSystems();
+		mBatchSystem.patchElementClipCullState(renderIndex, outside);
+	}
 	public void syncBatchElementTextureState(int renderIndex, Texture texture)
 	{
 		ensureSystems();
@@ -297,6 +312,11 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		mVertexStreams.markUVSlotDirty(slot);
 	}
+	public void markUV0SlotDirty(int slot)
+	{
+		ensureSystems();
+		mVertexStreams.markUV0SlotDirty(slot);
+	}
 
 	public void markPositionSlotRangeDirty(int startSlot, int slotCount)
 	{
@@ -314,17 +334,22 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		return mVertexStreams.rebuildGeometrySlot(slot, builder, color);
 	}
-	public FastUIGeometryUpdateResult rebuildSimpleTMPTextSlot(int slot, FastUITextSimpleGlyphData_ECSList glyphData, int glyphStart, int glyphCount,
+	public FastUIGeometryUpdateResult rebuildSimpleTMPTextSlot(int slot, FastUITextSimpleGlyphData_ECSList glyphData, int glyphStart, int glyphCount, int glyphCapacity,
 		float lineStartX, float baseline, bool translationOnly, Vector3 translation, Matrix4x4 geometryMatrix, Color32 color)
 	{
 		ensureSystems();
-		return mVertexStreams.rebuildSimpleTMPTextSlot(slot, glyphData, glyphStart, glyphCount, lineStartX, baseline,
+		return mVertexStreams.rebuildSimpleTMPTextSlot(slot, glyphData, glyphStart, glyphCount, glyphCapacity, lineStartX, baseline,
 			translationOnly, translation, geometryMatrix, color);
 	}
-	public FastUIGeometryUpdateResult prepareSimpleTMPTextSlot(int slot, int glyphCount)
+	public FastUIGeometryUpdateResult prepareSimpleTMPTextSlot(int slot, int glyphCount, int glyphCapacity)
 	{
 		ensureSystems();
-		return mVertexStreams.prepareSimpleTMPTextSlot(slot, glyphCount);
+		return mVertexStreams.prepareSimpleTMPTextSlot(slot, glyphCount, glyphCapacity);
+	}
+	public int getSimpleTextActiveVertexCount(int slot)
+	{
+		ensureSystems();
+		return mVertexStreams.getSimpleTextActiveVertexCount(slot);
 	}
 	public void rebuildSimpleTMPTextBatch(FastUITextBatchWorkData_ECSList workECS, FastUITextSimpleGlyphData_ECSList glyphECS, int workCount)
 	{
@@ -351,10 +376,25 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		return mVertexStreams.getGeometryIndexCapacity(slot);
 	}
+	public bool tryGetRawPosition(int vertexIndex, out Vector3 position)
+	{
+		ensureSystems();
+		return mVertexStreams.tryGetRawPosition(vertexIndex, out position);
+	}
+	public bool tryGetPositionStreamBounds(out Vector3 min, out Vector3 max, out int nonFiniteCount, out int nonZeroZCount, out int extremeCount)
+	{
+		ensureSystems();
+		return mVertexStreams.tryGetPositionStreamBounds(out min, out max, out nonFiniteCount, out nonZeroZCount, out extremeCount);
+	}
 	public bool tryGetGeometryBounds(int slot, out FastUISpatialBoundsData bounds)
 	{
 		ensureSystems();
-		if (!mVertexStreams.tryGetGeometryBounds(slot, out bounds))
+		return tryGetGeometryBounds(slot, 0, out bounds);
+	}
+	public bool tryGetGeometryBounds(int slot, int vertexCountLimit, out FastUISpatialBoundsData bounds)
+	{
+		ensureSystems();
+		if (!mVertexStreams.tryGetGeometryBounds(slot, vertexCountLimit, out bounds))
 		{
 			return false;
 		}
@@ -433,17 +473,24 @@ public class FastUIMeshRenderer : MonoBehaviour
 		long batchRunStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		mBatchSystem.rebuildBatchRunsFull(renderElements, defaultMaterial);
 		stats.mBatchPatchRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchRunStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-		mVertexStreams.ensureGPUIndexCapacity(Mathf.Max(indexCount, 1), ref stats);
-		long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
-		if (indexCount > 0)
+		if (mDrawOrder.getCompactIndexMode())
 		{
-			mVertexStreams.uploadIndexRangeDirect(0, 0, indexCount, ref stats);
-			++stats.mIndexUploadCallCount;
-			stats.mUploadedIndexCount += indexCount;
+			mDrawOrder.rebuildCompactSubmitAndUpload(ref stats, false);
 		}
-		stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		else
+		{
+			mDrawOrder.ensureGPUIndexCapacityForFullRebuild(renderElements, ref stats);
+			long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			if (indexCount > 0)
+			{
+				mVertexStreams.uploadIndexRange(0, 0, indexCount, ref stats);
+				++stats.mIndexUploadCallCount;
+				stats.mUploadedIndexCount += indexCount;
+			}
+			stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			stats.mIndexRebuilt = true;
+		}
 		mVertexStreams.setCurrentIndexCount(indexCount);
-		stats.mIndexRebuilt = true;
 		long batchStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats, true);
 		stats.mBatchBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -538,6 +585,8 @@ public class FastUIMeshRenderer : MonoBehaviour
 			mBatchSystem.rebuildBatchRunsIncremental(renderElements, defaultMaterial, useDrawOrder, ref stats);
 		}
 		stats.mBatchPatchRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		// V147 Batch边界变化后Submit Arena才需要重建；普通IndexCount变化仍只重打受影响Batch。
+		mDrawOrder.refreshCompactSubmitLayoutAfterBatchChange(ref stats);
 		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats, true);
 		stats.mBatchBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 		stats.mBatchRebuilt = true;

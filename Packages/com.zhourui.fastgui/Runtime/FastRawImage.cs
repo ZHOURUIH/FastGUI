@@ -1,10 +1,10 @@
 ﻿using UnityEngine;
 
 // FastUI的RawImage：只负责“直接Texture + UVRect + RectTransform单Quad”这一明确语义。
-// Canvas/颜色/材质/Mask/Transform/Dirty等通用Graphic能力位于FastUIGraphicElement。
+// Canvas/颜色/材质/Mask/Transform/Dirty等通用Graphic能力位于FastUIRenderElement。
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
-public class FastRawImage : FastUIGraphicElement
+public class FastRawImage : FastUIRenderElement
 {
 	[SerializeField] protected Texture mTexture;
 	[SerializeField] protected Rect mUVRect = new(0.0f, 0.0f, 1.0f, 1.0f);
@@ -43,7 +43,7 @@ public class FastRawImage : FastUIGraphicElement
 			return;
 		}
 		mUVRect = uvRect;
-		markVertexDirty(FastUIDirtyFlags.UV);
+		markVertexDirty(FastUIDirtyFlags.UV0Only);
 		mAttachedMask?.notifyGraphicGeometryChanged();
 	}
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
@@ -79,7 +79,7 @@ public class FastRawImage : FastUIGraphicElement
 		{
 			updateColorVertices(colors, vertexStart);
 		}
-		if ((flags & FastUIDirtyFlags.UV) != 0)
+		if ((flags & FastUIDirtyFlags.AnyUV) != 0)
 		{
 			updateUVVertices(uvs, vertexStart);
 		}

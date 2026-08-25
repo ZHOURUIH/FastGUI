@@ -1,7 +1,7 @@
 ﻿﻿using UnityEngine;
 
 // Benchmark模式分类与名称工具。
-// 已经得出结论并冻结到生产代码的历史A/B模式全部删除，这里只保留仍有回归价值的场景分类。
+// 这里只保留当前仍有回归价值的测试场景分类。
 public static class FastUIBenchmarkModeUtility
 {
 	// 这些Case需要先把100个Group构造成交替Texture，验证真实多Batch场景。
@@ -11,32 +11,6 @@ public static class FastUIBenchmarkModeUtility
 			mode == FastUIStructureTestMode.MoveLeaves1000MultiBatch ||
 			mode == FastUIStructureTestMode.PositionDeltaMutationSplit1000 ||
 			isDuplicateDirtyMode(mode);
-	}
-	// DynamicSpatial测试必须先走专用Baseline构造。
-	// 如果这里漏掉某个模式，该Case会按普通单Batch基线运行，测试虽然能执行，但结果已经失去意义。
-	public static bool isDynamicSpatialMode(FastUIStructureTestMode mode)
-	{
-		switch (mode)
-		{
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval0:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval1:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval4:
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval8:
-			case FastUIStructureTestMode.DynamicSpatialOverlapInterval8:
-			case FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8:
-			case FastUIStructureTestMode.DynamicSpatialSteadyInterval4:
-			case FastUIStructureTestMode.DynamicSpatialMoveStableInterval4:
-			case FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4:
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1:
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1:
-			case FastUIStructureTestMode.DynamicSpatialTexture1Interval4:
-			case FastUIStructureTestMode.DynamicSpatialMaterial1Interval4:
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4:
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4:
-				return true;
-			default:
-				return false;
-		}
 	}
 	public static bool isDuplicateDirtyMode(FastUIStructureTestMode mode)
 	{
@@ -89,8 +63,12 @@ public static class FastUIBenchmarkModeUtility
 				return "移动1个节点(Position Stream)";
 			case FastUIStructureTestMode.Color1:
 				return "修改1个节点颜色(Color Stream)";
+			case FastUIStructureTestMode.Color1000:
+				return "修改1000个节点颜色(Color Stream)";
 			case FastUIStructureTestMode.UV1:
 				return "修改1个节点UV(UV Stream)";
+			case FastUIStructureTestMode.UV1000:
+				return "修改1000个节点UV(UV Stream)";
 			case FastUIStructureTestMode.ToggleEnabled1:
 				return "每帧切换1个enabled";
 			case FastUIStructureTestMode.ToggleTexture1:
@@ -105,6 +83,8 @@ public static class FastUIBenchmarkModeUtility
 				return "每帧切换离散100个Texture";
 			case FastUIStructureTestMode.ToggleMaterial1:
 				return "每帧切换1个Material";
+			case FastUIStructureTestMode.ToggleMaterial100Sparse:
+				return "每帧切换离散100个Material";
 			case FastUIStructureTestMode.ToggleActive1:
 				return "每帧SetActive 1个";
 			case FastUIStructureTestMode.ToggleActive100:
@@ -121,6 +101,10 @@ public static class FastUIBenchmarkModeUtility
 				return "每帧Group setVisible(影响100图)";
 			case FastUIStructureTestMode.ToggleWindowVisible10000:
 				return "每帧Window setVisible(影响10000图)";
+			case FastUIStructureTestMode.MoveLeaves100:
+				return "移动100个离散叶节点";
+			case FastUIStructureTestMode.MoveLeaves5000:
+				return "移动5000个离散叶节点";
 			case FastUIStructureTestMode.MoveGroup100:
 				return "移动Group(影响100图 Position Range)";
 			case FastUIStructureTestMode.MoveWindow10000:
@@ -129,12 +113,26 @@ public static class FastUIBenchmarkModeUtility
 				return "旋转Group(影响100图 Matrix)";
 			case FastUIStructureTestMode.RotateWindow10000:
 				return "旋转Window(RenderBoundary 10000图)";
+			case FastUIStructureTestMode.ScaleLeaves1000:
+				return "缩放1000个叶节点";
 			case FastUIStructureTestMode.ScaleWindow10000:
 				return "缩放Window(RenderBoundary 10000图)";
+			case FastUIStructureTestMode.Size1:
+				return "修改1个节点Size";
+			case FastUIStructureTestMode.Size100:
+				return "修改100个节点Size";
+			case FastUIStructureTestMode.Size1000:
+				return "修改1000个节点Size";
 			case FastUIStructureTestMode.ChangeSibling1:
 				return "修改1个Sibling顺序";
+			case FastUIStructureTestMode.ChangeSibling100:
+				return "修改100个Sibling顺序";
 			case FastUIStructureTestMode.DynamicCreateDestroy1:
 				return "动态创建/销毁1个节点";
+			case FastUIStructureTestMode.DynamicCreateDestroy32:
+				return "动态批量创建/销毁32个节点";
+			case FastUIStructureTestMode.DynamicCreateDestroy256:
+				return "动态批量创建/销毁256个节点";
 			case FastUIStructureTestMode.StaticMultiBatch:
 				return "静态10000/100 Batch";
 			case FastUIStructureTestMode.MoveLeaves1000MultiBatch:
@@ -181,36 +179,6 @@ public static class FastUIBenchmarkModeUtility
 				return "FastClip 内移动叶节点";
 			case FastUIStructureTestMode.FastClipFastImageSliced:
 				return "FastClip + FastImage Sliced";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval0:
-				return "Dynamic Spatial 静态交错100 [Interval0]";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval1:
-				return "Dynamic Spatial 静态交错100 [Interval1]";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval4:
-				return "Dynamic Spatial 静态交错100 [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialStaticInterval8:
-				return "Dynamic Spatial 静态交错100 [Interval8]";
-			case FastUIStructureTestMode.DynamicSpatialOverlapInterval8:
-				return "Dynamic Spatial 重叠交错100 [Interval8]";
-			case FastUIStructureTestMode.DynamicSpatialHiddenFallbackInterval8:
-				return "Dynamic Spatial HiddenRange回退Strict [Interval8]";
-			case FastUIStructureTestMode.DynamicSpatialSteadyInterval4:
-				return "Dynamic Spatial 静态稳态无Dirty [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialMoveStableInterval4:
-				return "Dynamic Spatial 移动但DrawOrder稳定 [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialRunOrderWindowInterval4:
-				return "Dynamic Spatial 碎片区Local RunOrder窗口 [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossInterval1:
-				return "Dynamic Spatial 移动跨越Overlap边界 [Interval1]";
-			case FastUIStructureTestMode.DynamicSpatialMoveCrossMiddleInterval1:
-				return "Dynamic Spatial 中部移动跨越Overlap边界 [Interval1]";
-			case FastUIStructureTestMode.DynamicSpatialTexture1Interval4:
-				return "Dynamic Spatial 单Texture 大Run Split/BothMerge [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialMaterial1Interval4:
-				return "Dynamic Spatial 单Material 大Run Split/BothMerge [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeLeftInterval4:
-				return "Dynamic Spatial BatchKey StrictRun左Merge [Interval4]";
-			case FastUIStructureTestMode.DynamicSpatialStrictMergeRightInterval4:
-				return "Dynamic Spatial BatchKey StrictRun右Merge [Interval4]";
 			default:
 				return mode.ToString();
 		}

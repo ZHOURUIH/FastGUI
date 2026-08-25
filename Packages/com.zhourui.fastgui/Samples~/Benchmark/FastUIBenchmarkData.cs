@@ -54,6 +54,18 @@ public enum FastUIStructureTestMode
 	FastClipNested,
 	FastClipMoveLeaf,
 	FastClipFastImageSliced,
+	Color1000,
+	UV1000,
+	ToggleMaterial100Sparse,
+	MoveLeaves100,
+	MoveLeaves5000,
+	ScaleLeaves1000,
+	Size1,
+	Size100,
+	Size1000,
+	ChangeSibling100,
+	DynamicCreateDestroy32,
+	DynamicCreateDestroy256,
 }
 public enum FastUIBenchmarkPhase
 	{

@@ -11,12 +11,14 @@ public enum FastSOAStructureMode
 // FixedStructure要求同一SOA维度下各Record的RenderElement结构一致，并支持Nested SOA完全展开。
 // SparseStructure允许Record缺失或额外RenderElement，通过相对Hierarchy Role和局部先后约束构建Lane；当前SparseStructure当前只支持单层Group。
 // 应用层只有在确认允许改变这些Record之间的绘制顺序时才添加该组件。
+// AdjacentGroupMerge是额外显式契约：仅当开发者确认相邻SOA Group之间也允许互相穿插重排时开启。
 [DefaultExecutionOrder(-90)]
 [DisallowMultipleComponent]
 [RequireComponent(typeof(RectTransform))]
 public class FastSOARenderGroup : MonoBehaviour
 {
 	[SerializeField] protected FastSOAStructureMode mStructureMode = FastSOAStructureMode.FixedStructure;
+	[SerializeField] protected bool mAllowAdjacentGroupMerge;
 	protected RectTransform mRectTransform;
 	protected FastCanvas mCanvas;
 	protected bool mInitialized;
@@ -97,6 +99,7 @@ public class FastSOARenderGroup : MonoBehaviour
 	public RectTransform getRectTransform() { ensureInit(); return mRectTransform; }
 	public FastCanvas getCanvas() { return mCanvas; }
 	public FastSOAStructureMode getStructureMode() { return mStructureMode; }
+	public bool getAllowAdjacentGroupMerge() { return mAllowAdjacentGroupMerge; }
 	public bool getLastBuildValid() { return mLastBuildValid; }
 	public string getLastBuildError() { return mLastBuildError; }
 	public void setStructureMode(FastSOAStructureMode mode)
@@ -106,6 +109,15 @@ public class FastSOARenderGroup : MonoBehaviour
 			return;
 		}
 		mStructureMode = mode;
+		mCanvas?.markSOAStructureDirty();
+	}
+	public void setAllowAdjacentGroupMerge(bool allow)
+	{
+		if (mAllowAdjacentGroupMerge == allow)
+		{
+			return;
+		}
+		mAllowAdjacentGroupMerge = allow;
 		mCanvas?.markSOAStructureDirty();
 	}
 	public void notifyStructureChanged() { mCanvas?.markSOAStructureDirty(); }

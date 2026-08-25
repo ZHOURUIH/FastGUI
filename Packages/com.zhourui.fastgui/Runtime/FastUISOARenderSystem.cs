@@ -5,11 +5,56 @@ using UnityEngine;
 // 应用层显式SOA分组的RenderOrder投影器。
 // Logical Hierarchy始终保持AoS；Full Build只在结构变化时执行。
 // BatchKey变化只标记对应Lane Dirty，不重新扫描全部Record。
-// Nested SOA会在Full Build阶段递归展开为最终扁平Lane；运行期Dirty Lane仍然直接O(1)定位。
+// Nested SOA会在Full Build阶段递归展开为最终扁平Lane；按递归深度复用Scratch，Warmup后不再为Record/Nested数组反复分配。运行期Dirty Lane仍然直接O(1)定位。
 // FixedStructure保持原Fast Path与Nested能力；SparseStructure只在Full Build阶段分析相对Hierarchy Role和先后约束。
 // SparseStructure当前只支持单层Group，避免把Sparse与Nested递归一次性耦合进运行时。
+// Adjacent Group Merge只在Full Build处理：双方显式允许、顶层FixedStructure、无Nested且Logical RenderRange连续时，合并为一个虚拟Record集合。
 public sealed class FastUISOARenderSystem
 {
+	private sealed class NestedBuildScratch
+	{
+		public readonly List<Transform> mRecords = new();
+		public readonly Int_ECSList mRecordStarts = new(16);
+		public readonly List<FastSOARenderGroup> mReferenceNestedGroups = new();
+		public readonly Int_ECSList mNestedRelativeStarts = new(8);
+		public readonly Int_ECSList mNestedRegionCounts = new(8);
+		public readonly List<List<FastSOARenderGroup>> mNestedGroupSets = new();
+		public readonly List<FastSOARenderGroup> mNestedScratch = new();
+		public void clearGroupSet() { mRecords.Clear(); }
+		public void prepareRecordSet(int recordCount)
+		{
+			mRecordStarts.EnsureCount(recordCount);
+			mReferenceNestedGroups.Clear();
+			mNestedScratch.Clear();
+		}
+		public void prepareNestedSets(int nestedCount)
+		{
+			mNestedRelativeStarts.EnsureCount(nestedCount);
+			mNestedRegionCounts.EnsureCount(nestedCount);
+			while (mNestedGroupSets.Count < nestedCount)
+			{
+				mNestedGroupSets.Add(new List<FastSOARenderGroup>(8));
+			}
+			for (int i = 0; i < mNestedGroupSets.Count; ++i)
+			{
+				mNestedGroupSets[i].Clear();
+			}
+		}
+		public void dispose()
+		{
+			mRecordStarts.Dispose();
+			mNestedRelativeStarts.Dispose();
+			mNestedRegionCounts.Dispose();
+			mRecords.Clear();
+			mReferenceNestedGroups.Clear();
+			mNestedScratch.Clear();
+			for (int i = 0; i < mNestedGroupSets.Count; ++i)
+			{
+				mNestedGroupSets[i].Clear();
+			}
+			mNestedGroupSets.Clear();
+		}
+	}
 	private readonly FastCanvas mOwnerCanvas;
 	private readonly HashSet<FastSOARenderGroup> mGroups = new();
 	private readonly List<FastSOARenderGroup> mSortedGroups = new();
@@ -18,6 +63,8 @@ public sealed class FastUISOARenderSystem
 	private readonly List<FastSOARenderGroup> mBuildGroups = new();
 	private readonly List<int> mBuildGroupDepths = new();
 	private readonly HashSet<FastSOARenderGroup> mBuildGroupSet = new();
+	private readonly List<FastSOARenderGroup> mNestedRootGroupSet = new(1);
+	private readonly List<NestedBuildScratch> mNestedBuildScratch = new();
 	private readonly HashSet<int> mBuildRenderIndexSet = new();
 	private readonly Dictionary<string, int> mSparseRoleMap = new();
 	private readonly Int_ECSList mSparseRoleCompatibilityIDs;
@@ -56,6 +103,8 @@ public sealed class FastUISOARenderSystem
 	private int mProjectedElementCount;
 	private int mBatchKeyGroupCount;
 	private int mInvalidGroupCount;
+	private int mAdjacentMergeClusterCount;
+	private int mAdjacentMergedGroupCount;
 	private int mBuildLaneCount;
 	private int mBuildRecordCount;
 	private int mSparseRoleCount;
@@ -86,6 +135,8 @@ public sealed class FastUISOARenderSystem
 	public int getProjectedElementCount() { return mProjectedElementCount; }
 	public int getBatchKeyGroupCount() { return mBatchKeyGroupCount; }
 	public int getInvalidGroupCount() { return mInvalidGroupCount; }
+	public int getAdjacentMergeClusterCount() { return mAdjacentMergeClusterCount; }
+	public int getAdjacentMergedGroupCount() { return mAdjacentMergedGroupCount; }
 	public bool isDrawOrderReordered() { return mDrawOrderReordered; }
 	public bool hasDirtyLanes() { return mDirtyLanes.Count > 0; }
 	public Int_ECSList getDrawOrder() { return mDrawOrder; }
@@ -155,6 +206,8 @@ public sealed class FastUISOARenderSystem
 		mProjectedElementCount = 0;
 		mBatchKeyGroupCount = 0;
 		mInvalidGroupCount = 0;
+		mAdjacentMergeClusterCount = 0;
+		mAdjacentMergedGroupCount = 0;
 		mSortedGroups.Clear();
 		if (mGroups.Count == 1)
 		{
@@ -179,14 +232,30 @@ public sealed class FastUISOARenderSystem
 		mSortedGroups.Sort(compareGroupByRenderStart);
 		mRootGroupCount = mSortedGroups.Count;
 		int previousGroupEnd = -1;
-		for (int groupIndex = 0; groupIndex < mSortedGroups.Count; ++groupIndex)
+		for (int groupIndex = 0; groupIndex < mSortedGroups.Count;)
 		{
-			FastSOARenderGroup group = mSortedGroups[groupIndex];
-			if (!tryBuildGroup(renderElements, transformRanges, group, previousGroupEnd, out int groupEnd))
+			int adjacentEnd = findAdjacentMergeChainEnd(groupIndex, transformRanges);
+			bool merged = false;
+			for (int candidateEnd = adjacentEnd; candidateEnd > groupIndex; --candidateEnd)
+			{
+				if (!tryBuildAdjacentFlatGroupSet(renderElements, transformRanges, groupIndex, candidateEnd, previousGroupEnd, out int mergedGroupEnd))
+				{
+					continue;
+				}
+				previousGroupEnd = mergedGroupEnd;
+				groupIndex = candidateEnd + 1;
+				merged = true;
+				break;
+			}
+			if (merged)
 			{
 				continue;
 			}
-			previousGroupEnd = groupEnd;
+			FastSOARenderGroup group = mSortedGroups[groupIndex++];
+			if (tryBuildGroup(renderElements, transformRanges, group, previousGroupEnd, out int groupEnd))
+			{
+				previousGroupEnd = groupEnd;
+			}
 		}
 		refreshDrawOrderReordered(renderCount);
 		stats.mSOABuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -250,6 +319,12 @@ public sealed class FastUISOARenderSystem
 		mBuildGroups.Clear();
 		mBuildGroupDepths.Clear();
 		mBuildGroupSet.Clear();
+		mNestedRootGroupSet.Clear();
+		for (int i = 0; i < mNestedBuildScratch.Count; ++i)
+		{
+			mNestedBuildScratch[i].dispose();
+		}
+		mNestedBuildScratch.Clear();
 		mBuildRenderIndexSet.Clear();
 		mSparseRoleMap.Clear();
 		mSparseRoleCompatibilityNames.Clear();
@@ -323,6 +398,139 @@ public sealed class FastUISOARenderSystem
 			return start;
 		}
 		return int.MaxValue;
+	}
+	private int findAdjacentMergeChainEnd(int startIndex, FastUITransformRangeSystem transformRanges)
+	{
+		if ((uint)startIndex >= (uint)mSortedGroups.Count)
+		{
+			return startIndex;
+		}
+		FastSOARenderGroup first = mSortedGroups[startIndex];
+		if (!isAdjacentMergeEligible(first) || !tryGetGroupRegion(first, transformRanges, out int firstStart, out int firstCount, out _) || firstCount <= 0)
+		{
+			return startIndex;
+		}
+		int expectedStart = firstStart + firstCount;
+		int endIndex = startIndex;
+		for (int groupIndex = startIndex + 1; groupIndex < mSortedGroups.Count; ++groupIndex)
+		{
+			FastSOARenderGroup group = mSortedGroups[groupIndex];
+			if (!isAdjacentMergeEligible(group) || !tryGetGroupRegion(group, transformRanges, out int regionStart, out int regionCount, out _) ||
+				regionCount <= 0 || regionStart != expectedStart)
+			{
+				break;
+			}
+			endIndex = groupIndex;
+			expectedStart += regionCount;
+		}
+		return endIndex;
+	}
+	private bool isAdjacentMergeEligible(FastSOARenderGroup group)
+	{
+		return isUsableGroup(group) && group.getAllowAdjacentGroupMerge() && group.getStructureMode() == FastSOAStructureMode.FixedStructure &&
+			group.getRectTransform().childCount > 1 && !hasUsableSOADescendant(group);
+	}
+	private bool tryBuildAdjacentFlatGroupSet(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
+		int startGroupIndex, int endGroupIndex, int previousGroupEnd, out int groupEnd)
+	{
+		groupEnd = previousGroupEnd;
+		if (endGroupIndex <= startGroupIndex)
+		{
+			return false;
+		}
+		resetBuildScratch();
+		mRecordStarts.Clear();
+		int firstStart = -1;
+		int expectedStart = -1;
+		int recordRenderCount = -1;
+		int totalRecordCount = 0;
+		for (int groupIndex = startGroupIndex; groupIndex <= endGroupIndex; ++groupIndex)
+		{
+			FastSOARenderGroup group = mSortedGroups[groupIndex];
+			if (!isAdjacentMergeEligible(group))
+			{
+				resetBuildScratch();
+				return false;
+			}
+			addBuildGroup(group, 0);
+			RectTransform root = group.getRectTransform();
+			for (int recordIndex = 0; recordIndex < root.childCount; ++recordIndex)
+			{
+				Transform record = root.GetChild(recordIndex);
+				if (!transformRanges.tryGetRange(record, out int recordStart, out int renderCount) || renderCount <= 0)
+				{
+					resetBuildScratch();
+					return false;
+				}
+				if (recordRenderCount < 0)
+				{
+					recordRenderCount = renderCount;
+					firstStart = recordStart;
+					expectedStart = recordStart;
+				}
+				else if (renderCount != recordRenderCount)
+				{
+					resetBuildScratch();
+					return false;
+				}
+				if (recordStart != expectedStart)
+				{
+					resetBuildScratch();
+					return false;
+				}
+				for (int slot = 0; slot < renderCount; ++slot)
+				{
+					int renderIndex = recordStart + slot;
+					FastUIRenderElement element = (uint)renderIndex < (uint)renderElements.Count ? renderElements[renderIndex] : null;
+					if (element == null || element.isStencilBarrier())
+					{
+						resetBuildScratch();
+						return false;
+					}
+					if (totalRecordCount > 0)
+					{
+						FastUIRenderElement reference = renderElements[mRecordStarts[0] + slot];
+						if (reference == null || reference.getSOACompatibilityID() != element.getSOACompatibilityID())
+						{
+							resetBuildScratch();
+							return false;
+						}
+					}
+				}
+				mRecordStarts.Add(recordStart);
+				++totalRecordCount;
+				expectedStart += renderCount;
+			}
+		}
+		if (firstStart < 0 || firstStart <= previousGroupEnd || recordRenderCount <= 0 || totalRecordCount <= 1)
+		{
+			resetBuildScratch();
+			return false;
+		}
+		var recordStarts = mRecordStarts.getValueColumn();
+		for (int slot = 0; slot < recordRenderCount; ++slot)
+		{
+			List<int> lane = acquireBuildLane();
+			for (int recordIndex = 0; recordIndex < totalRecordCount; ++recordIndex)
+			{
+				lane.Add(recordStarts[recordIndex] + slot);
+			}
+		}
+		int regionEnd = expectedStart;
+		if (!validateBuildProjection(firstStart, regionEnd, out _))
+		{
+			resetBuildScratch();
+			return false;
+		}
+		commitBuildProjection(firstStart);
+		commitBuildGroups();
+		mBuildRecordCount = totalRecordCount;
+		mRecordCount += totalRecordCount;
+		mProjectedElementCount += regionEnd - firstStart;
+		++mAdjacentMergeClusterCount;
+		mAdjacentMergedGroupCount += endGroupIndex - startGroupIndex + 1;
+		groupEnd = regionEnd - 1;
+		return true;
 	}
 	private bool tryBuildGroup(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
 		FastSOARenderGroup group, int previousGroupEnd, out int groupEnd)
@@ -799,8 +1007,9 @@ public sealed class FastUISOARenderSystem
 			return false;
 		}
 		resetBuildScratch();
-		List<FastSOARenderGroup> rootSet = new(1) { group };
-		if (!tryCollectGroupSet(rootSet, 0, renderElements, transformRanges, out string error))
+		mNestedRootGroupSet.Clear();
+		mNestedRootGroupSet.Add(group);
+		if (!tryCollectGroupSet(mNestedRootGroupSet, 0, renderElements, transformRanges, out string error))
 		{
 			markGroupTreeInvalid(group, error);
 			return false;
@@ -825,6 +1034,8 @@ public sealed class FastUISOARenderSystem
 		{
 			return true;
 		}
+		NestedBuildScratch scratch = acquireNestedBuildScratch(depth);
+		scratch.clearGroupSet();
 		int recordCountPerGroup = -1;
 		for (int i = 0; i < groups.Count; ++i)
 		{
@@ -855,7 +1066,7 @@ public sealed class FastUISOARenderSystem
 		{
 			return true;
 		}
-		List<Transform> records = new(groups.Count * recordCountPerGroup);
+		List<Transform> records = scratch.mRecords;
 		for (int groupIndex = 0; groupIndex < groups.Count; ++groupIndex)
 		{
 			RectTransform root = groups[groupIndex].getRectTransform();
@@ -865,17 +1076,19 @@ public sealed class FastUISOARenderSystem
 			}
 		}
 		mBuildRecordCount += records.Count;
-		return tryCollectRecordSet(records, depth, renderElements, transformRanges, out error);
+		return tryCollectRecordSet(scratch, depth, renderElements, transformRanges, out error);
 	}
-	private bool tryCollectRecordSet(List<Transform> records, int depth, List<FastUIRenderElement> renderElements,
+	private bool tryCollectRecordSet(NestedBuildScratch scratch, int depth, List<FastUIRenderElement> renderElements,
 		FastUITransformRangeSystem transformRanges, out string error)
 	{
 		error = null;
-		if (records == null || records.Count == 0)
+		List<Transform> records = scratch.mRecords;
+		if (records.Count == 0)
 		{
 			return true;
 		}
-		int[] recordStarts = new int[records.Count];
+		scratch.prepareRecordSet(records.Count);
+		var recordStarts = scratch.mRecordStarts.getValueColumn();
 		int recordRenderCount = -1;
 		for (int i = 0; i < records.Count; ++i)
 		{
@@ -897,13 +1110,14 @@ public sealed class FastUISOARenderSystem
 			}
 			recordStarts[i] = recordStart;
 		}
-		List<FastSOARenderGroup> referenceNestedGroups = new();
+		List<FastSOARenderGroup> referenceNestedGroups = scratch.mReferenceNestedGroups;
 		collectImmediateNestedGroups(records[0], referenceNestedGroups);
 		sortGroupsByRenderStart(referenceNestedGroups, transformRanges);
 		int nestedCount = referenceNestedGroups.Count;
-		int[] nestedRelativeStarts = new int[nestedCount];
-		int[] nestedRegionCounts = new int[nestedCount];
-		List<List<FastSOARenderGroup>> nestedGroupSets = new(nestedCount);
+		scratch.prepareNestedSets(nestedCount);
+		var nestedRelativeStarts = scratch.mNestedRelativeStarts.getValueColumn();
+		var nestedRegionCounts = scratch.mNestedRegionCounts.getValueColumn();
+		List<List<FastSOARenderGroup>> nestedGroupSets = scratch.mNestedGroupSets;
 		int referenceCursor = 0;
 		for (int nestedIndex = 0; nestedIndex < nestedCount; ++nestedIndex)
 		{
@@ -922,9 +1136,8 @@ public sealed class FastUISOARenderSystem
 			nestedRelativeStarts[nestedIndex] = relativeStart;
 			nestedRegionCounts[nestedIndex] = nestedRegionCount;
 			referenceCursor = relativeStart + nestedRegionCount;
-			nestedGroupSets.Add(new List<FastSOARenderGroup>(records.Count));
 		}
-		List<FastSOARenderGroup> nestedScratch = new();
+		List<FastSOARenderGroup> nestedScratch = scratch.mNestedScratch;
 		for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
 		{
 			nestedScratch.Clear();
@@ -960,7 +1173,7 @@ public sealed class FastUISOARenderSystem
 			int nestedStart = nestedRelativeStarts[nestedIndex];
 			for (; cursor < nestedStart; ++cursor)
 			{
-				if (!tryAddSlotLane(records, recordStarts, cursor, renderElements, out error))
+				if (!tryAddSlotLane(records, scratch.mRecordStarts, cursor, renderElements, out error))
 				{
 					return false;
 				}
@@ -973,14 +1186,14 @@ public sealed class FastUISOARenderSystem
 		}
 		for (; cursor < recordRenderCount; ++cursor)
 		{
-			if (!tryAddSlotLane(records, recordStarts, cursor, renderElements, out error))
+			if (!tryAddSlotLane(records, scratch.mRecordStarts, cursor, renderElements, out error))
 			{
 				return false;
 			}
 		}
 		return true;
 	}
-	private bool tryAddSlotLane(List<Transform> records, int[] recordStarts, int slot, List<FastUIRenderElement> renderElements, out string error)
+	private bool tryAddSlotLane(List<Transform> records, Int_ECSList recordStarts, int slot, List<FastUIRenderElement> renderElements, out string error)
 	{
 		error = null;
 		List<int> lane = acquireBuildLane();
@@ -1040,6 +1253,14 @@ public sealed class FastUISOARenderSystem
 		{
 			collectImmediateNestedGroups(root.GetChild(i), result);
 		}
+	}
+	private NestedBuildScratch acquireNestedBuildScratch(int depth)
+	{
+		while (mNestedBuildScratch.Count <= depth)
+		{
+			mNestedBuildScratch.Add(new NestedBuildScratch());
+		}
+		return mNestedBuildScratch[depth];
 	}
 	private void sortGroupsByRenderStart(List<FastSOARenderGroup> groups, FastUITransformRangeSystem transformRanges)
 	{

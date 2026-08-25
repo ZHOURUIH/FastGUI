@@ -6,6 +6,32 @@ FastGUI 只在这里记录正式发布节点。内部开发版本、Benchmark �
 
 ### Added
 
+- 完整整理 Unity UPM 发布结构，Package 正式包含 `Runtime`、`Editor`、`Samples~`、`README.md`、`CHANGELOG.md`、`LICENSE.md` 与 `package.json`。
+- `package.json` 正式声明 `Benchmark` Sample，可从 Package Manager Samples 面板或 `FastGUI/Import Benchmark Sample` 导入。
+- README 增加面向新项目的完整安装流程：先安装 EasyECS，再安装 FastGUI，并提供 Package Manager、`manifest.json` 与 Embedded Package 三种接入方式。
+- README 增加用户可直接阅读的 FastGUI vs UGUI Benchmark 总览，覆盖创建、运行期 CPU、GPU Render 与 End-to-End。
+
+### Changed
+
+- Package 正式版本更新为 `1.3.0`。
+- 清理 Runtime / Editor 中仅用于开发过程说明的历史版本号注释，改为长期有效的功能语义说明。
+- Benchmark 对外输出统一改为稳定的功能语义名称，清理 `Vxx` 等内部迭代编号；后续监听应基于功能标签而不是开发版本号。
+- 删除已不在当前 `TEST_CASES` 中执行的 DynamicSpatial 历史专项测试链，避免公开 Sample 保留失效测试代码。
+- CHANGELOG 合并历史补丁记录，只保留正式发布节点。
+
+### Benchmark
+
+- Prefab Instantiate → Ready：FastGUI `23.996 ms`，UGUI `51.185 ms`，约 `2.13x`。
+- 2400 Item OneFrame → Ready：FastGUI `611.364 ms`，UGUI `1206.711 ms`，约 `1.97x`。
+- 运行期 CPU：800 Item 混合刷新约 `7.19x`，2400 Item 全量重绑约 `8.31x`，1400 数量文字约 `10.38x`，1400 Texture 约 `15.47x`，真实混合操作约 `16.40x`。
+- 高频结构路径：1400 Item 显隐约 `54.80x`，Content 持续滚动 + 裁剪约 `65.59x`。
+- GPU Render：静态背包约 `1.55x`，持续滚动约 `1.61x`，2400 Item 全量重绑约 `1.47x`。
+- 2400 Item 全量重绑 End-to-End Wall Median：FastGUI `16.663 ms`，UGUI `54.241 ms`，约 `3.26x`；FastGUI Main Thread 为 `5.710 ms`，UGUI 为 `54.085 ms`。
+
+## [1.2.0] - 2026-08-23
+
+### Added
+
 - 新增显式静态视觉节点虚拟化。只有挂载 `FastUIVirtualizeStaticRawImage` 且通过安全校验的静态 `FastRawImage` 叶子参与 Bake。
 - 新增 Editor Bake 工作流，生成独立 `.FastGUIBaked.prefab`；Player 只使用 Bake 结果，不在运行时删除节点。
 - 新增 `FastUIVirtualRawImageGroup`，将可虚拟化静态 Quad 合并到保留的父节点上，同时保持原始 RenderOrder。
