@@ -56,31 +56,6 @@ public static class FastUIImageUtility
 		int maxOrigin = method == FastUIImageFillMethod.Horizontal || method == FastUIImageFillMethod.Vertical ? 1 : 3;
 		return Mathf.Clamp(origin, 0, maxOrigin);
 	}
-	public static Rect getPreserveAspectRect(Rect rect, Sprite sprite)
-	{
-		if (sprite == null || Mathf.Abs(rect.width) <= EPSILON || Mathf.Abs(rect.height) <= EPSILON)
-		{
-			return rect;
-		}
-		float spriteWidth = Mathf.Max(sprite.rect.width, EPSILON);
-		float spriteHeight = Mathf.Max(sprite.rect.height, EPSILON);
-		float spriteAspect = spriteWidth / spriteHeight;
-		float rectAspect = Mathf.Abs(rect.width / rect.height);
-		Rect result = rect;
-		if (spriteAspect > rectAspect)
-		{
-			float height = Mathf.Abs(rect.width) / spriteAspect;
-			result.yMin = rect.center.y - height * 0.5f;
-			result.yMax = rect.center.y + height * 0.5f;
-		}
-		else
-		{
-			float width = Mathf.Abs(rect.height) * spriteAspect;
-			result.xMin = rect.center.x - width * 0.5f;
-			result.xMax = rect.center.x + width * 0.5f;
-		}
-		return result;
-	}
 	public static void buildSimple(FastUIGeometryBuilder builder, Rect rect, Sprite sprite)
 	{
 		builder.AddQuad(rect, getOuterUVRect(sprite));

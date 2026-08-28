@@ -1199,6 +1199,12 @@ public sealed class FastUIVertexStreamSystem
 		}
 		releaseDirectGPUBuffers();
 		mDirectGPUVertexSeedRequired = mVertexUploadBackend == FastUIVertexUploadBackend.DirectGPUBuffer;
+		// SetVertexBufferParams can reset Mesh state. Preserve the renderer-owned Editor preview
+		// bounds instead of replacing them with HUGE_BOUNDS, otherwise the Canvas transform can
+		// turn that large local bound into an invalid world AABB in SceneView/Inspector events.
+#if UNITY_EDITOR
+		Bounds preservedEditorBounds = mMesh.bounds;
+#endif
 		if (mTMPVertexLayoutEnabled)
 		{
 			ensureTMPVertexCapacity(Mathf.Max(mPositionDataCount, mGPUVertexCapacity));
@@ -1208,7 +1214,12 @@ public sealed class FastUIVertexStreamSystem
 		{
 			mMesh.SetVertexBufferParams(mGPUVertexCapacity, FastUIVertex.IMAGE_VERTEX_LAYOUT);
 		}
+#if UNITY_EDITOR
+		// FastUIMeshRenderer owns a transform-safe Editor bound in both Edit Mode and Play Mode.
+		mMesh.bounds = preservedEditorBounds;
+#else
 		mMesh.bounds = FastUIMeshUtility.HUGE_BOUNDS;
+#endif
 		forceFullVertexStreams(capacityChanged ? FULL_UPLOAD_REASON_BUFFER_RESIZE : FULL_UPLOAD_REASON_FORCE);
 		mVertexLayoutDirty = false;
 		if (capacityChanged)

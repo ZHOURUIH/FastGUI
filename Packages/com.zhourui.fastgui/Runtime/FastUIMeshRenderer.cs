@@ -21,6 +21,13 @@ public enum FastUIVertexUploadBackend
 [DisallowMultipleComponent]
 public class FastUIMeshRenderer : MonoBehaviour
 {
+#if UNITY_EDITOR
+	private const float EDITOR_PREVIEW_MIN_WORLD_SIZE = 1024.0f;
+	private static readonly Vector3 EDITOR_PLAY_MODE_WORLD_SIZE = new(100000.0f, 100000.0f, 10000.0f);
+	private const float EDITOR_PREVIEW_MAX_WORLD_SIZE = 16384.0f;
+	private const float EDITOR_PREVIEW_MIN_SCALE = 0.00001f;
+	private const float EDITOR_PREVIEW_MAX_LOCAL_VALUE = 10000000.0f;
+#endif
 	// Renderer只持有三个真正独立的运行时子系统，具体ECS状态不再堆在MonoBehaviour本体中。
 	protected FastCanvas mOwner;
 	protected MeshFilter mMeshFilter;
@@ -36,6 +43,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 	protected bool mDestroyed;
 #if UNITY_EDITOR
 	protected bool mDomainUnloadHookRegistered;
+	protected bool mDomainUnloading;
 #endif
 	// 由FastCanvas统一初始化。Unity组件先就绪，再创建依赖Mesh的运行时System。
 	public void init(FastCanvas owner)
@@ -243,33 +251,57 @@ public class FastUIMeshRenderer : MonoBehaviour
 	}
 	public void syncBatchElementRenderState(int renderIndex, FastUIRenderElement element)
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		ensureSystems();
-		mBatchSystem.syncElementRenderState(renderIndex, element);
+		mBatchSystem?.syncElementRenderState(renderIndex, element);
 	}
 	public void patchBatchElementActiveState(int renderIndex, bool active)
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		ensureSystems();
-		mBatchSystem.patchElementActiveState(renderIndex, active);
+		mBatchSystem?.patchElementActiveState(renderIndex, active);
 	}
 	public void patchBatchElementVisibleState(int renderIndex, bool visible)
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		ensureSystems();
-		mBatchSystem.patchElementVisibleState(renderIndex, visible);
+		mBatchSystem?.patchElementVisibleState(renderIndex, visible);
 	}
 	public void patchBatchElementCullState(int renderIndex, bool culled)
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		ensureSystems();
-		mBatchSystem.patchElementCullState(renderIndex, culled);
+		mBatchSystem?.patchElementCullState(renderIndex, culled);
 	}
 	public void patchBatchElementClipCullState(int renderIndex, bool outside)
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		ensureSystems();
-		mBatchSystem.patchElementClipCullState(renderIndex, outside);
+		mBatchSystem?.patchElementClipCullState(renderIndex, outside);
 	}
 	public void syncBatchElementTextureState(int renderIndex, Texture texture)
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		ensureSystems();
-		mBatchSystem.syncElementTextureState(renderIndex, texture);
+		mBatchSystem?.syncElementTextureState(renderIndex, texture);
 	}
 	public void refreshVisibility(Material defaultMaterial, int renderElementCount, ref FastUIFrameStats stats)
 	{
@@ -528,7 +560,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		mBatchSystem.rebuildElementBatchStates(renderElements, defaultMaterial);
 	}
-		public void syncBatchElementStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
+	public void syncBatchElementStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
 	{
 		ensureSystems();
 		mBatchSystem.syncElementBatchStateRange(renderElements, defaultMaterial, start, count);
@@ -629,18 +661,100 @@ public class FastUIMeshRenderer : MonoBehaviour
 		{
 			return;
 		}
-		Vector3 localCameraPosition = transform.InverseTransformPoint(camera.transform.position);
+
+		// Editor preview must never use the production HUGE_BOUNDS. Mesh/SubMesh bounds are
+		// transformed by the Canvas hierarchy before Unity builds the renderer world AABB; a
+		// large local bound can therefore become invalid under scaled or distant UI hierarchies.
 		Vector3 scale = transform.lossyScale;
-		float minScale = Mathf.Max(Mathf.Min(Mathf.Abs(scale.x), Mathf.Min(Mathf.Abs(scale.y), Mathf.Abs(scale.z))), 0.000001f);
-		float requiredWorldSize = Mathf.Max(camera.farClipPlane * 4.0f, 10000.0f);
-		float localSize = Mathf.Min(requiredWorldSize / minScale, 1000000000000.0f);
-		mMesh.bounds = new Bounds(localCameraPosition, new Vector3(localSize, localSize, localSize));
+		Vector3 localCameraPosition = transform.InverseTransformPoint(camera.transform.position);
+		if (!isFinite(scale) || !isFinite(localCameraPosition))
+		{
+			setEditorPreviewFallbackBounds();
+			return;
+		}
+
+		float scaleX = Mathf.Abs(scale.x);
+		float scaleY = Mathf.Abs(scale.y);
+		float scaleZ = Mathf.Abs(scale.z);
+		if (scaleX < EDITOR_PREVIEW_MIN_SCALE || scaleY < EDITOR_PREVIEW_MIN_SCALE || scaleZ < EDITOR_PREVIEW_MIN_SCALE)
+		{
+			setEditorPreviewFallbackBounds();
+			return;
+		}
+
+		float previewWorldSize = camera.orthographic
+			? Mathf.Clamp(camera.orthographicSize * 4.0f, EDITOR_PREVIEW_MIN_WORLD_SIZE, EDITOR_PREVIEW_MAX_WORLD_SIZE)
+			: EDITOR_PREVIEW_MIN_WORLD_SIZE;
+		Vector3 localSize = new(
+			previewWorldSize / scaleX,
+			previewWorldSize / scaleY,
+			previewWorldSize / scaleZ);
+		if (!isFinite(localSize) || exceedsEditorPreviewLocalLimit(localCameraPosition) || exceedsEditorPreviewLocalLimit(localSize))
+		{
+			setEditorPreviewFallbackBounds();
+			return;
+		}
+
+		mMesh.bounds = new Bounds(localCameraPosition, localSize);
+	}
+
+	protected static bool isFinite(Vector3 value)
+	{
+		return !float.IsNaN(value.x) && !float.IsInfinity(value.x) &&
+			!float.IsNaN(value.y) && !float.IsInfinity(value.y) &&
+			!float.IsNaN(value.z) && !float.IsInfinity(value.z);
+	}
+	protected static bool exceedsEditorPreviewLocalLimit(Vector3 value)
+	{
+		return Mathf.Abs(value.x) > EDITOR_PREVIEW_MAX_LOCAL_VALUE ||
+			Mathf.Abs(value.y) > EDITOR_PREVIEW_MAX_LOCAL_VALUE ||
+			Mathf.Abs(value.z) > EDITOR_PREVIEW_MAX_LOCAL_VALUE;
+	}
+	protected void setEditorPreviewFallbackBounds()
+	{
+		setEditorScaleAdjustedBounds(Vector3.zero, new Vector3(EDITOR_PREVIEW_MIN_WORLD_SIZE, EDITOR_PREVIEW_MIN_WORLD_SIZE, EDITOR_PREVIEW_MIN_WORLD_SIZE));
+	}
+	protected void setEditorPlayModeSafeBounds()
+	{
+		// Match the production default world coverage without letting Canvas lossyScale multiply
+		// the local HUGE_BOUNDS into an invalid Editor world AABB. Player builds keep the original
+		// production bounds path unchanged.
+		setEditorScaleAdjustedBounds(Vector3.zero, EDITOR_PLAY_MODE_WORLD_SIZE);
+	}
+	protected void setEditorScaleAdjustedBounds(Vector3 localCenter, Vector3 targetWorldSize)
+	{
+		if (mMesh == null)
+		{
+			return;
+		}
+		Vector3 scale = transform.lossyScale;
+		if (!isFinite(scale) || !isFinite(localCenter) || !isFinite(targetWorldSize))
+		{
+			mMesh.bounds = new Bounds(Vector3.zero, Vector3.one);
+			return;
+		}
+
+		float scaleX = Mathf.Max(Mathf.Abs(scale.x), EDITOR_PREVIEW_MIN_SCALE);
+		float scaleY = Mathf.Max(Mathf.Abs(scale.y), EDITOR_PREVIEW_MIN_SCALE);
+		float scaleZ = Mathf.Max(Mathf.Abs(scale.z), EDITOR_PREVIEW_MIN_SCALE);
+		Vector3 localSize = new(
+			Mathf.Min(Mathf.Abs(targetWorldSize.x) / scaleX, EDITOR_PREVIEW_MAX_LOCAL_VALUE),
+			Mathf.Min(Mathf.Abs(targetWorldSize.y) / scaleY, EDITOR_PREVIEW_MAX_LOCAL_VALUE),
+			Mathf.Min(Mathf.Abs(targetWorldSize.z) / scaleZ, EDITOR_PREVIEW_MAX_LOCAL_VALUE));
+		mMesh.bounds = new Bounds(localCenter, localSize);
 	}
 	public void restoreDefaultCullingBounds()
 	{
 		if (mMesh != null)
 		{
-			mMesh.bounds = FastUIMeshUtility.HUGE_BOUNDS;
+			if (Application.isPlaying)
+			{
+				setEditorPlayModeSafeBounds();
+			}
+			else
+			{
+				setEditorPreviewFallbackBounds();
+			}
 		}
 	}
 #endif
@@ -677,6 +791,16 @@ public class FastUIMeshRenderer : MonoBehaviour
 	}
 	protected void ensureInit()
 	{
+		if (mDestroyed)
+		{
+			return;
+		}
+#if UNITY_EDITOR
+		if (mDomainUnloading)
+		{
+			return;
+		}
+#endif
 		if (mInitialized)
 		{
 			return;
@@ -703,13 +827,44 @@ public class FastUIMeshRenderer : MonoBehaviour
 		};
 		mMesh.subMeshCount = 1;
 		mMesh.MarkDynamic();
+#if UNITY_EDITOR
+		if (Application.isPlaying)
+		{
+			setEditorPlayModeSafeBounds();
+		}
+		else
+		{
+			setEditorPreviewFallbackBounds();
+		}
+#else
 		mMesh.bounds = FastUIMeshUtility.HUGE_BOUNDS;
+#endif
 		mMeshFilter.sharedMesh = mMesh;
 		mInitialized = true;
+	}
+	// 生命周期函数可能在Renderer/Domain已经开始释放后继续触发Element的OnEnable/OnDisable。
+	// 这类派生状态通知在销毁阶段没有必要再写Batch状态，也绝不能重新创建已经释放的System。
+	protected bool canMutateRuntimeSystems()
+	{
+		if (mDestroyed || mOwner == null)
+		{
+			return false;
+		}
+#if UNITY_EDITOR
+		if (mDomainUnloading)
+		{
+			return false;
+		}
+#endif
+		return true;
 	}
 	// 子系统只在Mesh就绪后创建，并通过显式依赖连接，不使用owner反向访问隐藏状态。
 	protected void ensureSystems()
 	{
+		if (!canMutateRuntimeSystems())
+		{
+			return;
+		}
 		if (mSystemsInitialized)
 		{
 			return;
@@ -779,6 +934,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 #if UNITY_EDITOR
 	protected void onDomainUnload(object sender, EventArgs e)
 	{
+		mDomainUnloading = true;
 		disposeSystems();
 	}
 #endif

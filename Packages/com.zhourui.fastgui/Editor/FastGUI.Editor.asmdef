@@ -3,7 +3,8 @@
     "rootNamespace": "",
     "references": [
         "FastGUI.Runtime",
-        "Unity.TextMeshPro.Editor"
+        "Unity.TextMeshPro.Editor",
+        "Unity.TextMeshPro"
     ],
     "includePlatforms": [
         "Editor"

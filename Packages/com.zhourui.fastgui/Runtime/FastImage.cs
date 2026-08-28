@@ -25,7 +25,6 @@ public class FastImage : FastUIRenderElement
 	[SerializeField] protected Sprite mSprite;
 	protected Texture mCachedSpriteTexture;
 	[SerializeField] protected FastUIImageType mType = FastUIImageType.Simple;
-	[SerializeField] protected bool mPreserveAspect;
 	[SerializeField] protected bool mFillCenter = true;
 	[SerializeField] protected FastUIImageFillMethod mFillMethod = FastUIImageFillMethod.Horizontal;
 	[SerializeField, Range(0.0f, 1.0f)] protected float mFillAmount = 1.0f;
@@ -34,7 +33,6 @@ public class FastImage : FastUIRenderElement
 	[SerializeField] protected float mPixelsPerUnitMultiplier = 1.0f;
 	public Sprite getSprite() { return mSprite; }
 	public FastUIImageType getType() { return mType; }
-	public bool getPreserveAspect() { return mPreserveAspect; }
 	public bool getFillCenter() { return mFillCenter; }
 	public FastUIImageFillMethod getFillMethod() { return mFillMethod; }
 	public float getFillAmount() { return mFillAmount; }
@@ -54,7 +52,7 @@ public class FastImage : FastUIRenderElement
 	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.Image; }
 	public override bool tryGetSimpleUVRect(out Rect uvRect)
 	{
-		if (mType != FastUIImageType.Simple || mPreserveAspect)
+		if (mType != FastUIImageType.Simple)
 		{
 			uvRect = default;
 			return false;
@@ -64,7 +62,7 @@ public class FastImage : FastUIRenderElement
 	}
 	public override bool tryGetSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
 	{
-		if (mType != FastUIImageType.Simple || mPreserveAspect)
+		if (mType != FastUIImageType.Simple)
 		{
 			bottomLeft = default;
 			topLeft = default;
@@ -87,7 +85,7 @@ public class FastImage : FastUIRenderElement
 		{
 			return tryGetSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
 		}
-		if (mType != FastUIImageType.Simple || mPreserveAspect)
+		if (mType != FastUIImageType.Simple)
 		{
 			bottomLeft = default;
 			topLeft = default;
@@ -131,8 +129,7 @@ public class FastImage : FastUIRenderElement
 			notifyBatchChanged();
 		}
 		// 普通Simple图片切换Sprite时，Rect和顶点拓扑都不变，只需要更新UV。
-		// PreserveAspect会受Sprite宽高比影响，因此仍走Geometry重建。
-		markVertexDirty(mType == FastUIImageType.Simple && !mPreserveAspect ? FastUIDirtyFlags.UV0Only : FastUIDirtyFlags.Geometry);
+		markVertexDirty(mType == FastUIImageType.Simple ? FastUIDirtyFlags.UV0Only : FastUIDirtyFlags.Geometry);
 	}
 	public void setType(FastUIImageType type)
 	{
@@ -143,19 +140,6 @@ public class FastImage : FastUIRenderElement
 		mType = type;
 		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
 		markVertexDirty(FastUIDirtyFlags.Geometry);
-	}
-	public void setPreserveAspect(bool preserveAspect)
-	{
-		if (mPreserveAspect == preserveAspect)
-		{
-			return;
-		}
-		mPreserveAspect = preserveAspect;
-		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
-		if (usesPreserveAspectGeometry(mType))
-		{
-			markVertexDirty(FastUIDirtyFlags.Geometry);
-		}
 	}
 	public void setFillCenter(bool fillCenter)
 	{
@@ -250,10 +234,6 @@ public class FastImage : FastUIRenderElement
 		syncLocalTransformCache();
 		builder.Clear();
 		Rect rect = mRectTransform.rect;
-		if (mPreserveAspect && usesPreserveAspectGeometry(mType))
-		{
-			rect = FastUIImageUtility.getPreserveAspectRect(rect, mSprite);
-		}
 		switch (mType)
 		{
 			case FastUIImageType.Sliced:
@@ -305,9 +285,5 @@ public class FastImage : FastUIRenderElement
 		}
 		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
 		base.OnDidApplyAnimationProperties();
-	}
-	private bool usesPreserveAspectGeometry(FastUIImageType type)
-	{
-		return type == FastUIImageType.Simple || type == FastUIImageType.Filled;
 	}
 }

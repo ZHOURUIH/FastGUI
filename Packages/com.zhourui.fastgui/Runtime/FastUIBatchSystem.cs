@@ -293,7 +293,7 @@ public sealed class FastUIBatchSystem
 		syncElementBatchStateRange(renderElements, defaultMaterial, 0, count);
 	}
 	// 诊断：只在独立Benchmark Canvas上调用，生产rebuildElementBatchStates保持原单循环算法不变。
-		public void syncElementBatchStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
+	public void syncElementBatchStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
 	{
 		int renderCount = renderElements != null ? renderElements.Count : 0;
 		if (renderCount <= 0)
@@ -945,11 +945,11 @@ public sealed class FastUIBatchSystem
 		// Visibility HiddenRange存在时仍沿用原DrawRun路径，避免两套分裂规则叠加导致DrawCall爆炸。
 		if (!hasHiddenRange && shouldTryLimitedClipDrawRuns(renderElementCount))
 		{
-			
 
-				mLimitedClipDrawRunsActive = buildLimitedClipDrawRuns(renderElementCount);
-			
-			
+
+			mLimitedClipDrawRunsActive = buildLimitedClipDrawRuns(renderElementCount);
+
+
 		}
 		bool directDraw = !hasHiddenRange && !mLimitedClipDrawRunsActive;
 		if (directDraw)
@@ -964,11 +964,11 @@ public sealed class FastUIBatchSystem
 		{
 			if (hasHiddenRange)
 			{
-				
 
-					buildDrawRuns(renderElementCount);
-				
-				
+
+				buildDrawRuns(renderElementCount);
+
+
 			}
 			drawRunCount = mDrawRuns.Count;
 		}
@@ -982,150 +982,150 @@ public sealed class FastUIBatchSystem
 		bool materialDirty;
 		if (directDraw)
 		{
-			
 
-				subMeshLayoutReset = ensureSubMeshCapacity(drawRunCount);
-				var descriptorColumn = mSubMeshDescriptors.getValueColumn();
-				materialDirty = resizeAppliedBatchSlots(drawRunCount, defaultMaterial, ref stats);
-				int vertexCount = mVertexStreams.getVertexSpan();
-				mChangedSubMeshSlots.Clear();
-				mChangedTextureSlots.Clear();
-				for (int i = 0; i < drawRunCount; ++i)
+
+			subMeshLayoutReset = ensureSubMeshCapacity(drawRunCount);
+			var descriptorColumn = mSubMeshDescriptors.getValueColumn();
+			materialDirty = resizeAppliedBatchSlots(drawRunCount, defaultMaterial, ref stats);
+			int vertexCount = mVertexStreams.getVertexSpan();
+			mChangedSubMeshSlots.Clear();
+			mChangedTextureSlots.Clear();
+			for (int i = 0; i < drawRunCount; ++i)
+			{
+				int renderStart = batchStartColumn[i];
+				int renderEnd = i + 1 < drawRunCount ? batchStartColumn[i + 1] : renderElementCount;
+				SubMeshDescriptor descriptor = createSubMeshDescriptor(renderStart, renderEnd, vertexCount);
+				if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 				{
-					int renderStart = batchStartColumn[i];
-					int renderEnd = i + 1 < drawRunCount ? batchStartColumn[i + 1] : renderElementCount;
-					SubMeshDescriptor descriptor = createSubMeshDescriptor(renderStart, renderEnd, vertexCount);
-					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
-					{
-						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(i);
-					}
-					Material material = batchMaterialColumn[i] != null ? batchMaterialColumn[i] : defaultMaterial;
-					if (mSharedMaterials[i] != material)
-					{
-						mSharedMaterials[i] = material;
-						materialDirty = true;
-					}
-					Texture texture = batchTextureColumn[i];
-					if (mAppliedTextures[i] != texture)
-					{
-						mAppliedTextures[i] = texture;
-						mChangedTextureSlots.Add(i);
-					}
+					descriptorColumn[i] = descriptor;
+					mChangedSubMeshSlots.Add(i);
 				}
-				int clearEnd = Mathf.Min(Mathf.Max(mAppliedDrawRunCount, drawRunCount), mSubMeshDescriptors.Count);
-				for (int i = drawRunCount; i < clearEnd; ++i)
+				Material material = batchMaterialColumn[i] != null ? batchMaterialColumn[i] : defaultMaterial;
+				if (mSharedMaterials[i] != material)
 				{
-					SubMeshDescriptor descriptor = createEmptySubMeshDescriptor(vertexCount);
-					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
-					{
-						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(i);
-					}
+					mSharedMaterials[i] = material;
+					materialDirty = true;
 				}
-			
-			
+				Texture texture = batchTextureColumn[i];
+				if (mAppliedTextures[i] != texture)
+				{
+					mAppliedTextures[i] = texture;
+					mChangedTextureSlots.Add(i);
+				}
+			}
+			int clearEnd = Mathf.Min(Mathf.Max(mAppliedDrawRunCount, drawRunCount), mSubMeshDescriptors.Count);
+			for (int i = drawRunCount; i < clearEnd; ++i)
+			{
+				SubMeshDescriptor descriptor = createEmptySubMeshDescriptor(vertexCount);
+				if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
+				{
+					descriptorColumn[i] = descriptor;
+					mChangedSubMeshSlots.Add(i);
+				}
+			}
+
+
 		}
 		else
 		{
-			
 
-				subMeshLayoutReset = ensureSubMeshCapacity(drawRunCount);
-				var descriptorColumn = mSubMeshDescriptors.getValueColumn();
-				materialDirty = resizeAppliedBatchSlots(drawRunCount, defaultMaterial, ref stats);
-				int vertexCount = mVertexStreams.getVertexSpan();
-				mChangedSubMeshSlots.Clear();
-				for (int i = 0; i < drawRunCount; ++i)
+
+			subMeshLayoutReset = ensureSubMeshCapacity(drawRunCount);
+			var descriptorColumn = mSubMeshDescriptors.getValueColumn();
+			materialDirty = resizeAppliedBatchSlots(drawRunCount, defaultMaterial, ref stats);
+			int vertexCount = mVertexStreams.getVertexSpan();
+			mChangedSubMeshSlots.Clear();
+			for (int i = 0; i < drawRunCount; ++i)
+			{
+				SubMeshDescriptor descriptor = createSubMeshDescriptor(drawStartColumn[i], drawEndColumn[i], vertexCount);
+				if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 				{
-					SubMeshDescriptor descriptor = createSubMeshDescriptor(drawStartColumn[i], drawEndColumn[i], vertexCount);
-					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
-					{
-						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(i);
-					}
+					descriptorColumn[i] = descriptor;
+					mChangedSubMeshSlots.Add(i);
 				}
-				int clearEnd = Mathf.Min(Mathf.Max(mAppliedDrawRunCount, drawRunCount), mSubMeshDescriptors.Count);
-				for (int i = drawRunCount; i < clearEnd; ++i)
+			}
+			int clearEnd = Mathf.Min(Mathf.Max(mAppliedDrawRunCount, drawRunCount), mSubMeshDescriptors.Count);
+			for (int i = drawRunCount; i < clearEnd; ++i)
+			{
+				SubMeshDescriptor descriptor = createEmptySubMeshDescriptor(vertexCount);
+				if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
 				{
-					SubMeshDescriptor descriptor = createEmptySubMeshDescriptor(vertexCount);
-					if (!isSameSubMeshDescriptor(descriptorColumn[i], descriptor))
-					{
-						descriptorColumn[i] = descriptor;
-						mChangedSubMeshSlots.Add(i);
-					}
+					descriptorColumn[i] = descriptor;
+					mChangedSubMeshSlots.Add(i);
 				}
-			
-			
+			}
+
+
 		}
-		
 
-			applyChangedSubMeshes(subMeshLayoutReset || activeSubMeshCountChanged, activeSubMeshCount, ref stats);
-			mAppliedMeshSubMeshCount = activeSubMeshCount;
-		
-		
 
-			// DirectBatchRun已经在Fused阶段同步Material；这里只有HiddenRange的DrawRun需要逐项检查。
-			if (!directDraw)
+		applyChangedSubMeshes(subMeshLayoutReset || activeSubMeshCountChanged, activeSubMeshCount, ref stats);
+		mAppliedMeshSubMeshCount = activeSubMeshCount;
+
+
+
+		// DirectBatchRun已经在Fused阶段同步Material；这里只有HiddenRange的DrawRun需要逐项检查。
+		if (!directDraw)
+		{
+			for (int i = 0; i < drawRunCount; ++i)
+			{
+				Material material = drawMaterialColumn[i] != null ? drawMaterialColumn[i] : defaultMaterial;
+				if (mSharedMaterials[i] != material)
+				{
+					mSharedMaterials[i] = material;
+					materialDirty = true;
+				}
+			}
+		}
+		if (materialDirty)
+		{
+			mMeshRenderer.SetSharedMaterials(mSharedMaterials);
+		}
+
+
+
+		bool forceTextureRebind = mForceTextureRebind || materialDirty || subMeshLayoutReset;
+		if (directDraw)
+		{
+			if (forceTextureRebind)
 			{
 				for (int i = 0; i < drawRunCount; ++i)
 				{
-					Material material = drawMaterialColumn[i] != null ? drawMaterialColumn[i] : defaultMaterial;
-					if (mSharedMaterials[i] != material)
-					{
-						mSharedMaterials[i] = material;
-						materialDirty = true;
-					}
-				}
-			}
-			if (materialDirty)
-			{
-				mMeshRenderer.SetSharedMaterials(mSharedMaterials);
-			}
-		
-		
-
-			bool forceTextureRebind = mForceTextureRebind || materialDirty || subMeshLayoutReset;
-			if (directDraw)
-			{
-				if (forceTextureRebind)
-				{
-					for (int i = 0; i < drawRunCount; ++i)
-					{
-						mPropertyBlock.Clear();
-						mPropertyBlock.SetTexture(MAIN_TEX_ID, mAppliedTextures[i]);
-						mMeshRenderer.SetPropertyBlock(mPropertyBlock, i);
-					}
-				}
-				else
-				{
-					var changedTextureSlotColumn = mChangedTextureSlots.getValueColumn();
-					for (int i = 0; i < mChangedTextureSlots.Count; ++i)
-					{
-						int slot = changedTextureSlotColumn[i];
-						mPropertyBlock.Clear();
-						mPropertyBlock.SetTexture(MAIN_TEX_ID, mAppliedTextures[slot]);
-						mMeshRenderer.SetPropertyBlock(mPropertyBlock, slot);
-					}
+					mPropertyBlock.Clear();
+					mPropertyBlock.SetTexture(MAIN_TEX_ID, mAppliedTextures[i]);
+					mMeshRenderer.SetPropertyBlock(mPropertyBlock, i);
 				}
 			}
 			else
 			{
-				for (int i = 0; i < drawRunCount; ++i)
+				var changedTextureSlotColumn = mChangedTextureSlots.getValueColumn();
+				for (int i = 0; i < mChangedTextureSlots.Count; ++i)
 				{
-					Texture texture = drawTextureColumn[i];
-					if (!forceTextureRebind && mAppliedTextures[i] == texture)
-					{
-						continue;
-					}
-					mAppliedTextures[i] = texture;
+					int slot = changedTextureSlotColumn[i];
 					mPropertyBlock.Clear();
-					mPropertyBlock.SetTexture(MAIN_TEX_ID, texture);
-					mMeshRenderer.SetPropertyBlock(mPropertyBlock, i);
+					mPropertyBlock.SetTexture(MAIN_TEX_ID, mAppliedTextures[slot]);
+					mMeshRenderer.SetPropertyBlock(mPropertyBlock, slot);
 				}
 			}
-		
+		}
+		else
+		{
+			for (int i = 0; i < drawRunCount; ++i)
+			{
+				Texture texture = drawTextureColumn[i];
+				if (!forceTextureRebind && mAppliedTextures[i] == texture)
+				{
+					continue;
+				}
+				mAppliedTextures[i] = texture;
+				mPropertyBlock.Clear();
+				mPropertyBlock.SetTexture(MAIN_TEX_ID, texture);
+				mMeshRenderer.SetPropertyBlock(mPropertyBlock, i);
+			}
+		}
+
 		mForceTextureRebind = false;
-		
+
 		mMeshRenderer.enabled = drawRunCount > 0;
 		mAppliedDrawRunCount = drawRunCount;
 		mCurrentBatchCount = drawRunCount;
@@ -1471,7 +1471,7 @@ public sealed class FastUIBatchSystem
 		int descriptorVertexCount = getSafeMeshVertexCount(vertexCount);
 		return new SubMeshDescriptor(indexStart, indexCount, MeshTopology.Triangles)
 		{
-			bounds = FastUIMeshUtility.HUGE_BOUNDS,
+			bounds = getSubmitBounds(),
 			firstVertex = 0,
 			vertexCount = descriptorVertexCount,
 		};
@@ -1480,8 +1480,20 @@ public sealed class FastUIBatchSystem
 	{
 		return new SubMeshDescriptor(0, 0, MeshTopology.Triangles)
 		{
-			bounds = FastUIMeshUtility.HUGE_BOUNDS, firstVertex = 0, vertexCount = getSafeMeshVertexCount(vertexCount)
+			bounds = getSubmitBounds(),
+			firstVertex = 0,
+			vertexCount = getSafeMeshVertexCount(vertexCount)
 		};
+	}
+	private Bounds getSubmitBounds()
+	{
+#if UNITY_EDITOR
+		// In the Editor, including Play Mode, the renderer owns a transform-safe Mesh bounds.
+		// Reuse it for every SubMesh so a descriptor cannot recreate an invalid worldAABB.
+		return mMesh != null ? mMesh.bounds : new Bounds(Vector3.zero, Vector3.one);
+#else
+		return FastUIMeshUtility.HUGE_BOUNDS;
+#endif
 	}
 	private int getSafeMeshVertexCount(int fallbackVertexCount)
 	{
