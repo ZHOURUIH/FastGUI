@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastUI的RawImage：只负责“直接Texture + UVRect + RectTransform单Quad”这一明确语义。
 // Canvas/颜色/材质/Mask/Transform/Dirty等通用Graphic能力位于FastUIRenderElement。
@@ -21,6 +21,16 @@ public class FastRawImage : FastUIRenderElement
 	{
 		ensureInit();
 		calculatePositionVertices(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+		return true;
+	}
+	public override bool tryGetRuntimeSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, bool useCachedLocalState, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		if (!useCachedLocalState)
+		{
+			return tryGetSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+		}
+		ensureInit();
+		calculateRuntimeCachedSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
 		return true;
 	}
 	public void setTexture(Texture texture)

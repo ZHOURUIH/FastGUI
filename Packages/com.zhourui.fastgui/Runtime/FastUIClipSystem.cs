@@ -29,6 +29,15 @@ public sealed class FastUIClipSystem
 	private bool mStructureDirty = true;
 	private bool mClipBoundsDirty = true;
 	private bool mCullAllDirty = true;
+	private const int MAX_DEFERRED_TRANSLATION_RANGES = 64;
+	private const int MAX_DEFERRED_GEOMETRY_RANGES = 64;
+	private int mTranslatedElementCountThisFrame;
+	private int mLastCullFullScanElementCount;
+	private int mLastCullIncrementalElementCount;
+	private int mLastCullCachedClipBoundsElementCount;
+	private int mLastTranslationElementCount;
+	private int mLastTranslationRangeCount;
+	private bool mLastCullDeferredLargeTranslation;
 	private int mClippedElementCount;
 	private int mLastHierarchyNodeCount;
 	private int mClipCullOutsideCount;
@@ -37,6 +46,43 @@ public sealed class FastUIClipSystem
 	public int getLastHierarchyNodeCount() { return mLastHierarchyNodeCount; }
 	public int getClipCullOutsideCount() { return mClipCullOutsideCount; }
 	public bool isStructureDirty() { return mStructureDirty; }
+	public int getLastCullFullScanElementCount() { return mLastCullFullScanElementCount; }
+	public int getLastCullIncrementalElementCount() { return mLastCullIncrementalElementCount; }
+	public int getLastCullCachedClipBoundsElementCount() { return mLastCullCachedClipBoundsElementCount; }
+	public int getLastTranslationElementCount() { return mLastTranslationElementCount; }
+	public int getLastTranslationRangeCount() { return mLastTranslationRangeCount; }
+	public bool getLastCullDeferredLargeTranslation() { return mLastCullDeferredLargeTranslation; }
+	public bool shouldDeferCullForLargeTranslation()
+	{
+		if (mTranslatedElementCountThisFrame <= 0 || mClippedElementCount <= 0)
+		{
+			return false;
+		}
+		int threshold = Mathf.Max(256, mClippedElementCount >> 2);
+		return mTranslatedElementCountThisFrame >= threshold;
+	}
+	public void deferCullAfterLargeTranslation(bool preservePendingWork = false)
+	{
+		mLastCullFullScanElementCount = 0;
+		mLastCullIncrementalElementCount = 0;
+		mLastCullCachedClipBoundsElementCount = 0;
+		mLastTranslationElementCount = mTranslatedElementCountThisFrame;
+		mLastTranslationRangeCount = mPendingTranslations.Count;
+		mLastCullDeferredLargeTranslation = true;
+		mTranslatedElementCountThisFrame = 0;
+		if (preservePendingWork && mPendingTranslations.Count <= MAX_DEFERRED_TRANSLATION_RANGES && mPendingGeometryRanges.Count <= MAX_DEFERRED_GEOMETRY_RANGES)
+		{
+			// V210：大型平移帧仍然关闭Clip Submit裁剪，避免本帧扫描大量元素；
+			// 但不能丢掉已经收集的Translation/Geometry Range，否则恢复帧只能mCullAllDirty全量重算。
+			// 保留Range后，连续移动期间仍然零Cull；停止移动时只按累计Range修正缓存Bounds并恢复裁剪。
+			// 长时间移动且Range持续碎片化时设置上限，超过后自动回退旧FullScan恢复语义，避免Deferred列表无界增长。
+			return;
+		}
+		// 兼容V209及更早行为，保留为诊断/快速回退路径。
+		mCullAllDirty = true;
+		mPendingTranslations.Clear();
+		mPendingGeometryRanges.Clear();
+	}
 	public void register(FastRectMask2D clip)
 	{
 		if (clip == null || mClipRects.Contains(clip))
@@ -69,8 +115,10 @@ public sealed class FastUIClipSystem
 	}
 	public void markClipBoundsDirty()
 	{
+		// V213：Clip Rect/Padding变化本身不会让Element Geometry失效。
+		// 保留已有Element Bounds缓存，刷新时只重算Clip Bounds并用缓存Bounds重新判定Outside；
+		// 若同帧Element Geometry/Translation也变化，继续由Pending Range覆盖对应元素。
 		mClipBoundsDirty = true;
-		mCullAllDirty = true;
 	}
 	public void markCullAllDirty()
 	{
@@ -94,7 +142,12 @@ public sealed class FastUIClipSystem
 	}
 	public void markTranslatedRange(int renderStart, int renderCount, Vector3 canvasDelta)
 	{
-		if (renderCount <= 0 || canvasDelta == Vector3.zero || mCullAllDirty || mElementCullFlags.Count == 0)
+		if (renderCount <= 0 || canvasDelta == Vector3.zero)
+		{
+			return;
+		}
+		mTranslatedElementCountThisFrame += renderCount;
+		if (mCullAllDirty || mElementCullFlags.Count == 0)
 		{
 			return;
 		}
@@ -111,9 +164,24 @@ public sealed class FastUIClipSystem
 			var startColumn = mPendingTranslations.getRenderStartColumn();
 			var countColumn = mPendingTranslations.getRenderCountColumn();
 			var deltaColumn = mPendingTranslations.getCanvasDeltaColumn();
+			int rangeCount = end - start;
+			// V210：连续Deferred帧常常反复移动同一大片RenderRange。只累计最终Delta，避免恢复时重复扫描同一Range。
+			if (startColumn[last] == start && countColumn[last] == rangeCount)
+			{
+				Vector3 mergedDelta = deltaColumn[last] + canvasDelta;
+				if (mergedDelta == Vector3.zero)
+				{
+					mPendingTranslations.RemoveAt(last);
+				}
+				else
+				{
+					deltaColumn[last] = mergedDelta;
+				}
+				return;
+			}
 			if (startColumn[last] + countColumn[last] == start && deltaColumn[last] == canvasDelta)
 			{
-				countColumn[last] += end - start;
+				countColumn[last] += rangeCount;
 				return;
 			}
 		}
@@ -195,7 +263,12 @@ public sealed class FastUIClipSystem
 			}
 			packedDepths[nodeIndex] = packDepth(maskDepth, clipDepth);
 		}
-		rebuildNodeClipBounds(owner, transformRanges);
+		if (!rebuildNodeClipBounds(owner, transformRanges))
+		{
+			mStructureDirty = true;
+			mCullAllDirty = true;
+			return 0;
+		}
 		mElementBounds.Clear();
 		mElementClipBounds.Clear();
 		mElementCullFlags.Clear();
@@ -261,15 +334,22 @@ public sealed class FastUIClipSystem
 		}
 		mPendingTranslations.Clear();
 		mPendingGeometryRanges.Clear();
+		mTranslatedElementCountThisFrame = 0;
 		mClipBoundsDirty = false;
 		mCullAllDirty = true;
 		mStructureDirty = false;
 		return scanCount;
 	}
 	public bool refreshCull(List<FastUIRenderElement> renderElements, FastCanvas owner, FastUITransformRangeSystem transformRanges,
-		bool compactMode, bool fullDrawStructurePending)
+		bool fullDrawStructurePending, bool cachedClipBoundsCullEnabled = true)
 	{
-		if (!compactMode || renderElements == null || owner == null || transformRanges == null)
+		mLastCullFullScanElementCount = 0;
+		mLastCullIncrementalElementCount = 0;
+		mLastCullCachedClipBoundsElementCount = 0;
+		mLastTranslationElementCount = mTranslatedElementCountThisFrame;
+		mLastTranslationRangeCount = mPendingTranslations.Count;
+		mLastCullDeferredLargeTranslation = false;
+		if (renderElements == null || owner == null || transformRanges == null)
 		{
 			return false;
 		}
@@ -277,12 +357,30 @@ public sealed class FastUIClipSystem
 		{
 			return false;
 		}
+		bool clipBoundsChanged = false;
 		if (mClipBoundsDirty)
 		{
-			rebuildNodeClipBounds(owner, transformRanges);
-			refreshElementClipBounds(renderElements, owner, transformRanges);
+			if (!rebuildNodeClipBounds(owner, transformRanges))
+			{
+				// TransformRange与Clip结构计数短暂不同步时不能读取Unsafe Column。
+				// 标回StructureDirty，下一帧走完整Structure Refresh。
+				mStructureDirty = true;
+				mCullAllDirty = true;
+				mClipBoundsDirty = true;
+				return false;
+			}
+			if (cachedClipBoundsCullEnabled && !mCullAllDirty &&
+				canUseCachedClipBoundsCull(renderElements, transformRanges) &&
+				refreshElementClipBoundsFromStableStructure(transformRanges))
+			{
+				clipBoundsChanged = true;
+			}
+			else
+			{
+				refreshElementClipBounds(renderElements, owner, transformRanges);
+				mCullAllDirty = true;
+			}
 			mClipBoundsDirty = false;
-			mCullAllDirty = true;
 		}
 		bool changed = false;
 		if (mCullAllDirty)
@@ -295,6 +393,8 @@ public sealed class FastUIClipSystem
 				changed |= refreshElementBoundsAndCull(i, renderElements[i], owner, fullDrawStructurePending);
 			}
 			mCullAllDirty = false;
+			mLastCullFullScanElementCount = count;
+			mTranslatedElementCountThisFrame = 0;
 			return changed;
 		}
 		changed |= applyPendingTranslations(renderElements, owner, fullDrawStructurePending);
@@ -308,12 +408,20 @@ public sealed class FastUIClipSystem
 		{
 			int start = Mathf.Clamp(rangeStarts[rangeIndex], 0, renderElements.Count);
 			int end = Mathf.Clamp(rangeEnds[rangeIndex], start, renderElements.Count);
+			mLastCullIncrementalElementCount += end - start;
 			for (int i = start; i < end; ++i)
 			{
 				changed |= refreshElementBoundsAndCull(i, renderElements[i], owner, fullDrawStructurePending);
 			}
 		}
+		if (clipBoundsChanged)
+		{
+			// V214：Geometry Range里的元素刚刚已经按“新Geometry + 新ClipBounds”完成Cull，
+			// CachedBounds只处理其余元素，避免Size变化时同一批后代被扫描两次。
+			changed |= refreshCullFromCachedElementBounds(renderElements, owner, fullDrawStructurePending, mPendingGeometryRanges);
+		}
 		mPendingGeometryRanges.Clear();
+		mTranslatedElementCountThisFrame = 0;
 		return changed;
 	}
 	// 整个Canvas恢复时通常Clip结构没有任何变化。
@@ -386,6 +494,13 @@ public sealed class FastUIClipSystem
 		mStructureDirty = true;
 		mClipBoundsDirty = true;
 		mCullAllDirty = true;
+		mTranslatedElementCountThisFrame = 0;
+		mLastCullFullScanElementCount = 0;
+		mLastCullIncrementalElementCount = 0;
+		mLastCullCachedClipBoundsElementCount = 0;
+		mLastTranslationElementCount = 0;
+		mLastTranslationRangeCount = 0;
+		mLastCullDeferredLargeTranslation = false;
 	}
 	public void dispose()
 	{
@@ -407,6 +522,13 @@ public sealed class FastUIClipSystem
 		mStructureDirty = true;
 		mClipBoundsDirty = true;
 		mCullAllDirty = true;
+		mTranslatedElementCountThisFrame = 0;
+		mLastCullFullScanElementCount = 0;
+		mLastCullIncrementalElementCount = 0;
+		mLastCullCachedClipBoundsElementCount = 0;
+		mLastTranslationElementCount = 0;
+		mLastTranslationRangeCount = 0;
+		mLastCullDeferredLargeTranslation = false;
 	}
 	private bool applyPendingTranslations(List<FastUIRenderElement> renderElements, FastCanvas owner, bool fullDrawStructurePending)
 	{
@@ -427,6 +549,7 @@ public sealed class FastUIClipSystem
 		{
 			int start = Mathf.Clamp(translationStarts[rangeIndex], 0, mElementCullFlags.Count);
 			int end = Mathf.Clamp(start + translationCounts[rangeIndex], start, mElementCullFlags.Count);
+			mLastCullIncrementalElementCount += end - start;
 			Vector3 delta = translationDeltas[rangeIndex];
 			for (int i = start; i < end; ++i)
 			{
@@ -529,6 +652,149 @@ public sealed class FastUIClipSystem
 		}
 		return true;
 	}
+	// V214：EasyECS Direct Column在Unsafe后端必须先验证所有并行Storage长度。
+	// 任一结构计数不一致都直接回退旧Full路径，避免缓存Cull在生命周期边界读取越界Column。
+	private bool canUseCachedClipBoundsCull(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges)
+	{
+		if (renderElements == null || transformRanges == null)
+		{
+			return false;
+		}
+		int count = renderElements.Count;
+		if (mElementCullFlags.Count != count || mElementBounds.Count != count || mElementClipBounds.Count != count)
+		{
+			return false;
+		}
+		Int_ECSList elementNodeIndices = transformRanges.getElementNodeIndices();
+		if (elementNodeIndices.Count < count)
+		{
+			return false;
+		}
+		int nodeCount = transformRanges.getCount();
+		if (nodeCount < 0 || mNodeHasClipBounds.Count < nodeCount || mNodeClipBounds.Count < nodeCount ||
+			mNodeFlags.Count < nodeCount || mNodePackedDepths.Count < nodeCount)
+		{
+			return false;
+		}
+		return true;
+	}
+	// V213：Clip结构没有变化时，HAS_CLIP和Element->Node映射都稳定。
+	// 这里只更新每个被裁剪Element对应的新Clip AABB，保留已经缓存好的Element Geometry Bounds有效位。
+	private bool refreshElementClipBoundsFromStableStructure(FastUITransformRangeSystem transformRanges)
+	{
+		if (transformRanges == null)
+		{
+			return false;
+		}
+		Int_ECSList elementNodeIndicesList = transformRanges.getElementNodeIndices();
+		int count = mElementCullFlags.Count;
+		if (elementNodeIndicesList.Count < count || mElementBounds.Count < count || mElementClipBounds.Count < count)
+		{
+			return false;
+		}
+		var elementNodeIndices = elementNodeIndicesList.getValueColumn();
+		var nodeHasClip = mNodeHasClipBounds.getValueColumn();
+		var nodeMinX = mNodeClipBounds.getMinXColumn();
+		var nodeMinY = mNodeClipBounds.getMinYColumn();
+		var nodeMaxX = mNodeClipBounds.getMaxXColumn();
+		var nodeMaxY = mNodeClipBounds.getMaxYColumn();
+		var elementMinX = mElementClipBounds.getMinXColumn();
+		var elementMinY = mElementClipBounds.getMinYColumn();
+		var elementMaxX = mElementClipBounds.getMaxXColumn();
+		var elementMaxY = mElementClipBounds.getMaxYColumn();
+		var flags = mElementCullFlags.getValueColumn();
+		for (int i = 0; i < count; ++i)
+		{
+			if ((flags[i] & CULL_FLAG_HAS_CLIP) == 0)
+			{
+				continue;
+			}
+			int nodeIndex = elementNodeIndices[i];
+			if ((uint)nodeIndex >= (uint)mNodeHasClipBounds.Count || !nodeHasClip[nodeIndex])
+			{
+				return false;
+			}
+			elementMinX[i] = nodeMinX[nodeIndex];
+			elementMinY[i] = nodeMinY[nodeIndex];
+			elementMaxX[i] = nodeMaxX[nodeIndex];
+			elementMaxY[i] = nodeMaxY[nodeIndex];
+		}
+		return true;
+	}
+	// Clip Bounds变化不等于Element Geometry变化。直接复用mElementBounds缓存做Outside重判，
+	// 避免旧路径再次从Mesh读取每个Element的Geometry Bounds。
+	private bool refreshCullFromCachedElementBounds(List<FastUIRenderElement> renderElements, FastCanvas owner,
+		bool fullDrawStructurePending, FastUIRangeData_ECSList refreshedGeometryRanges)
+	{
+		bool changed = false;
+		int count = renderElements.Count;
+		if (mElementCullFlags.Count != count || mElementBounds.Count != count || mElementClipBounds.Count != count)
+		{
+			// 这个检查理论上已由canUseCachedClipBoundsCull保证；保留二次防线，Unsafe后端宁可回退下一帧Full也不越界。
+			mCullAllDirty = true;
+			return false;
+		}
+		var flags = mElementCullFlags.getValueColumn();
+		var minX = mElementBounds.getMinXColumn();
+		var minY = mElementBounds.getMinYColumn();
+		var maxX = mElementBounds.getMaxXColumn();
+		var maxY = mElementBounds.getMaxYColumn();
+		var clipMinX = mElementClipBounds.getMinXColumn();
+		var clipMinY = mElementClipBounds.getMinYColumn();
+		var clipMaxX = mElementClipBounds.getMaxXColumn();
+		var clipMaxY = mElementClipBounds.getMaxYColumn();
+		int refreshedRangeIndex = 0;
+		int refreshedRangeCount = refreshedGeometryRanges.Count;
+		var refreshedStarts = refreshedGeometryRanges.getStartColumn();
+		var refreshedEnds = refreshedGeometryRanges.getEndColumn();
+		for (int i = 0; i < count; ++i)
+		{
+			while (refreshedRangeIndex < refreshedRangeCount && refreshedEnds[refreshedRangeIndex] <= i)
+			{
+				++refreshedRangeIndex;
+			}
+			if (refreshedRangeIndex < refreshedRangeCount &&
+				refreshedStarts[refreshedRangeIndex] <= i && i < refreshedEnds[refreshedRangeIndex])
+			{
+				continue;
+			}
+			int state = flags[i];
+			if ((state & CULL_FLAG_HAS_CLIP) == 0)
+			{
+				continue;
+			}
+			if ((state & CULL_FLAG_BOUNDS_VALID) == 0)
+			{
+				// 缓存缺失只重算这个元素，不把Unknown错误当作Inside。
+				++mLastCullIncrementalElementCount;
+				changed |= refreshElementBoundsAndCull(i, renderElements[i], owner, fullDrawStructurePending);
+				continue;
+			}
+			++mLastCullCachedClipBoundsElementCount;
+			bool outside = isOutside(minX[i], minY[i], maxX[i], maxY[i], clipMinX[i], clipMinY[i], clipMaxX[i], clipMaxY[i]);
+			bool oldOutside = (state & CULL_FLAG_OUTSIDE) != 0;
+			if (outside == oldOutside)
+			{
+				// V214：绝大多数Padding变化只改变Clip AABB但不会跨过元素边界。
+				// Flags未变化时不再读取Managed RenderElement/getCanvas/isClipCullOutside。
+				continue;
+			}
+			flags[i] = outside ? state | CULL_FLAG_OUTSIDE : state & ~CULL_FLAG_OUTSIDE;
+			mClipCullOutsideCount += outside ? 1 : -1;
+			FastUIRenderElement element = renderElements[i];
+			if (element == null || element.getCanvas() != owner)
+			{
+				continue;
+			}
+			element.setClipCullOutside(outside);
+			if (!fullDrawStructurePending)
+			{
+				owner.patchClipCullState(i, outside);
+			}
+			changed = true;
+		}
+		return changed;
+	}
 	private void refreshElementClipBounds(List<FastUIRenderElement> renderElements, FastCanvas owner, FastUITransformRangeSystem transformRanges)
 	{
 		Int_ECSList elementNodeIndicesList = transformRanges.getElementNodeIndices();
@@ -562,16 +828,21 @@ public sealed class FastUIClipSystem
 			flags[i] = state;
 		}
 	}
-	private void rebuildNodeClipBounds(FastCanvas owner, FastUITransformRangeSystem transformRanges)
+	private bool rebuildNodeClipBounds(FastCanvas owner, FastUITransformRangeSystem transformRanges)
 	{
 		int nodeCount = transformRanges != null ? transformRanges.getCount() : 0;
 		if (nodeCount <= 0)
 		{
-			return;
+			return true;
+		}
+		FastUITransformNode_ECSList nodes = transformRanges.getNodes();
+		if (nodes.Count < nodeCount || mNodeFlags.Count < nodeCount || mNodePackedDepths.Count < nodeCount ||
+			mNodeClipRefs == null || mNodeClipRefs.Length < nodeCount)
+		{
+			return false;
 		}
 		mNodeClipBounds.EnsureCount(nodeCount);
 		mNodeHasClipBounds.EnsureCount(nodeCount, false);
-		FastUITransformNode_ECSList nodes = transformRanges.getNodes();
 		var parentIndices = nodes.getParentIndexColumn();
 		var nodeFlags = mNodeFlags.getValueColumn();
 		var packedDepths = mNodePackedDepths.getValueColumn();
@@ -583,6 +854,10 @@ public sealed class FastUIClipSystem
 		for (int nodeIndex = 0; nodeIndex < nodeCount; ++nodeIndex)
 		{
 			int parentIndex = parentIndices[nodeIndex];
+			if (parentIndex >= nodeIndex || parentIndex < -1)
+			{
+				return false;
+			}
 			bool parentHas = parentIndex >= 0 && hasBounds[parentIndex];
 			float currentMinX = parentHas ? minX[parentIndex] : 0.0f;
 			float currentMinY = parentHas ? minY[parentIndex] : 0.0f;
@@ -591,7 +866,7 @@ public sealed class FastUIClipSystem
 			bool currentHas = parentHas;
 			int parentPacked = parentIndex >= 0 ? packedDepths[parentIndex] : 0;
 			bool selfClipActive = (nodeFlags[nodeIndex] & NODE_FLAG_CLIP) != 0 && getMaskDepth(parentPacked) < FastMaskUtility.MAX_MASK_DEPTH;
-			FastRectMask2D clip = nodeIndex < mNodeClipRefs.Length ? mNodeClipRefs[nodeIndex] : null;
+			FastRectMask2D clip = mNodeClipRefs[nodeIndex];
 			if (selfClipActive && clip != null && tryGetClipCanvasBounds(clip, owner, out FastUISpatialBoundsData selfBounds))
 			{
 				if (currentHas)
@@ -619,6 +894,7 @@ public sealed class FastUIClipSystem
 				maxY[nodeIndex] = currentMaxY;
 			}
 		}
+		return true;
 	}
 	private bool tryGetClipCanvasBounds(FastRectMask2D clip, FastCanvas owner, out FastUISpatialBoundsData bounds)
 	{

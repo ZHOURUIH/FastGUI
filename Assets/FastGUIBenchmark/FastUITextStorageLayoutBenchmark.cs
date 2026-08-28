@@ -46,6 +46,9 @@ public static class FastUITextStorageLayoutBenchmark
 	private const int LONG_SCAN_REPEAT = 12;
 	private const int WARMUP_COUNT = 2;
 	private const int SAMPLE_COUNT = 7;
+	private static int mWarmupCount = WARMUP_COUNT;
+	private static int mSampleCount = SAMPLE_COUNT;
+	private static bool mFastRegression;
 	private static readonly double TICK_TO_MS = 1000.0 / Stopwatch.Frequency;
 	private static double mSink;
 	private static ECSLineStorage[] mShortECSCreateResult;
@@ -246,10 +249,14 @@ public static class FastUITextStorageLayoutBenchmark
 		}
 		public void Dispose() { mValues.Dispose(); }
 	}
-	public static void run(Action<object> log, TMP_FontAsset font)
+	public static void run(Action<object> log, TMP_FontAsset font, bool fastRegression = false)
 	{
 		if (log == null) return;
-		log("[V125 Storage Benchmark] Begin | ShortCount=" + SHORT_COUNT + " | ShortOwners=" + SHORT_OWNER_COUNT + " | LongOwnerLength=" + LONG_OWNER_LENGTH + " | LongScan=" + LONG_SCAN_COUNT + " | ECSBackend=" + FastGUIStorageBenchmarkLineData_ECSList.BackendName);
+		mFastRegression = fastRegression;
+		mWarmupCount = fastRegression ? 1 : WARMUP_COUNT;
+		mSampleCount = fastRegression ? 2 : SAMPLE_COUNT;
+		if (mFastRegression) collectGC();
+		log("[V125 Storage Benchmark] Begin | ShortCount=" + SHORT_COUNT + " | ShortOwners=" + SHORT_OWNER_COUNT + " | LongOwnerLength=" + LONG_OWNER_LENGTH + " | LongScan=" + LONG_SCAN_COUNT + " | ECSBackend=" + FastGUIStorageBenchmarkLineData_ECSList.BackendName + " | Samples=" + mSampleCount + " | Warmup=" + mWarmupCount + " | GCPPolicy=" + (mFastRegression ? "OncePerBenchmark" : "PerCreateSample"));
 		double parallelCreate = measureCreate(createParallelShort, null);
 		double aosCreate = measureCreate(createAoSShort, null);
 		double hybridCreate = measureCreate(createHybridShort, null);
@@ -345,9 +352,9 @@ public static class FastUITextStorageLayoutBenchmark
 	}
 	private static double measure(Action action)
 	{
-		for (int i = 0; i < WARMUP_COUNT; ++i) action();
-		double[] values = new double[SAMPLE_COUNT];
-		for (int i = 0; i < SAMPLE_COUNT; ++i)
+		for (int i = 0; i < mWarmupCount; ++i) action();
+		double[] values = new double[mSampleCount];
+		for (int i = 0; i < mSampleCount; ++i)
 		{
 			long start = Stopwatch.GetTimestamp();
 			action();
@@ -358,13 +365,11 @@ public static class FastUITextStorageLayoutBenchmark
 	}
 	private static double measureCreate(Action action, Action cleanup)
 	{
-		for (int i = 0; i < WARMUP_COUNT; ++i) { action(); cleanup?.Invoke(); }
-		double[] values = new double[SAMPLE_COUNT];
-		for (int i = 0; i < SAMPLE_COUNT; ++i)
+		for (int i = 0; i < mWarmupCount; ++i) { action(); cleanup?.Invoke(); }
+		double[] values = new double[mSampleCount];
+		for (int i = 0; i < mSampleCount; ++i)
 		{
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-			GC.Collect();
+			if (!mFastRegression) collectGC();
 			long start = Stopwatch.GetTimestamp();
 			action();
 			values[i] = (Stopwatch.GetTimestamp() - start) * TICK_TO_MS;
@@ -372,6 +377,12 @@ public static class FastUITextStorageLayoutBenchmark
 		}
 		Array.Sort(values);
 		return values[values.Length >> 1];
+	}
+	private static void collectGC()
+	{
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		GC.Collect();
 	}
 	private static void createParallelShort() { ParallelLineStorage[] v = createParallelLineOwners(); mSink += v.Length; }
 	private static void createAoSShort() { AoSLineStorage[] v = createAoSLineOwners(); mSink += v.Length; }

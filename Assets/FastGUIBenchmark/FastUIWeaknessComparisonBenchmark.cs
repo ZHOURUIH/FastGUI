@@ -10,6 +10,37 @@ using UnityEngine.UI;
 
 // 扩展使用场景与弱势探测Benchmark。
 // 与主生产回归Case完全独立，只在主Benchmark结束后执行，不改变既有Case的采样口径。
+public sealed class FastUIIndexBoundaryProbeElement : FastRawImage
+{
+	public const int QuadCount = 64;
+	// Boundary Probe必须绕过RawImage的SimpleQuad fast path，否则Canvas只会为每个Probe保留4个顶点，无法真实跨过UInt16边界。
+	public override bool tryGetSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		bottomLeft = default;
+		topLeft = default;
+		topRight = default;
+		bottomRight = default;
+		return false;
+	}
+	public override bool tryGetSimpleUVRect(out Rect uvRect)
+	{
+		uvRect = default;
+		return false;
+	}
+	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
+	{
+		ensureInit();
+		refreshLocalGeometryCache();
+		syncLocalTransformCache();
+		builder.Clear();
+		calculatePositionVertices(canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight);
+		for (int i = 0; i < QuadCount; ++i)
+		{
+			builder.AddQuad(bottomLeft, topLeft, topRight, bottomRight, Vector2.zero, Vector2.up, Vector2.one, Vector2.right);
+		}
+	}
+}
+
 public static class FastUIWeaknessComparisonBenchmark
 {
 	private const int ELEMENT_COUNT = 2048;
@@ -17,6 +48,12 @@ public static class FastUIWeaknessComparisonBenchmark
 	private const int SAMPLE_COUNT = 16;
 	private const int PROBE_SORTING_ORDER = -30000;
 	private const int INDEX_BOUNDARY_CREATE_BATCH = 1000;
+	private const int FAST_INDEX_BOUNDARY_QUADS_PER_ELEMENT = FastUIIndexBoundaryProbeElement.QuadCount;
+	private const int FAST_INDEX_BOUNDARY_SMALL_ELEMENTS = 250;
+	private const int FAST_INDEX_BOUNDARY_EXPANDED_ELEMENTS = 257;
+	private static int mWarmupCount = WARMUP_COUNT;
+	private static int mSampleCount = SAMPLE_COUNT;
+	private static bool mFastRegression;
 	private struct CompareResult
 	{
 		public string mName;
@@ -39,6 +76,9 @@ public static class FastUIWeaknessComparisonBenchmark
 	}
 	public static string run(FastCanvas sourceCanvas, TMP_FontAsset font)
 	{
+		mWarmupCount = WARMUP_COUNT;
+		mSampleCount = SAMPLE_COUNT;
+		mFastRegression = false;
 		StringBuilder builder = new();
 		builder.AppendLine("================ FastGUI vs UGUI Usage Coverage & Weakness Probe ========================================");
 		builder.AppendLine("Scope:CPU Mutation+Immediate UI Flush | FastGUI=FastCanvas.flushFrameNow | UGUI=Canvas.ForceUpdateCanvases | GPU/RenderThread excluded");
@@ -105,8 +145,11 @@ public static class FastUIWeaknessComparisonBenchmark
 	}
 	// 正式Player Benchmark按阶段执行并在阶段间让Unity真正销毁临时对象，避免几十组测试对象在同一帧累积。
 	// 同步run()继续保留给现有Reporter；正式长测试优先使用本Coroutine入口。
-	public static IEnumerator runCoroutine(FastCanvas sourceCanvas, TMP_FontAsset font, Action<string> log)
+	public static IEnumerator runCoroutine(FastCanvas sourceCanvas, TMP_FontAsset font, Action<string> log, bool fastRegression = false)
 	{
+		mFastRegression = fastRegression;
+		mWarmupCount = fastRegression ? 1 : WARMUP_COUNT;
+		mSampleCount = fastRegression ? 2 : SAMPLE_COUNT;
 		if (log == null)
 		{
 			yield break;
@@ -117,7 +160,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		builder.AppendLine("Purpose:Find crossover points and scenarios where FastGUI is near parity or slower; existing production regression cases remain unchanged.");
 		if (!trySetupCoroutineResources(sourceCanvas, builder, out Material material, out Material ownedMaterial, out Texture2D textureB))
 		{
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		Texture textureA = Texture2D.whiteTexture;
@@ -125,7 +168,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runSparsePosition(results, material, textureA), builder, "SparsePosition"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=SparsePosition | Cases=" + results.Count);
@@ -134,7 +177,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runSizeMutation(results, material, textureA), builder, "SizeMutation"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=SizeMutation | Cases=" + results.Count);
@@ -143,7 +186,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runSiblingReorder(results, material, textureA), builder, "SiblingReorder"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=SiblingReorder | Cases=" + results.Count);
@@ -152,7 +195,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runBatchFragmentation(results, material, textureA, textureB), builder, "BatchFragmentation"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=BatchFragmentation | Cases=" + results.Count);
@@ -161,7 +204,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runDeepHierarchy(results, material, textureA), builder, "DeepHierarchy"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=DeepHierarchy | Cases=" + results.Count);
@@ -170,7 +213,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runNestedMaskDepth(results, material, textureA), builder, "NestedMaskDepth"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=NestedMaskDepth | Cases=" + results.Count);
@@ -179,7 +222,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		if (!tryRunCoroutineStage(() => runManyCanvas(results, material, textureA), builder, "ManyCanvas"))
 		{
 			cleanupCoroutineResources(textureB, ownedMaterial);
-			log(builder.ToString());
+			logBuilderLines(log, builder);
 			yield break;
 		}
 		log("[Weakness Probe Progress] Stage=ManyCanvas | Cases=" + results.Count);
@@ -190,7 +233,7 @@ public static class FastUIWeaknessComparisonBenchmark
 			if (!tryRunCoroutineStage(() => runTextMutation(results, material, font), builder, "TextMutation"))
 			{
 				cleanupCoroutineResources(textureB, ownedMaterial);
-				log(builder.ToString());
+				logBuilderLines(log, builder);
 				yield break;
 			}
 			log("[Weakness Probe Progress] Stage=TextMutation | Cases=" + results.Count);
@@ -205,7 +248,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		{
 			appendResult(builder, results[i]);
 		}
-		IEnumerator indexBoundary = appendIndexBoundaryCoroutine(builder, material, textureA, log);
+		IEnumerator indexBoundary = mFastRegression ? appendFastIndexBoundaryCoroutine(builder, material, textureA) : appendIndexBoundaryCoroutine(builder, material, textureA, log);
 		try
 		{
 			while (indexBoundary.MoveNext())
@@ -219,9 +262,22 @@ public static class FastUIWeaknessComparisonBenchmark
 		}
 		appendSummary(builder, results);
 		cleanupCoroutineResources(textureB, ownedMaterial);
-		log(builder.ToString());
+		logBuilderLines(log, builder);
 		yield return new WaitForEndOfFrame();
 		yield return null;
+	}
+	private static void logBuilderLines(Action<string> log, StringBuilder builder)
+	{
+		if (log == null || builder == null || builder.Length == 0) return;
+		string text = builder.ToString();
+		int lineStart = 0;
+		for (int i = 0; i <= text.Length; ++i)
+		{
+			if (i < text.Length && text[i] != '\n') continue;
+			int lineEnd = i > lineStart && text[i - 1] == '\r' ? i - 1 : i;
+			if (lineEnd > lineStart) log(text.Substring(lineStart, lineEnd - lineStart));
+			lineStart = i + 1;
+		}
 	}
 	private static bool trySetupCoroutineResources(FastCanvas sourceCanvas, StringBuilder builder, out Material material, out Material ownedMaterial, out Texture2D textureB)
 	{
@@ -574,6 +630,56 @@ public static class FastUIWeaknessComparisonBenchmark
 			disposeRoot(uguiRootObject);
 		}
 	}
+	private static IEnumerator appendFastIndexBoundaryCoroutine(StringBuilder builder, Material material, Texture texture)
+	{
+		GameObject root = new("FastUIIndexBoundaryFast", typeof(RectTransform));
+		root.hideFlags = HideFlags.DontSave;
+		FastCanvas canvas = root.AddComponent<FastCanvas>();
+		canvas.setDefaultMaterial(material);
+		canvas.setSortingOrder(PROBE_SORTING_ORDER);
+		FastUIIndexBoundaryProbeElement first = null;
+		try
+		{
+			for (int i = 0; i < FAST_INDEX_BOUNDARY_SMALL_ELEMENTS; ++i)
+			{
+				GameObject item = new("BoundaryProbe", typeof(RectTransform));
+				item.transform.SetParent(root.transform, false);
+				FastUIIndexBoundaryProbeElement image = item.AddComponent<FastUIIndexBoundaryProbeElement>();
+				image.setTexture(texture);
+				first ??= image;
+			}
+			canvas.flushFrameNow();
+			FastUIMeshRenderer renderer = canvas.getMeshRenderer();
+			int smallSpan = renderer.getVertexSpan();
+			IndexFormat smallFormat = renderer.getGPUIndexFormat();
+			first?.setColor(new Color(0.9f, 0.9f, 0.9f, 1.0f));
+			canvas.flushFrameNow();
+			string smallStatus = renderer.getDirectGPUIndexStatus();
+			for (int i = FAST_INDEX_BOUNDARY_SMALL_ELEMENTS; i < FAST_INDEX_BOUNDARY_EXPANDED_ELEMENTS; ++i)
+			{
+				GameObject item = new("BoundaryProbe", typeof(RectTransform));
+				item.transform.SetParent(root.transform, false);
+				FastUIIndexBoundaryProbeElement image = item.AddComponent<FastUIIndexBoundaryProbeElement>();
+				image.setTexture(texture);
+			}
+			canvas.flushFrameNow();
+			int largeSpan = renderer.getVertexSpan();
+			IndexFormat largeFormat = renderer.getGPUIndexFormat();
+			first?.setColor(Color.white);
+			canvas.flushFrameNow();
+			string largeStatus = renderer.getDirectGPUIndexStatus();
+			bool pass = smallSpan <= ushort.MaxValue && smallFormat == IndexFormat.UInt16 && largeSpan > ushort.MaxValue && largeFormat == IndexFormat.UInt32 &&
+				smallStatus.Contains("Fallback=0") && largeStatus.Contains("Fallback=0") && largeStatus.Contains("FormatUpgrades=1");
+			builder.AppendLine("[Index Boundary] Profile=FastRegression | Elements=" + FAST_INDEX_BOUNDARY_SMALL_ELEMENTS + " | QuadsPerElement=" + FAST_INDEX_BOUNDARY_QUADS_PER_ELEMENT + " | VertexSpan=" + smallSpan + " | Format=" + smallFormat + " | Status=" + smallStatus);
+			builder.AppendLine("[Index Boundary] ExpandedElements=" + FAST_INDEX_BOUNDARY_EXPANDED_ELEMENTS + " | VertexSpan=" + largeSpan + " | Format=" + largeFormat + " | Status=" + largeStatus);
+			builder.AppendLine("[Index Boundary Assert] UInt16ToUInt32=" + pass);
+		}
+		finally
+		{
+			disposeRoot(root);
+		}
+		yield return null;
+	}
 	// Index边界只验证格式切换，不测创建速度。正式Player中分批创建，避免一次同步构建16512个GameObject导致窗口长时间无刷新。
 	private static IEnumerator appendIndexBoundaryCoroutine(StringBuilder builder, Material material, Texture texture, Action<string> log)
 	{
@@ -767,10 +873,10 @@ public static class FastUIWeaknessComparisonBenchmark
 	}
 	private static double measure(Action<int> action)
 	{
-		for (int i = 0; i < WARMUP_COUNT; ++i) action(i);
+		for (int i = 0; i < mWarmupCount; ++i) action(i);
 		long start = System.Diagnostics.Stopwatch.GetTimestamp();
-		for (int i = 0; i < SAMPLE_COUNT; ++i) action(i + WARMUP_COUNT);
-		return (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / SAMPLE_COUNT;
+		for (int i = 0; i < mSampleCount; ++i) action(i + mWarmupCount);
+		return (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / mSampleCount;
 	}
 	private static void mutateFastPosition(PairScene scene, int count, int iteration)
 	{

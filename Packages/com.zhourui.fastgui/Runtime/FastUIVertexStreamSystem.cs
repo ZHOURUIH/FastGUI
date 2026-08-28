@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 using Unity.Collections;
 using Unity.Profiling;
 using UnityEngine;
@@ -27,6 +27,7 @@ public sealed partial class FastUIVertexStreamSystem
 	private static readonly ProfilerMarker SORT_RANGE_MARKER = new("FastUI.Mesh.SortRanges");
 	private static readonly ProfilerMarker APPLY_POSITION_DELTA_QUEUE_MARKER = new("FastUI.Mesh.ApplyPositionDeltaQueue");
 	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+	private const int PREALLOCATED_SIMPLE_TEXT_ACTIVE_VERTEX_COUNT = -2;
 	// Mesh引用由Renderer注入。该System不负责创建或销毁Unity组件，只管理CPU Stream和上传。
 	private Mesh mMesh;
 	private FastUIVertexUploadBackend mVertexUploadBackend = FastUIVertexUploadBackend.DirectGPUBuffer;
@@ -551,10 +552,57 @@ public sealed partial class FastUIVertexStreamSystem
 		int safeGlyphCount = Mathf.Max(glyphCount, 0);
 		return ensureSimpleTextGeometryRange(slot, safeGlyphCount * 4, Mathf.Max(glyphCapacity, safeGlyphCount) * 4);
 	}
+	public bool refreshSimpleTMPTextUV0Slot(int slot, FastUITextSimpleGlyphData_ECSList glyphECS, int glyphStart, int glyphCount)
+	{
+		if (slot < 0 || glyphECS == null || glyphStart < 0 || glyphCount < 0 || glyphStart + glyphCount > glyphECS.Count)
+		{
+			return false;
+		}
+		int vertexCount = glyphCount * 4;
+		int vertexStart = getGeometryVertexStart(slot);
+		if (vertexStart < 0 || getSimpleTextActiveVertexCount(slot) != vertexCount || getGeometryVertexCount(slot) < vertexCount)
+		{
+			return false;
+		}
+		if (!mTMPVertexLayoutEnabled)
+		{
+			setTMPVertexLayoutEnabled(true);
+		}
+		var uvLeftColumn = glyphECS.getUVLeftColumn();
+		var uvBottomColumn = glyphECS.getUVBottomColumn();
+		var uvRightColumn = glyphECS.getUVRightColumn();
+		var uvTopColumn = glyphECS.getUVTopColumn();
+		var sdfScaleColumn = glyphECS.getSDFScaleColumn();
+		var uvColumn = mUVECS.getUVColumn();
+		var tmpUV0Column = mTMPUV0ECS.getUVColumn();
+		for (int glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex)
+		{
+			int source = glyphStart + glyphIndex;
+			int target = vertexStart + glyphIndex * 4;
+			float uvLeft = uvLeftColumn[source];
+			float uvBottom = uvBottomColumn[source];
+			float uvRight = uvRightColumn[source];
+			float uvTop = uvTopColumn[source];
+			float sdfScale = sdfScaleColumn[source];
+			uvColumn[target + 0] = new Vector2(uvLeft, uvBottom);
+			uvColumn[target + 1] = new Vector2(uvLeft, uvTop);
+			uvColumn[target + 2] = new Vector2(uvRight, uvTop);
+			uvColumn[target + 3] = new Vector2(uvRight, uvBottom);
+			tmpUV0Column[target + 0] = new Vector4(uvLeft, uvBottom, 0.0f, sdfScale);
+			tmpUV0Column[target + 1] = new Vector4(uvLeft, uvTop, 0.0f, sdfScale);
+			tmpUV0Column[target + 2] = new Vector4(uvRight, uvTop, 0.0f, sdfScale);
+			tmpUV0Column[target + 3] = new Vector4(uvRight, uvBottom, 0.0f, sdfScale);
+		}
+		markUV0SlotDirty(slot);
+		return true;
+	}
 	// Work ECS只保存Glyph Range引用；Glyph直接来自Canvas Persistent Glyph ECS。
 	// 不再存在Per-Text Glyph -> 临时Canvas Glyph的每帧搬运。
-	public void rebuildSimpleTMPTextBatch(FastUITextBatchWorkData_ECSList workECS, FastUITextSimpleGlyphData_ECSList glyphECS, int workCount)
+	public void rebuildSimpleTMPTextBatch(FastUITextBatchWorkData_ECSList workECS, FastUITextSimpleGlyphData_ECSList glyphECS, int workCount,
+		bool axisAlignedFastPathEnabled, out int axisAlignedWorkCount, out int axisAlignedGlyphCount)
 	{
+		axisAlignedWorkCount = 0;
+		axisAlignedGlyphCount = 0;
 		if (workECS == null || glyphECS == null || workCount <= 0)
 		{
 			return;
@@ -613,6 +661,12 @@ public sealed partial class FastUIVertexStreamSystem
 			Color32 color = workColorColumn[workIndex];
 			bool writeUV = writeUVColumn[workIndex] != 0;
 			bool writeColor = writeColorColumn[workIndex] != 0;
+			bool axisAligned = axisAlignedFastPathEnabled && m01 == 0.0f && m10 == 0.0f && m20 == 0.0f && m21 == 0.0f;
+			if (axisAligned)
+			{
+				++axisAlignedWorkCount;
+				axisAlignedGlyphCount += glyphCount;
+			}
 			for (int glyphIndex = 0; glyphIndex < glyphCount; ++glyphIndex)
 			{
 				int source = glyphStart + glyphIndex;
@@ -622,22 +676,36 @@ public sealed partial class FastUIVertexStreamSystem
 				float top = topOffsetColumn[source];
 				float right = penX + rightOffsetColumn[source];
 				float bottom = bottomOffsetColumn[source];
-				float xLeft0 = left * m00;
-				float xRight0 = right * m00;
-				float yBottom0 = bottom * m01;
-				float yTop0 = top * m01;
-				float xLeft1 = left * m10;
-				float xRight1 = right * m10;
-				float yBottom1 = bottom * m11;
-				float yTop1 = top * m11;
-				float xLeft2 = left * m20;
-				float xRight2 = right * m20;
-				float yBottom2 = bottom * m21;
-				float yTop2 = top * m21;
-				positionColumn[target + 0] = new Vector3(xLeft0 + yBottom0 + m03, xLeft1 + yBottom1 + m13, xLeft2 + yBottom2 + m23);
-				positionColumn[target + 1] = new Vector3(xLeft0 + yTop0 + m03, xLeft1 + yTop1 + m13, xLeft2 + yTop2 + m23);
-				positionColumn[target + 2] = new Vector3(xRight0 + yTop0 + m03, xRight1 + yTop1 + m13, xRight2 + yTop2 + m23);
-				positionColumn[target + 3] = new Vector3(xRight0 + yBottom0 + m03, xRight1 + yBottom1 + m13, xRight2 + yBottom2 + m23);
+				if (axisAligned)
+				{
+					float xLeft = left * m00 + m03;
+					float xRight = right * m00 + m03;
+					float yBottom = bottom * m11 + m13;
+					float yTop = top * m11 + m13;
+					positionColumn[target + 0] = new Vector3(xLeft, yBottom, m23);
+					positionColumn[target + 1] = new Vector3(xLeft, yTop, m23);
+					positionColumn[target + 2] = new Vector3(xRight, yTop, m23);
+					positionColumn[target + 3] = new Vector3(xRight, yBottom, m23);
+				}
+				else
+				{
+					float xLeft0 = left * m00;
+					float xRight0 = right * m00;
+					float yBottom0 = bottom * m01;
+					float yTop0 = top * m01;
+					float xLeft1 = left * m10;
+					float xRight1 = right * m10;
+					float yBottom1 = bottom * m11;
+					float yTop1 = top * m11;
+					float xLeft2 = left * m20;
+					float xRight2 = right * m20;
+					float yBottom2 = bottom * m21;
+					float yTop2 = top * m21;
+					positionColumn[target + 0] = new Vector3(xLeft0 + yBottom0 + m03, xLeft1 + yBottom1 + m13, xLeft2 + yBottom2 + m23);
+					positionColumn[target + 1] = new Vector3(xLeft0 + yTop0 + m03, xLeft1 + yTop1 + m13, xLeft2 + yTop2 + m23);
+					positionColumn[target + 2] = new Vector3(xRight0 + yTop0 + m03, xRight1 + yTop1 + m13, xRight2 + yTop2 + m23);
+					positionColumn[target + 3] = new Vector3(xRight0 + yBottom0 + m03, xRight1 + yBottom1 + m13, xRight2 + yBottom2 + m23);
+				}
 				if (writeColor)
 				{
 					colorColumn[target + 0] = color;
@@ -678,6 +746,225 @@ public sealed partial class FastUIVertexStreamSystem
 		}
 	}
 
+	// V184：为一批首次创建的Text Slot一次性分配连续物理Vertex Arena。
+	// 每个Text仍保留自己的Stable Glyph Capacity，只把N次allocateVertexRange/ensureCPUVertexCapacity折叠为一次。
+	// 存在Free Vertex Range时保守回退旧逐Slot路径，避免改变碎片复用策略。
+	public bool tryAllocateInitialSimpleTextRangeBatch(Int_ECSList slots, Int_ECSList vertexCapacities, int slotCount, ref FastUIFrameStats stats,
+		out int batchVertexStart, out int batchVertexCapacity)
+	{
+		batchVertexStart = -1;
+		batchVertexCapacity = 0;
+		if (slots == null || vertexCapacities == null || slotCount <= 0 || slotCount > slots.Count || slotCount > vertexCapacities.Count || mFreeVertexRanges.Count != 0)
+		{
+			return false;
+		}
+		long phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		var slotColumn = slots.getValueColumn();
+		var capacityColumn = vertexCapacities.getValueColumn();
+		var vertexStarts = mGeometryRanges.getVertexStartColumn();
+		var vertexCounts = mGeometryRanges.getVertexCountColumn();
+		var vertexRangeCapacities = mGeometryRanges.getVertexCapacityColumn();
+		long totalCapacityLong = 0;
+		int maxSlot = -1;
+		for (int i = 0; i < slotCount; ++i)
+		{
+			int slot = slotColumn[i];
+			int capacity = capacityColumn[i];
+			if ((uint)slot >= (uint)mGeometryRanges.Count || capacity <= 0 || vertexStarts[slot] >= 0 || vertexCounts[slot] != 0 || vertexRangeCapacities[slot] != 0)
+			{
+				stats.mInitialSimpleTextRangeBatchValidateCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+				return false;
+			}
+			if (slot > maxSlot) { maxSlot = slot; }
+			totalCapacityLong += capacity;
+			if (totalCapacityLong > int.MaxValue)
+			{
+				stats.mInitialSimpleTextRangeBatchValidateCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+				return false;
+			}
+		}
+		stats.mInitialSimpleTextRangeBatchValidateCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		int totalCapacity = (int)totalCapacityLong;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		int start = allocateVertexRange(totalCapacity);
+		stats.mInitialSimpleTextRangeBatchArenaCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		ensureCPUVertexCapacity(start + totalCapacity);
+		stats.mInitialSimpleTextRangeBatchVertexEnsureCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		// ensureCPUVertexCapacity可能搬迁EasyECS底层，之后重新获取Geometry Direct Column。
+		vertexStarts = mGeometryRanges.getVertexStartColumn();
+		vertexCounts = mGeometryRanges.getVertexCountColumn();
+		vertexRangeCapacities = mGeometryRanges.getVertexCapacityColumn();
+		// V186：旧路径对4000个Text逐Slot调用EnsureCount。最终Count本来就一定达到maxSlot+1，
+		// 所以先一次扩到最终Count完全等价，同时把“状态表首次增长”和“Range连续写”拆开计时。
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		ensureSimpleTextSlotState(maxSlot);
+		stats.mInitialSimpleTextRangeBatchStateEnsureCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		var activeVertexCounts = mSimpleTextActiveVertexCounts.getValueColumn();
+		var clearEndVertexCounts = mSimpleTextClearEndVertexCounts.getValueColumn();
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		int cursor = start;
+		for (int i = 0; i < slotCount; ++i)
+		{
+			int slot = slotColumn[i];
+			int capacity = capacityColumn[i];
+			activeVertexCounts[slot] = PREALLOCATED_SIMPLE_TEXT_ACTIVE_VERTEX_COUNT;
+			clearEndVertexCounts[slot] = 0;
+			vertexStarts[slot] = cursor;
+			vertexCounts[slot] = 0;
+			vertexRangeCapacities[slot] = capacity;
+			cursor += capacity;
+		}
+		stats.mInitialSimpleTextRangeBatchAssignCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		batchVertexStart = start;
+		batchVertexCapacity = totalCapacity;
+		return true;
+	}
+
+	// V179：为一批“全新且固定4顶点”的Slot一次性分配连续物理Vertex Range。
+	// 只负责Range/Stream存储，不读取Managed Element，也不改变RenderOrder；存在Free Vertex Range时保守回退原逐Slot路径，避免改变碎片复用策略。
+	public bool tryAllocateInitialSimpleQuadBatch(Int_ECSList slots, int slotCount, out int batchVertexStart, out int batchVertexCount)
+	{
+		batchVertexStart = -1;
+		batchVertexCount = 0;
+		if (slots == null || slotCount <= 0 || slotCount > slots.Count || slotCount > int.MaxValue / 4 || mFreeVertexRanges.Count != 0)
+		{
+			return false;
+		}
+		var slotColumn = slots.getValueColumn();
+		var vertexStarts = mGeometryRanges.getVertexStartColumn();
+		var vertexCounts = mGeometryRanges.getVertexCountColumn();
+		var vertexCapacities = mGeometryRanges.getVertexCapacityColumn();
+		for (int i = 0; i < slotCount; ++i)
+		{
+			int slot = slotColumn[i];
+			if ((uint)slot >= (uint)mGeometryRanges.Count || vertexStarts[slot] >= 0 || vertexCounts[slot] != 0 || vertexCapacities[slot] != 0)
+			{
+				return false;
+			}
+		}
+		int totalVertexCount = slotCount * 4;
+		int start = allocateVertexRange(totalVertexCount);
+		ensureCPUVertexCapacity(start + totalVertexCount);
+		// ensureCPUVertexCapacity可能导致EasyECS底层搬迁，Direct Column必须在它之后重新获取。
+		vertexStarts = mGeometryRanges.getVertexStartColumn();
+		vertexCounts = mGeometryRanges.getVertexCountColumn();
+		vertexCapacities = mGeometryRanges.getVertexCapacityColumn();
+		for (int i = 0; i < slotCount; ++i)
+		{
+			int slot = slotColumn[i];
+			resetSimpleTextSlotState(slot);
+			vertexStarts[slot] = start + i * 4;
+			vertexCounts[slot] = 4;
+			vertexCapacities[slot] = 4;
+		}
+		mLiveVertexCount += totalVertexCount;
+		int end = start + totalVertexCount;
+		mDirtyPositionRanges.Add(new FastUIRangeData(start, end));
+		mDirtyColorRanges.Add(new FastUIRangeData(start, end));
+		mDirtyUVRanges.Add(new FastUIRangeData(start, end));
+		mHasFullUVDirty = true;
+		if (mTMPVertexLayoutEnabled)
+		{
+			mDirtyUV2Ranges.Add(new FastUIRangeData(start, end));
+		}
+		batchVertexStart = start;
+		batchVertexCount = totalVertexCount;
+		return true;
+	}
+	// Sliced固定3x3网格直接写入持久Vertex Column，避免GeometryBuilder Scratch构建后再复制一遍。
+	public FastUIGeometryUpdateResult rebuildSlicedImageSlot(int slot, Vector4 x, Vector4 y, Vector4 u, Vector4 v, bool fillCenter,
+		bool translationOnly, Vector3 translation, Matrix4x4 geometryMatrix, Color32 color)
+	{
+		const float epsilon = 0.0001f;
+		bool x0Valid = x.y > x.x + epsilon;
+		bool x1Valid = x.z > x.y + epsilon;
+		bool x2Valid = x.w > x.z + epsilon;
+		bool y0Valid = y.y > y.x + epsilon;
+		bool y1Valid = y.z > y.y + epsilon;
+		bool y2Valid = y.w > y.z + epsilon;
+		int xValidCount = (x0Valid ? 1 : 0) + (x1Valid ? 1 : 0) + (x2Valid ? 1 : 0);
+		int yValidCount = (y0Valid ? 1 : 0) + (y1Valid ? 1 : 0) + (y2Valid ? 1 : 0);
+		int quadCount = xValidCount * yValidCount;
+		if (!fillCenter && x1Valid && y1Valid) { --quadCount; }
+		int vertexCount = Mathf.Max(quadCount, 0) * 4;
+		FastUIGeometryUpdateResult result = ensureGeometryRange(slot, vertexCount);
+		if (vertexCount <= 0)
+		{
+			return result;
+		}
+		int vertexStart = result.mVertexStart;
+		var positionColumn = mPositionECS.getPositionColumn();
+		var colorColumn = mColorECS.getColorColumn();
+		var uvColumn = mUVECS.getUVColumn();
+		var tmpUV0Column = mTMPVertexLayoutEnabled ? mTMPUV0ECS.getUVColumn() : default;
+		var tmpUV2Column = mTMPVertexLayoutEnabled ? mTMPUV2ECS.getUVColumn() : default;
+		int write = vertexStart;
+		for (int yi = 0; yi < 3; ++yi)
+		{
+			float yMin = y[yi];
+			float yMax = y[yi + 1];
+			if (yMax <= yMin + epsilon) { continue; }
+			float vMin = v[yi];
+			float vMax = v[yi + 1];
+			for (int xi = 0; xi < 3; ++xi)
+			{
+				if (!fillCenter && xi == 1 && yi == 1) { continue; }
+				float xMin = x[xi];
+				float xMax = x[xi + 1];
+				if (xMax <= xMin + epsilon) { continue; }
+				float uMin = u[xi];
+				float uMax = u[xi + 1];
+				Vector3 bottomLeft = new Vector3(xMin, yMin, 0.0f);
+				Vector3 topLeft = new Vector3(xMin, yMax, 0.0f);
+				Vector3 topRight = new Vector3(xMax, yMax, 0.0f);
+				Vector3 bottomRight = new Vector3(xMax, yMin, 0.0f);
+				if (translationOnly)
+				{
+					bottomLeft += translation;
+					topLeft += translation;
+					topRight += translation;
+					bottomRight += translation;
+				}
+				else
+				{
+					bottomLeft = geometryMatrix.MultiplyPoint3x4(bottomLeft);
+					topLeft = geometryMatrix.MultiplyPoint3x4(topLeft);
+					topRight = geometryMatrix.MultiplyPoint3x4(topRight);
+					bottomRight = geometryMatrix.MultiplyPoint3x4(bottomRight);
+				}
+				Vector2 uvBottomLeft = new Vector2(uMin, vMin);
+				Vector2 uvTopLeft = new Vector2(uMin, vMax);
+				Vector2 uvTopRight = new Vector2(uMax, vMax);
+				Vector2 uvBottomRight = new Vector2(uMax, vMin);
+				positionColumn[write + 0] = bottomLeft;
+				positionColumn[write + 1] = topLeft;
+				positionColumn[write + 2] = topRight;
+				positionColumn[write + 3] = bottomRight;
+				colorColumn[write + 0] = color;
+				colorColumn[write + 1] = color;
+				colorColumn[write + 2] = color;
+				colorColumn[write + 3] = color;
+				uvColumn[write + 0] = uvBottomLeft;
+				uvColumn[write + 1] = uvTopLeft;
+				uvColumn[write + 2] = uvTopRight;
+				uvColumn[write + 3] = uvBottomRight;
+				if (mTMPVertexLayoutEnabled)
+				{
+					tmpUV0Column[write + 0] = new Vector4(uvBottomLeft.x, uvBottomLeft.y, 0.0f, 1.0f);
+					tmpUV0Column[write + 1] = new Vector4(uvTopLeft.x, uvTopLeft.y, 0.0f, 1.0f);
+					tmpUV0Column[write + 2] = new Vector4(uvTopRight.x, uvTopRight.y, 0.0f, 1.0f);
+					tmpUV0Column[write + 3] = new Vector4(uvBottomRight.x, uvBottomRight.y, 0.0f, 1.0f);
+					tmpUV2Column[write + 0] = default;
+					tmpUV2Column[write + 1] = default;
+					tmpUV2Column[write + 2] = default;
+					tmpUV2Column[write + 3] = default;
+				}
+				write += 4;
+			}
+		}
+		return result;
+	}
 	// SimpleQuad专用Position路径。首次创建时可直接从0顶点建立4顶点Range，避免先走GeometryBuilder再回写SOA。
 	public FastUIGeometryUpdateResult rebuildSimpleQuadPositionSlot(int slot, Vector3 bottomLeft, Vector3 topLeft, Vector3 topRight, Vector3 bottomRight)
 	{
@@ -2151,6 +2438,7 @@ public sealed partial class FastUIVertexStreamSystem
 		int oldStart = vertexStarts[slot];
 		int oldCount = vertexCounts[slot];
 		int oldCapacity = vertexCapacities[slot];
+		bool wasPreallocated = oldActiveVertexCount == PREALLOCATED_SIMPLE_TEXT_ACTIVE_VERTEX_COUNT;
 		bool wasSimpleText = oldActiveVertexCount >= 0;
 		int minimumCapacity = Mathf.Max(Mathf.Max(requiredVertexCount, requestedVertexCapacity), 4);
 		if (oldStart >= 0 && minimumCapacity <= oldCapacity)
@@ -2161,7 +2449,8 @@ public sealed partial class FastUIVertexStreamSystem
 			bool indexCountChanged = oldCount != submittedVertexCount;
 			int clearEnd = !wasSimpleText || indexCountChanged ? submittedVertexCount : Mathf.Max(requiredVertexCount, oldActiveVertexCount);
 			mSimpleTextClearEndVertexCounts[slot] = Mathf.Min(clearEnd, submittedVertexCount);
-			return new FastUIGeometryUpdateResult(oldStart, submittedVertexCount, false, indexCountChanged, false);
+			// 预分配Range对当前Text来说仍是首次Range/Capacity建立，必须保持旧路径的Index/写流语义。
+			return new FastUIGeometryUpdateResult(oldStart, submittedVertexCount, wasPreallocated, indexCountChanged, wasPreallocated);
 		}
 		int newCapacity = Mathf.NextPowerOfTwo(minimumCapacity);
 		int newStart = allocateVertexRange(newCapacity);

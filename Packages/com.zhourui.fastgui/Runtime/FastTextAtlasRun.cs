@@ -13,6 +13,11 @@ public class FastTextAtlasRun : FastUIRenderElement
 	public FastText getOwner() { return mOwner; }
 	public int getRunIndex() { return mRunIndex; }
 	public override Texture getRenderTexture() { return mAtlasTexture != null ? mAtlasTexture : Texture2D.whiteTexture; }
+	public override Material getSourceRenderMaterial(Material defaultMaterial)
+	{
+		Material source = mMaterial != null ? mMaterial : defaultMaterial;
+		return FastUITextRenderMaterialCache.get(source, getRenderTexture());
+	}
 	public override bool requiresTMPVertexLayout() { return true; }
 	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.TextAtlasRun; }
 	public override bool requiresGeometryRebuildForColor() { return mOwner != null && mOwner.hasRichColor(); }

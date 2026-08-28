@@ -8,6 +8,27 @@ using UnityEngine.Rendering;
 // 负责维护BatchRun/FastUIDrawRunData、局部Batch边界修补，以及SubMesh、Material、Texture的最终提交。
 // 该类拥有批次相关状态，不负责SOA DrawOrder投影本身。
 
+public struct FastUIBatchStateProfile
+{
+	public int mElementCount;
+	public int mMemberCount;
+	public int mTextMaterialCount;
+	public int mMaskedMaterialCount;
+	public double mClearEnsureCPUTimeMS;
+	public double mMemberCPUTimeMS;
+	public double mMaterialCPUTimeMS;
+	public double mMaterialNonTextCPUTimeMS;
+	public double mMaterialTextCPUTimeMS;
+	public double mTextureCPUTimeMS;
+	public double mStateClearCPUTimeMS;
+	public double mActiveCPUTimeMS;
+	public double mVisibleCPUTimeMS;
+	public double mCullCPUTimeMS;
+	public double mClipCPUTimeMS;
+	public double mNonMemberClearCPUTimeMS;
+	public double mSplitTotalCPUTimeMS;
+	public double mReplayCPUTimeMS;
+}
 public sealed class FastUIBatchSystem
 {
 	// 已冻结的生产阈值：只变化1个SubMesh时Partial，变化2个及以上直接Bulk。
@@ -52,6 +73,8 @@ public sealed class FastUIBatchSystem
 	private readonly Int_ECSList mClipHoleEnds;
 	private readonly Int_ECSList mClipHoleSavedIndexCounts;
 	private bool mLimitedClipDrawRunsActive;
+	private bool mClipSubmitRangeCullingEnabled;
+	private bool mLimitedClipInteriorHoleSplitEnabled = true;
 	private int mLastLimitedClipExtraDrawRunCount;
 	private int mLastLimitedClipSavedIndexCount;
 	private readonly FastUIRangeData_ECSList mHiddenRenderRanges;
@@ -111,8 +134,37 @@ public sealed class FastUIBatchSystem
 		return mDrawOrder != null ? mDrawOrder.getRenderIndexForDrawIndex(drawIndex) : drawIndex;
 	}
 	public FastUIBatchElementData_ECSList getElementBatchStates() { return mElementBatchStates; }
+	public bool hasIndexHiddenRanges() { return mHasIndexHiddenRanges; }
+	public int getIndexDrawableStateMask() { return RENDER_STATE_DRAWABLE_MASK; }
+	public int getIndexCulledStateMask() { return RENDER_STATE_CULLED; }
 	public FastUIBatchRunData_ECSList getBatchRuns() { return mBatchRuns; }
 	public FastUIRangeData_ECSList getPendingRefreshRanges() { return mPendingBatchRefreshRanges; }
+	public bool getClipSubmitRangeCullingEnabled() { return mClipSubmitRangeCullingEnabled; }
+	public bool getLimitedClipInteriorHoleSplitEnabled() { return mLimitedClipInteriorHoleSplitEnabled; }
+	public bool setLimitedClipInteriorHoleSplitEnabled(bool enabled)
+	{
+		if (mLimitedClipInteriorHoleSplitEnabled == enabled)
+		{
+			return false;
+		}
+		mLimitedClipInteriorHoleSplitEnabled = enabled;
+		mLimitedClipDrawRunsActive = false;
+		mLastLimitedClipExtraDrawRunCount = 0;
+		mLastLimitedClipSavedIndexCount = 0;
+		return true;
+	}
+	public bool setClipSubmitRangeCullingEnabled(bool enabled)
+	{
+		if (mClipSubmitRangeCullingEnabled == enabled)
+		{
+			return false;
+		}
+		mClipSubmitRangeCullingEnabled = enabled;
+		mLimitedClipDrawRunsActive = false;
+		mLastLimitedClipExtraDrawRunCount = 0;
+		mLastLimitedClipSavedIndexCount = 0;
+		return true;
+	}
 	public FastUIRangeData_ECSList getExpandedRefreshRanges() { return mExpandedBatchRefreshRanges; }
 	public FastUIBatchRunData_ECSList getMergeBuffer() { return mBatchRunMergeBuffer; }
 	public FastUIRangeData_ECSList getHiddenRenderRanges() { return mHiddenRenderRanges; }
@@ -281,6 +333,154 @@ public sealed class FastUIBatchSystem
 		}
 		ensureElementBatchStateCount(count);
 		syncElementBatchStateRange(renderElements, defaultMaterial, 0, count);
+	}
+	// V194诊断：只在独立Benchmark Canvas上调用，生产rebuildElementBatchStates保持原单循环算法不变。
+	public FastUIBatchStateProfile profileElementBatchStatePhases(List<FastUIRenderElement> renderElements, Material defaultMaterial)
+	{
+		FastUIBatchStateProfile result = default;
+		int count = renderElements != null ? renderElements.Count : 0;
+		result.mElementCount = count;
+		long totalStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		long phaseStart = totalStart;
+		mElementBatchStates.Clear();
+		if (count > 0)
+		{
+			ensureElementBatchStateCount(count);
+		}
+		result.mClearEnsureCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		if (count <= 0)
+		{
+			result.mSplitTotalCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
+			return result;
+		}
+		var materialColumn = mElementBatchStates.getMaterialColumn();
+		var textureColumn = mElementBatchStates.getTextureColumn();
+		var memberColumn = mElementBatchStates.getMemberColumn();
+		var renderStateColumn = mElementBatchStates.getRenderStateColumn();
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		int memberCount = 0;
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			bool member = isElementBatchMember(renderElements[renderIndex]);
+			memberColumn[renderIndex] = member ? 1 : 0;
+			if (member)
+			{
+				++memberCount;
+			}
+		}
+		result.mMemberCount = memberCount;
+		result.mMemberCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		int textMaterialCount = 0;
+		int maskedMaterialCount = 0;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] == 0)
+			{
+				continue;
+			}
+			FastUIRenderElement element = renderElements[renderIndex];
+			if (element is FastText)
+			{
+				++textMaterialCount;
+				continue;
+			}
+			if (element.hasActiveMask())
+			{
+				++maskedMaterialCount;
+			}
+			materialColumn[renderIndex] = element.getRenderMaterial(defaultMaterial);
+		}
+		result.mMaterialNonTextCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] == 0)
+			{
+				continue;
+			}
+			FastUIRenderElement element = renderElements[renderIndex];
+			if (!(element is FastText))
+			{
+				continue;
+			}
+			if (element.hasActiveMask())
+			{
+				++maskedMaterialCount;
+			}
+			materialColumn[renderIndex] = element.getRenderMaterial(defaultMaterial);
+		}
+		result.mMaterialTextCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		result.mTextMaterialCount = textMaterialCount;
+		result.mMaskedMaterialCount = maskedMaterialCount;
+		result.mMaterialCPUTimeMS = result.mMaterialNonTextCPUTimeMS + result.mMaterialTextCPUTimeMS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] != 0)
+			{
+				textureColumn[renderIndex] = renderElements[renderIndex].getRenderTexture();
+			}
+		}
+		result.mTextureCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			renderStateColumn[renderIndex] = 0;
+		}
+		result.mStateClearCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] != 0 && renderElements[renderIndex].isRenderActive())
+			{
+				renderStateColumn[renderIndex] |= RENDER_STATE_ACTIVE;
+			}
+		}
+		result.mActiveCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] != 0 && renderElements[renderIndex].getVisible())
+			{
+				renderStateColumn[renderIndex] |= RENDER_STATE_VISIBLE;
+			}
+		}
+		result.mVisibleCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] != 0 && renderElements[renderIndex].isCulled())
+			{
+				renderStateColumn[renderIndex] |= RENDER_STATE_CULLED;
+			}
+		}
+		result.mCullCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] != 0 && renderElements[renderIndex].isClipCullOutside())
+			{
+				renderStateColumn[renderIndex] |= RENDER_STATE_CLIP_OUTSIDE;
+			}
+		}
+		result.mClipCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		for (int renderIndex = 0; renderIndex < count; ++renderIndex)
+		{
+			if (memberColumn[renderIndex] == 0)
+			{
+				materialColumn[renderIndex] = null;
+				textureColumn[renderIndex] = null;
+				renderStateColumn[renderIndex] = 0;
+			}
+		}
+		result.mNonMemberClearCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		result.mSplitTotalCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
+		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		rebuildElementBatchStates(renderElements, defaultMaterial);
+		result.mReplayCPUTimeMS = (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * TICK_TO_MS;
+		return result;
 	}
 	public void syncElementBatchStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
 	{
@@ -490,6 +690,8 @@ public sealed class FastUIBatchSystem
 		Material previousMaterial = null;
 		Texture previousTexture = null;
 		int drawCount = renderElements.Count;
+		// V175：Full结构已知最终最多不会超过drawCount个Run，EasyECS一次预留，避免碎片UI从64逐级扩容。
+		mBatchRuns.EnsureCapacity(drawCount);
 		var materialColumn = mElementBatchStates.getMaterialColumn();
 		var textureColumn = mElementBatchStates.getTextureColumn();
 		var memberColumn = mElementBatchStates.getMemberColumn();
@@ -815,16 +1017,21 @@ public sealed class FastUIBatchSystem
 	}
 	private bool ensureSubMeshCapacity(int requiredBatchCount)
 	{
-		int requiredCapacity = Mathf.NextPowerOfTwo(Mathf.Max(requiredBatchCount, 1));
+		int requiredCount = Mathf.Max(requiredBatchCount, 1);
+		int requiredCapacity = Mathf.NextPowerOfTwo(requiredCount);
 		bool changed = false;
 		if (requiredCapacity > mSubMeshCapacity)
 		{
 			mSubMeshCapacity = requiredCapacity;
 			changed = true;
 		}
-		while (mSubMeshDescriptors.Count < mSubMeshCapacity)
+		// Capacity是增长策略，不等于当前需要物化的Descriptor数量。
+		// 例如6001 Batch会保留8192容量，但只创建6001条有效ECS记录，避免首次Flush白算2191个空Descriptor。
+		mSubMeshDescriptors.EnsureCapacity(mSubMeshCapacity);
+		int vertexSpan = mVertexStreams.getVertexSpan();
+		while (mSubMeshDescriptors.Count < requiredCount)
 		{
-			mSubMeshDescriptors.Add(new FastUISubMeshDescriptorData { mValue = createEmptySubMeshDescriptor(mVertexStreams.getVertexSpan()) });
+			mSubMeshDescriptors.Add(new FastUISubMeshDescriptorData { mValue = createEmptySubMeshDescriptor(vertexSpan) });
 		}
 		return changed;
 	}
@@ -949,8 +1156,8 @@ public sealed class FastUIBatchSystem
 		mLimitedClipDrawRunsActive = false;
 		mLastLimitedClipExtraDrawRunCount = 0;
 		mLastLimitedClipSavedIndexCount = 0;
-		// V150只在没有Visibility HiddenRange时处理Clip中间洞，避免和现有显隐DrawRun拆分叠加导致DrawCall爆炸。
-		// 普通非Compact路径完全不进入这里，因此V149之前的CPU主路径不受影响。
+		// Clip Submit Range Culling只改SubMesh范围，不修改Index/Vertex Arena。
+		// Visibility HiddenRange存在时仍沿用原DrawRun路径，避免两套分裂规则叠加导致DrawCall爆炸。
 		if (!hasHiddenRange && shouldTryLimitedClipDrawRuns(renderElementCount))
 		{
 			if (recordBatchSplit)
@@ -1253,6 +1460,10 @@ public sealed class FastUIBatchSystem
 		}
 		if (oldCount < requiredMaterialSlots)
 		{
+			// 一次预留最终Slot容量，碎片化Clone不再让两个Managed List反复几何扩容。
+			int capacity = Mathf.NextPowerOfTwo(requiredMaterialSlots);
+			if (mSharedMaterials.Capacity < capacity) mSharedMaterials.Capacity = capacity;
+			if (mAppliedTextures.Capacity < capacity) mAppliedTextures.Capacity = capacity;
 			while (mSharedMaterials.Count < requiredMaterialSlots)
 			{
 				mSharedMaterials.Add(defaultMaterial);
@@ -1274,7 +1485,7 @@ public sealed class FastUIBatchSystem
 
 	private bool shouldTryLimitedClipDrawRuns(int renderElementCount)
 	{
-		return renderElementCount > 0 && mBatchRuns.Count > 0 && mDrawOrder != null && mDrawOrder.getCompactIndexMode() &&
+		return mClipSubmitRangeCullingEnabled && renderElementCount > 0 && mBatchRuns.Count > 0 && mDrawOrder != null &&
 			mOwner != null && mOwner.getClipCullOutsideCount() > 0;
 	}
 	// V150 Limited Visible Runs：
@@ -1284,6 +1495,10 @@ public sealed class FastUIBatchSystem
 	// 4. 只拆SubMesh Descriptor，不修改CPU/GPU Index Buffer，因此不会重新引入IBUpload。
 	private bool buildLimitedClipDrawRuns(int renderElementCount)
 	{
+		if (!mLimitedClipInteriorHoleSplitEnabled)
+		{
+			return buildClipTrimOnlyDrawRuns(renderElementCount);
+		}
 		mDrawRuns.Clear();
 		mClipHoleBatchIndices.Clear();
 		mClipHoleStarts.Clear();
@@ -1390,6 +1605,48 @@ public sealed class FastUIBatchSystem
 		}
 		return mLastLimitedClipExtraDrawRunCount > 0;
 	}
+	// V244 Render弱项诊断：只保留Batch首尾裁剪，不拆内部Outside Hole。默认关闭此分支，Production仍执行原V150路径。
+	private bool buildClipTrimOnlyDrawRuns(int renderElementCount)
+	{
+		mDrawRuns.Clear();
+		mClipHoleBatchIndices.Clear();
+		mClipHoleStarts.Clear();
+		mClipHoleEnds.Clear();
+		mClipHoleSavedIndexCounts.Clear();
+		int batchCount = mBatchRuns.Count;
+		if (batchCount <= 0 || renderElementCount <= 0 || mDrawOrder == null)
+		{
+			return false;
+		}
+		var batchStarts = mBatchRuns.getRenderStartColumn();
+		var batchMaterials = mBatchRuns.getMaterialColumn();
+		var batchTextures = mBatchRuns.getTextureColumn();
+		bool trimmedAny = false;
+		for (int batchIndex = 0; batchIndex < batchCount; ++batchIndex)
+		{
+			int rawStart = Mathf.Clamp(batchStarts[batchIndex], 0, renderElementCount);
+			int rawEnd = Mathf.Clamp(batchIndex + 1 < batchCount ? batchStarts[batchIndex + 1] : renderElementCount, rawStart, renderElementCount);
+			int runStart = rawStart;
+			int runEnd = rawEnd;
+			while (runStart < runEnd && isClipOutsideDrawIndex(runStart))
+			{
+				++runStart;
+			}
+			while (runEnd > runStart && isClipOutsideDrawIndex(runEnd - 1))
+			{
+				--runEnd;
+			}
+			trimmedAny |= runStart != rawStart || runEnd != rawEnd;
+			if (runEnd > runStart)
+			{
+				mDrawRuns.Add(new FastUIDrawRunData(runStart, runEnd, batchMaterials[batchIndex], batchTextures[batchIndex]));
+			}
+		}
+		mLastLimitedClipExtraDrawRunCount = 0;
+		mLastLimitedClipSavedIndexCount = 0;
+		return trimmedAny;
+	}
+
 	private bool isClipOutsideDrawIndex(int drawIndex)
 	{
 		int renderIndex = mDrawOrder != null ? mDrawOrder.getRenderIndexForDrawIndex(drawIndex) : drawIndex;
@@ -1464,9 +1721,9 @@ public sealed class FastUIBatchSystem
 	}
 	private SubMeshDescriptor createSubMeshDescriptor(int renderStart, int renderEnd, int vertexCount)
 	{
-		// V149 Clip-aware Batch Window：Compact模式下只裁掉Batch两端连续、完全位于RectMask外的Draw。
-		// 不改CPU/GPU Index Buffer，不会在滚动时重新触发MeshCPUCopy整块IB上传；Batch中间的部分相交/离散外部元素仍交给Stencil保证正确性。
-		if (mDrawOrder != null && mDrawOrder.getCompactIndexMode() && renderEnd > renderStart)
+		// Clip-aware Batch Window只裁掉Batch两端连续、完全位于RectMask外的Draw。
+		// 不改CPU/GPU Index Buffer；Compact模式持续启用，Stable模式只在Canvas稳定帧启用，动态整段平移时回退Stencil全提交。
+		if (mClipSubmitRangeCullingEnabled && mDrawOrder != null && renderEnd > renderStart)
 		{
 			while (renderStart < renderEnd)
 			{

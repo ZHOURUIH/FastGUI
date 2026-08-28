@@ -52,6 +52,9 @@ public sealed partial class FastUIDrawOrderSystem
 	// Layout切换到Compact时允许下一次Full Rebuild把历史Stable的大Index Buffer收缩到“当前真实Geometry总量”。
 	// 只在模式切换/首次Compact构建时执行一次，稳定帧只允许增长，避免结构刷新造成反复Resize。
 	private bool mCompactGPUCapacityResetPending = true;
+	// V205：Reordered Dense Index Patch使用Direct Column写入，覆盖Stable与Compact；Sparse与容量变化路径保持原实现。
+	// V206：没有IndexHiddenRange时直接读取BatchState的Member/RenderState列，避免每个DrawIndex重复调用Drawable查询。
+	private bool mDenseIndexDirectWriteEnabled = true;
 	public FastUIDrawOrderSystem(FastCanvas ownerCanvas, FastUIVertexStreamSystem vertexStreams, FastUIBatchSystem batchSystem)
 	{
 		mOwnerCanvas = ownerCanvas;
@@ -74,6 +77,8 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	public bool isReordered() { return mDrawOrderReordered; }
 	public bool getCompactIndexMode() { return mCompactIndexMode; }
+	public bool getDenseIndexDirectWriteEnabled() { return mDenseIndexDirectWriteEnabled; }
+	public void setDenseIndexDirectWriteEnabled(bool enabled) { mDenseIndexDirectWriteEnabled = enabled; }
 	public bool setCompactIndexMode(bool compact)
 	{
 		if (mCompactIndexMode == compact)
@@ -298,35 +303,48 @@ public sealed partial class FastUIDrawOrderSystem
 		var batchCapacities = mSubmitBatchCapacities.getValueColumn();
 		var batchActualCounts = mSubmitBatchActualCounts.getValueColumn();
 		var logicalPrefix = mDrawIndexStarts.getValueColumn();
-		Int_ECSList logicalIndices = mVertexStreams.getIndexECS();
-		var logicalIndexColumn = logicalIndices.getValueColumn();
+		var batchRunStarts = batchRuns != null && batchRuns.Count > 0 ? batchRuns.getRenderStartColumn() : default;
+		// V175：先只计算Batch Arena元数据和总容量，再一次性扩EasyECS Submit Index。
+		// 旧实现对碎片化UI的6001个Batch逐Batch EnsureCount，等价于把同一条增长逻辑调用6001次；
+		// ParentSOA只有4个Batch所以几乎看不到这项成本。这里不改变Batch/DrawOrder语义，只消除重复容量维护。
 		int submitIndexCount = 0;
 		for (int batchIndex = 0; batchIndex < batchCount; ++batchIndex)
 		{
-			int drawStart = Mathf.Clamp(getSubmitBatchDrawStart(batchRuns, batchIndex, batchCount), 0, drawCount);
-			int drawEnd = Mathf.Clamp(getSubmitBatchDrawEnd(batchRuns, batchIndex, batchCount, drawCount), drawStart, drawCount);
-			int logicalStart = logicalPrefix[drawStart];
-			int logicalEnd = logicalPrefix[drawEnd];
-			int actualCount = Mathf.Max(logicalEnd - logicalStart, 0);
+			int drawStart = batchRuns == null || batchRuns.Count == 0 ? 0 : batchRunStarts[batchIndex];
+			int drawEnd = batchRuns == null || batchRuns.Count == 0 ? drawCount : batchIndex + 1 < batchCount ? batchRunStarts[batchIndex + 1] : drawCount;
+			drawStart = Mathf.Clamp(drawStart, 0, drawCount);
+			drawEnd = Mathf.Clamp(drawEnd, drawStart, drawCount);
+			int actualCount = Mathf.Max(logicalPrefix[drawEnd] - logicalPrefix[drawStart], 0);
 			int capacity = calculateSubmitBatchCapacity(actualCount, batchCount);
 			batchRenderStarts[batchIndex] = drawStart;
 			batchArenaStarts[batchIndex] = submitIndexCount;
 			batchCapacities[batchIndex] = capacity;
 			batchActualCounts[batchIndex] = actualCount;
 			submitBoundaryBatchIndices[drawEnd] = batchIndex;
+			submitIndexCount += capacity;
+		}
+		// EasyECS一次扩到最终Count，后面的热循环只拿Direct Column连续写，不再在Batch循环内反复Add/Ensure。
+		mSubmitIndexECS.EnsureCount(submitIndexCount);
+		Int_ECSList logicalIndices = mVertexStreams.getIndexECS();
+		var logicalIndexColumn = logicalIndices.getValueColumn();
+		var submitIndices = mSubmitIndexECS.getValueColumn();
+		for (int batchIndex = 0; batchIndex < batchCount; ++batchIndex)
+		{
+			int drawStart = batchRenderStarts[batchIndex];
+			int drawEnd = batchIndex + 1 < batchCount ? batchRenderStarts[batchIndex + 1] : drawCount;
+			int logicalStart = logicalPrefix[drawStart];
+			int actualCount = batchActualCounts[batchIndex];
+			int arenaStart = batchArenaStarts[batchIndex];
 			for (int drawIndex = drawStart; drawIndex < drawEnd; ++drawIndex)
 			{
-				submitPrefix[drawIndex] = submitIndexCount + logicalPrefix[drawIndex] - logicalStart;
+				submitPrefix[drawIndex] = arenaStart + logicalPrefix[drawIndex] - logicalStart;
 			}
-			mSubmitIndexECS.EnsureCount(submitIndexCount + capacity);
-			var submitIndices = mSubmitIndexECS.getValueColumn();
 			for (int i = 0; i < actualCount; ++i)
 			{
-				submitIndices[submitIndexCount + i] = logicalIndexColumn[logicalStart + i];
+				submitIndices[arenaStart + i] = logicalIndexColumn[logicalStart + i];
 			}
-			// Reserve从不进入任何SubMesh，因此不初始化/不清零。内存可以保留旧值，CPU和上传都不为无效区域付费。
-			submitIndexCount += capacity;
-			submitPrefix[drawEnd] = submitIndexCount;
+			// Batch边界Prefix仍保存Arena Capacity末尾；SubMesh结束通过ActualCount读取，不会绘制Reserve。
+			submitPrefix[drawEnd] = arenaStart + batchCapacities[batchIndex];
 		}
 		if (batchCount == 0)
 		{
@@ -1007,15 +1025,18 @@ public sealed partial class FastUIDrawOrderSystem
 		long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		if (denseScan)
 		{
-			for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
+			if (!mDenseIndexDirectWriteEnabled || !writeDenseCompactIndexBlocksDirect(renderElements, drawCount))
 			{
-				if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
+				for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
 				{
-					continue;
+					if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
+					{
+						continue;
+					}
+					int renderIndex = getRenderIndexForDrawIndex(drawIndex);
+					FastUIRenderElement element = getElement(renderElements, renderIndex);
+					writeCompactLayoutIndexBlock(getLogicalIndexStartForDrawIndex(drawIndex), renderIndex, element, getCompactElementIndexCount(renderIndex, element));
 				}
-				int renderIndex = getRenderIndexForDrawIndex(drawIndex);
-				FastUIRenderElement element = getElement(renderElements, renderIndex);
-				writeCompactLayoutIndexBlock(getLogicalIndexStartForDrawIndex(drawIndex), renderIndex, element, getCompactElementIndexCount(renderIndex, element));
 			}
 		}
 		else
@@ -1480,6 +1501,224 @@ public sealed partial class FastUIDrawOrderSystem
 			return 0;
 		}
 		return mVertexStreams.getGeometryIndexCapacity(element.getVertexSlot());
+	}
+	private bool writeDenseStableIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
+	{
+		if (renderElements == null || renderElements.Count != drawCount || mDrawOrder.Count != drawCount || mDrawIndexStarts.Count != drawCount + 1)
+		{
+			return false;
+		}
+		FastUIGeometryRangeData_ECSList ranges = mVertexStreams.getGeometryRangeECS();
+		Int_ECSList indexECS = mVertexStreams.getIndexECS();
+		if (ranges == null || indexECS == null)
+		{
+			return false;
+		}
+		FastUIBatchElementData_ECSList batchStates = mBatchSystem.getElementBatchStates();
+		if (batchStates == null || batchStates.Count < renderElements.Count)
+		{
+			return false;
+		}
+		var generationColumn = mIndexPatchDrawGenerations.getValueColumn();
+		var drawOrder = mDrawOrder.getValueColumn();
+		var prefix = mDrawIndexStarts.getValueColumn();
+		var vertexStarts = ranges.getVertexStartColumn();
+		var vertexCounts = ranges.getVertexCountColumn();
+		var indices = indexECS.getValueColumn();
+		var memberColumn = batchStates.getMemberColumn();
+		var renderStateColumn = batchStates.getRenderStateColumn();
+		bool directDrawableState = !mBatchSystem.hasIndexHiddenRanges();
+		int drawableStateMask = mBatchSystem.getIndexDrawableStateMask();
+		int culledStateMask = mBatchSystem.getIndexCulledStateMask();
+		for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
+		{
+			if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
+			{
+				continue;
+			}
+			int indexStart = prefix[drawIndex];
+			int indexCapacity = prefix[drawIndex + 1] - indexStart;
+			if (indexCapacity <= 0)
+			{
+				continue;
+			}
+			int renderIndex = drawOrder[drawIndex];
+			if ((uint)renderIndex >= (uint)renderElements.Count)
+			{
+				return false;
+			}
+			FastUIRenderElement element = renderElements[renderIndex];
+			if (element == null)
+			{
+				return false;
+			}
+			int slot = element.getVertexSlot();
+			if ((uint)slot >= (uint)ranges.Count || indexStart < 0 || indexStart + indexCapacity > indexECS.Count)
+			{
+				return false;
+			}
+			int vertexStart = vertexStarts[slot];
+			int safeVertex = Mathf.Max(vertexStart, 0);
+			bool drawable;
+			if (directDrawableState)
+			{
+				int renderState = renderStateColumn[renderIndex];
+				drawable = memberColumn[renderIndex] != 0 &&
+					(renderState & drawableStateMask) == drawableStateMask &&
+					(renderState & culledStateMask) == 0;
+			}
+			else
+			{
+				drawable = mBatchSystem.isElementIndexDrawable(renderIndex);
+			}
+			if (!drawable)
+			{
+				for (int i = 0; i < indexCapacity; ++i)
+				{
+					indices[indexStart + i] = safeVertex;
+				}
+				continue;
+			}
+			if (vertexStart < 0)
+			{
+				return false;
+			}
+			int vertexCount = Mathf.Max(vertexCounts[slot], 0);
+			int quadCount = vertexCount / 4;
+			int indexCount = quadCount * 6;
+			if (indexCount > indexCapacity)
+			{
+				return false;
+			}
+			if (indexCount == 6)
+			{
+				indices[indexStart + 0] = vertexStart + 0;
+				indices[indexStart + 1] = vertexStart + 1;
+				indices[indexStart + 2] = vertexStart + 2;
+				indices[indexStart + 3] = vertexStart + 0;
+				indices[indexStart + 4] = vertexStart + 2;
+				indices[indexStart + 5] = vertexStart + 3;
+			}
+			else
+			{
+				for (int quadIndex = 0; quadIndex < indexCount / 6; ++quadIndex)
+				{
+					int quadVertexStart = vertexStart + quadIndex * 4;
+					int quadIndexStart = indexStart + quadIndex * 6;
+					indices[quadIndexStart + 0] = quadVertexStart + 0;
+					indices[quadIndexStart + 1] = quadVertexStart + 1;
+					indices[quadIndexStart + 2] = quadVertexStart + 2;
+					indices[quadIndexStart + 3] = quadVertexStart + 0;
+					indices[quadIndexStart + 4] = quadVertexStart + 2;
+					indices[quadIndexStart + 5] = quadVertexStart + 3;
+				}
+			}
+			for (int i = indexCount; i < indexCapacity; ++i)
+			{
+				indices[indexStart + i] = safeVertex;
+			}
+		}
+		return true;
+	}
+	private bool writeDenseCompactIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
+	{
+		if (renderElements == null || renderElements.Count != drawCount || mDrawOrder.Count != drawCount || mDrawIndexStarts.Count != drawCount + 1)
+		{
+			return false;
+		}
+		FastUIGeometryRangeData_ECSList ranges = mVertexStreams.getGeometryRangeECS();
+		Int_ECSList indexECS = mVertexStreams.getIndexECS();
+		if (ranges == null || indexECS == null)
+		{
+			return false;
+		}
+		FastUIBatchElementData_ECSList batchStates = mBatchSystem.getElementBatchStates();
+		if (batchStates == null || batchStates.Count < renderElements.Count)
+		{
+			return false;
+		}
+		var generationColumn = mIndexPatchDrawGenerations.getValueColumn();
+		var drawOrder = mDrawOrder.getValueColumn();
+		var prefix = mDrawIndexStarts.getValueColumn();
+		var vertexStarts = ranges.getVertexStartColumn();
+		var indices = indexECS.getValueColumn();
+		var memberColumn = batchStates.getMemberColumn();
+		var renderStateColumn = batchStates.getRenderStateColumn();
+		bool directDrawableState = !mBatchSystem.hasIndexHiddenRanges();
+		int drawableStateMask = mBatchSystem.getIndexDrawableStateMask();
+		int culledStateMask = mBatchSystem.getIndexCulledStateMask();
+		for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
+		{
+			if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
+			{
+				continue;
+			}
+			int indexStart = prefix[drawIndex];
+			int indexCount = prefix[drawIndex + 1] - indexStart;
+			if (indexCount <= 0)
+			{
+				continue;
+			}
+			int renderIndex = drawOrder[drawIndex];
+			if ((uint)renderIndex >= (uint)renderElements.Count)
+			{
+				return false;
+			}
+			FastUIRenderElement element = renderElements[renderIndex];
+			if (element == null)
+			{
+				return false;
+			}
+			bool drawable;
+			if (directDrawableState)
+			{
+				int renderState = renderStateColumn[renderIndex];
+				drawable = memberColumn[renderIndex] != 0 &&
+					(renderState & drawableStateMask) == drawableStateMask &&
+					(renderState & culledStateMask) == 0;
+			}
+			else
+			{
+				drawable = mBatchSystem.isElementIndexDrawable(renderIndex);
+			}
+			if (!drawable)
+			{
+				return false;
+			}
+			int slot = element.getVertexSlot();
+			if ((uint)slot >= (uint)ranges.Count)
+			{
+				return false;
+			}
+			int vertexStart = vertexStarts[slot];
+			if (vertexStart < 0 || indexStart < 0 || indexStart + indexCount > indexECS.Count || indexCount % 6 != 0)
+			{
+				return false;
+			}
+			if (indexCount == 6)
+			{
+				indices[indexStart + 0] = vertexStart + 0;
+				indices[indexStart + 1] = vertexStart + 1;
+				indices[indexStart + 2] = vertexStart + 2;
+				indices[indexStart + 3] = vertexStart + 0;
+				indices[indexStart + 4] = vertexStart + 2;
+				indices[indexStart + 5] = vertexStart + 3;
+				continue;
+			}
+			int quadCount = indexCount / 6;
+			for (int quadIndex = 0; quadIndex < quadCount; ++quadIndex)
+			{
+				int quadVertexStart = vertexStart + quadIndex * 4;
+				int quadIndexStart = indexStart + quadIndex * 6;
+				indices[quadIndexStart + 0] = quadVertexStart + 0;
+				indices[quadIndexStart + 1] = quadVertexStart + 1;
+				indices[quadIndexStart + 2] = quadVertexStart + 2;
+				indices[quadIndexStart + 3] = quadVertexStart + 0;
+				indices[quadIndexStart + 4] = quadVertexStart + 2;
+				indices[quadIndexStart + 5] = quadVertexStart + 3;
+			}
+		}
+		return true;
 	}
 	private void writeCompactLayoutIndexBlock(int indexStart, int renderIndex, FastUIRenderElement element, int indexCount)
 	{

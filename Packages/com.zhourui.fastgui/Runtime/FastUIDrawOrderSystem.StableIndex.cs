@@ -198,15 +198,18 @@ public sealed partial class FastUIDrawOrderSystem
 			long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			if (denseScan)
 			{
-				for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
+				if (!mDenseIndexDirectWriteEnabled || !writeDenseStableIndexBlocksDirect(renderElements, drawCount))
 				{
-					if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
+					for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
 					{
-						continue;
+						if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
+						{
+							continue;
+						}
+						int renderIndex = getRenderIndexForDrawIndex(drawIndex);
+						FastUIRenderElement element = getElement(renderElements, renderIndex);
+						writeIndexBlock(getIndexStartForDrawIndex(drawIndex), renderIndex, element, getElementIndexCapacity(element));
 					}
-					int renderIndex = getRenderIndexForDrawIndex(drawIndex);
-					FastUIRenderElement element = getElement(renderElements, renderIndex);
-					writeIndexBlock(getIndexStartForDrawIndex(drawIndex), renderIndex, element, getElementIndexCapacity(element));
 				}
 			}
 			else

@@ -11,7 +11,9 @@ public static class FastUIPrefabLoadBenchmark
 	public const string UGUI_PREFAB_RESOURCE_PATH = "FastGUIBenchmark/UGUI_Large";
 	public const int LARGE_PREFAB_ITEM_COUNT = 500;
 	public const int COLD_LOAD_SAMPLE_COUNT = 3;
+	public const int FAST_REGRESSION_COLD_LOAD_SAMPLE_COUNT = 2;
 	public const int INSTANTIATE_SAMPLE_COUNT = 5;
+	public const int FAST_REGRESSION_INSTANTIATE_SAMPLE_COUNT = 3;
 	private struct InstanceSample
 	{
 		public double mInstantiateMS;
@@ -28,11 +30,13 @@ public static class FastUIPrefabLoadBenchmark
 		public double mFastHierarchyReserveMS;
 		public bool mValid;
 	}
-	public static IEnumerator run(Action<string> log)
+	public static IEnumerator run(Action<string> log, bool fastRegression = false)
 	{
 		log ??= _ => { };
+		int coldLoadSampleCount = fastRegression ? FAST_REGRESSION_COLD_LOAD_SAMPLE_COUNT : COLD_LOAD_SAMPLE_COUNT;
+		int instantiateSampleCount = fastRegression ? FAST_REGRESSION_INSTANTIATE_SAMPLE_COUNT : INSTANTIATE_SAMPLE_COUNT;
 		log("[Prefab Benchmark] Begin | LargePrefabItems=" + LARGE_PREFAB_ITEM_COUNT +
-			" | ColdLoadSamples=" + COLD_LOAD_SAMPLE_COUNT + " | InstantiateSamples=" + INSTANTIATE_SAMPLE_COUNT);
+			" | ColdLoadSamples=" + coldLoadSampleCount + "/" + COLD_LOAD_SAMPLE_COUNT + " | InstantiateSamples=" + instantiateSampleCount + "/" + INSTANTIATE_SAMPLE_COUNT + " | Profile=" + (fastRegression ? "FastRegressionReducedIntensity" : "FullRegression"));
 		GameObject fastProbe = Resources.Load<GameObject>(FAST_PREFAB_RESOURCE_PATH);
 		GameObject uguiProbe = Resources.Load<GameObject>(UGUI_PREFAB_RESOURCE_PATH);
 		if (fastProbe == null || uguiProbe == null)
@@ -55,9 +59,9 @@ public static class FastUIPrefabLoadBenchmark
 		fastProbe = null;
 		uguiProbe = null;
 		yield return unloadUnused();
-		double[] fastColdLoad = new double[COLD_LOAD_SAMPLE_COUNT];
-		double[] uguiColdLoad = new double[COLD_LOAD_SAMPLE_COUNT];
-		for (int sample = 0; sample < COLD_LOAD_SAMPLE_COUNT; ++sample)
+		double[] fastColdLoad = new double[coldLoadSampleCount];
+		double[] uguiColdLoad = new double[coldLoadSampleCount];
+		for (int sample = 0; sample < coldLoadSampleCount; ++sample)
 		{
 			if ((sample & 1) == 0)
 			{
@@ -81,18 +85,18 @@ public static class FastUIPrefabLoadBenchmark
 			log("[Prefab Benchmark] ReloadFailed=True");
 			yield break;
 		}
-		double[] fastInstantiate = new double[INSTANTIATE_SAMPLE_COUNT];
-		double[] uguiInstantiate = new double[INSTANTIATE_SAMPLE_COUNT];
-		double[] fastFlush = new double[INSTANTIATE_SAMPLE_COUNT];
-		double[] uguiFlush = new double[INSTANTIATE_SAMPLE_COUNT];
-		double[] fastTotal = new double[INSTANTIATE_SAMPLE_COUNT];
-		double[] uguiTotal = new double[INSTANTIATE_SAMPLE_COUNT];
-		double[] fastReserve = new double[INSTANTIATE_SAMPLE_COUNT];
+		double[] fastInstantiate = new double[instantiateSampleCount];
+		double[] uguiInstantiate = new double[instantiateSampleCount];
+		double[] fastFlush = new double[instantiateSampleCount];
+		double[] uguiFlush = new double[instantiateSampleCount];
+		double[] fastTotal = new double[instantiateSampleCount];
+		double[] uguiTotal = new double[instantiateSampleCount];
+		double[] fastReserve = new double[instantiateSampleCount];
 		bool fastValid = true;
 		bool uguiValid = true;
 		InstanceSample fastLast = default;
 		InstanceSample uguiLast = default;
-		for (int sample = 0; sample < INSTANTIATE_SAMPLE_COUNT; ++sample)
+		for (int sample = 0; sample < instantiateSampleCount; ++sample)
 		{
 			if ((sample & 1) == 0)
 			{

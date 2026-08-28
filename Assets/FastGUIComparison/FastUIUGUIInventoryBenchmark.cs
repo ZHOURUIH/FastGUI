@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Text;
 using TMPro;
 using Unity.Profiling;
@@ -18,6 +17,7 @@ using Debug = UnityEngine.Debug;
 // 正式构建自动启用Frame Timing Stats，并对CPU/GPU Frame Time执行Prime + A/B稳定性验证。
 // EndToEnd V1：同时用Stopwatch记录相邻EndOfFrame之间的真实Wall Frame Time，不把Scoped CPU与GPU时间人工相加。
 // Render Diagnosis：所有正式采样结束后一次性读取FastGUI/UGUI现有Mesh与Batch结构，不进入任何Benchmark采样区间。
+// V256：ReadmeFull用于最终公开对比，保留全部公开Case与F/U/U/F，但使用发布级中等采样；FullRegression保留历史全强度研发诊断。
 [DefaultExecutionOrder(32500)]
 public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 {
@@ -31,10 +31,27 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected const int V125_STRESS_REFRESH_COUNT = 2200;
 	protected const int V125_SCATTER_REFRESH_COUNT = 1400;
 	protected const int V125_SCATTER_STRIDE = 29;
-	protected const string V125_BENCHMARK_LOG_FILE = "FastGUI_Benchmark.txt";
 	protected const int V125_STRESS_MUTATION_PASSES = 2;
+	protected const int FAST_REGRESSION_MIN_RENDER_SAMPLE_FRAMES = 2;
+	protected const double FAST_REGRESSION_RENDER_WARMUP_BUDGET_MS = 80.0;
+	protected const double FAST_REGRESSION_RENDER_PRIME_BUDGET_MS = 80.0;
+	protected const double FAST_REGRESSION_RENDER_SAMPLE_BUDGET_MS = 250.0;
+	protected const double MAX_PLAUSIBLE_GPU_FRAME_MS = 5000.0;
+	protected const double MAX_PLAUSIBLE_CPU_FRAME_MS = 5000.0;
+	protected const float RUNTIME_SIMPLE_QUAD_POSITION_TOLERANCE = 0.001f;
+	protected const float RUNTIME_SIMPLE_QUAD_UV_TOLERANCE = 0.000001f;
+	protected const double MAX_CPU_TO_WALL_RATIO = 1.75;
+	protected const double CPU_TO_WALL_ABSOLUTE_TOLERANCE_MS = 50.0;
 	protected const float BENCHMARK_COMPARISON_MARGIN_X = 16.0f;
 	protected const float BENCHMARK_COMPARISON_MARGIN_Y = 16.0f;
+	public enum BenchmarkExecutionProfile
+	{
+		FastRegression = 0,
+		FullRegression = 1,
+		ReadmeFull = 2,
+	}
+	public BenchmarkExecutionProfile mBenchmarkProfile = BenchmarkExecutionProfile.ReadmeFull;
+	public bool mForceReadmeFullProfile = true;
 	public bool mRunLargePrefabLoadBenchmark = true;
 	public enum InventoryCase
 	{
@@ -115,6 +132,112 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public FastCanvas mCanvas;
 		public FastSOARenderGroup mGroup;
 	}
+	protected struct RuntimeSlicedDirectSample
+	{
+		public double mFlushMS;
+		public FastUIFrameStats mStats;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public int mMarkedCount;
+		public bool mVertexHashValid;
+	}
+	protected class RuntimeSimpleQuadToleranceSnapshot
+	{
+		public int[] mSlotCounts;
+		public Vector3[] mPositions;
+		public Vector2[] mUVs;
+		public Color32[] mColors;
+		public Vector4[] mTMPUV0;
+		public Vector2[] mTMPUV2;
+		public int mLogicalVertexCount;
+		public bool mTMPLayout;
+		public ulong mIndexHash;
+		public int mIndexCount;
+		public bool mIndexHashValid;
+	}
+	protected struct RuntimeSimpleQuadToleranceResult
+	{
+		public bool mCompared;
+		public bool mStructureExact;
+		public bool mPositionWithinTolerance;
+		public bool mUVWithinTolerance;
+		public bool mColorExact;
+		public bool mIndexExact;
+		public bool mValid;
+		public int mDifferentPositionVertexCount;
+		public int mDifferentUVVertexCount;
+		public int mDifferentColorVertexCount;
+		public float mMaxPositionDelta;
+		public float mAveragePositionDelta;
+		public float mMaxUVDelta;
+		public int mWorstSlot;
+		public int mWorstVertex;
+		public Vector3 mWorstLegacyPosition;
+		public Vector3 mWorstCandidatePosition;
+	}
+	protected struct RuntimeSimpleQuadRectBasisSample
+	{
+		public double mFlushMS;
+		public FastUIFrameStats mStats;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public bool mVertexHashValid;
+		public RuntimeSimpleQuadToleranceResult mTolerance;
+	}
+	protected struct DenseIndexDirectSample
+	{
+		public double mFlushMS;
+		public FastUIFrameStats mStats;
+		public ulong mIndexHash;
+		public int mIndexCount;
+		public bool mIndexHashValid;
+	}
+	protected struct SimpleLayoutMetricsCacheSample
+	{
+		public double mMutationMS;
+		public FastUIFrameStats mStats;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public bool mVertexHashValid;
+		public int mMetricsHit;
+		public int mMetricsMiss;
+		public int mSDFHit;
+		public int mSDFMiss;
+	}
+	protected struct SimpleLayoutPrimaryAtlasMaskSample
+	{
+		public double mMutationMS;
+		public FastUIFrameStats mStats;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public bool mVertexHashValid;
+	}
+	protected struct SimpleLayoutDeferredGlyphClearSample
+	{
+		public double mMutationMS;
+		public FastUIFrameStats mStats;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public bool mVertexHashValid;
+	}
+	protected struct PositionTranslationMatrixCarrySample
+	{
+		public double mMutationMS;
+		public FastUIFrameStats mStats;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public bool mVertexHashValid;
+		public long mCarryHitCount;
+	}
+	protected struct RepeatedTextPrimaryAtlasMaskSample
+	{
+		public double mMutationMS;
+		public double mCanvasMS;
+		public ulong mVertexHash;
+		public int mLogicalVertexCount;
+		public bool mVertexHashValid;
+		public int mRepeatedDeferredHitCount;
+	}
 	protected struct SegmentResult
 	{
 		public int mFrames;
@@ -125,6 +248,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double mFastSimpleQuadGeometryFastPathElements;
 		public double mFastSimpleTextECSFastPathElements;
 		public double mFastSimpleTextECSFastPathGlyphs;
+		public double mFastSimpleNumberUVOnlyElements;
+		public double mFastSimpleNumberUVOnlyGlyphs;
 		public double mFastSimpleTextBatchQueued;
 		public double mFastSimpleTextBatchRejected;
 		public double mFastSimpleTextBatchWorks;
@@ -144,6 +269,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double mFastTransformPositionBatchMerged;
 		public double mFastTransformPositionBatchRanges;
 		public double mFastTransformPositionBatchElements;
+		public double mFastTransformPositionBatchContiguousFast;
+		public double mFastTransformPositionBatchLegacyScan;
+		public double mFastTransformPositionBatchSlotMapFast;
 		public double mFastTransformPositionBatchMS;
 		public double mFastClipRoots;
 		public double mFastStencilReaders;
@@ -194,6 +322,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double mFastBatchFusedDirectMS;
 		public double mFastVisibilityBuildMS;
 		public double mFastClipStructureMS;
+		public double mFastClipCullMS;
+		public double mFastClipCullFullScanElements;
+		public double mFastClipCullIncrementalElements;
+		public double mFastClipCullCachedBoundsElements;
+		public double mFastClipTranslationElements;
+		public double mFastClipTranslationRanges;
+		public double mFastClipSubmitCullToggles;
+		public double mFastClipSubmitCullDeferredFrames;
 		public double mFastHierarchyResumeMS;
 		public double mFastPositionFastPathMS;
 		public double mFastMatrixFastPathMS;
@@ -207,6 +343,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double getFastSimpleQuadGeometryFastPathAverage() { return mFrames > 0 ? mFastSimpleQuadGeometryFastPathElements / mFrames : 0.0; }
 		public double getFastSimpleTextECSFastPathAverage() { return mFrames > 0 ? mFastSimpleTextECSFastPathElements / mFrames : 0.0; }
 		public double getFastSimpleTextECSGlyphAverage() { return mFrames > 0 ? mFastSimpleTextECSFastPathGlyphs / mFrames : 0.0; }
+		public double getFastSimpleNumberUVOnlyElementAverage() { return mFrames > 0 ? mFastSimpleNumberUVOnlyElements / mFrames : 0.0; }
+		public double getFastSimpleNumberUVOnlyGlyphAverage() { return mFrames > 0 ? mFastSimpleNumberUVOnlyGlyphs / mFrames : 0.0; }
 		public double getFastSimpleTextBatchQueuedAverage() { return mFrames > 0 ? mFastSimpleTextBatchQueued / mFrames : 0.0; }
 		public double getFastSimpleTextBatchRejectedAverage() { return mFrames > 0 ? mFastSimpleTextBatchRejected / mFrames : 0.0; }
 		public double getFastSimpleTextBatchWorkAverage() { return mFrames > 0 ? mFastSimpleTextBatchWorks / mFrames : 0.0; }
@@ -226,6 +364,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double getFastTransformPositionBatchMergedAverage() { return mFrames > 0 ? mFastTransformPositionBatchMerged / mFrames : 0.0; }
 		public double getFastTransformPositionBatchRangeAverage() { return mFrames > 0 ? mFastTransformPositionBatchRanges / mFrames : 0.0; }
 		public double getFastTransformPositionBatchElementAverage() { return mFrames > 0 ? mFastTransformPositionBatchElements / mFrames : 0.0; }
+		public double getFastTransformPositionBatchContiguousFastAverage() { return mFrames > 0 ? mFastTransformPositionBatchContiguousFast / mFrames : 0.0; }
+		public double getFastTransformPositionBatchLegacyScanAverage() { return mFrames > 0 ? mFastTransformPositionBatchLegacyScan / mFrames : 0.0; }
+		public double getFastTransformPositionBatchSlotMapFastAverage() { return mFrames > 0 ? mFastTransformPositionBatchSlotMapFast / mFrames : 0.0; }
 		public double getFastTransformPositionBatchMSAverage() { return mFrames > 0 ? mFastTransformPositionBatchMS / mFrames : 0.0; }
 		public double getFastClipRootAverage() { return mFrames > 0 ? mFastClipRoots / mFrames : 0.0; }
 		public double getFastStencilReaderAverage() { return mFrames > 0 ? mFastStencilReaders / mFrames : 0.0; }
@@ -276,6 +417,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double getFastBatchFusedDirectAverage() { return mFrames > 0 ? mFastBatchFusedDirectMS / mFrames : 0.0; }
 		public double getFastVisibilityBuildAverage() { return mFrames > 0 ? mFastVisibilityBuildMS / mFrames : 0.0; }
 		public double getFastClipStructureAverage() { return mFrames > 0 ? mFastClipStructureMS / mFrames : 0.0; }
+		public double getFastClipCullAverage() { return mFrames > 0 ? mFastClipCullMS / mFrames : 0.0; }
+		public double getFastClipCullFullScanAverage() { return mFrames > 0 ? mFastClipCullFullScanElements / mFrames : 0.0; }
+		public double getFastClipCullIncrementalAverage() { return mFrames > 0 ? mFastClipCullIncrementalElements / mFrames : 0.0; }
+		public double getFastClipCullCachedBoundsAverage() { return mFrames > 0 ? mFastClipCullCachedBoundsElements / mFrames : 0.0; }
+		public double getFastClipTranslationElementAverage() { return mFrames > 0 ? mFastClipTranslationElements / mFrames : 0.0; }
+		public double getFastClipTranslationRangeAverage() { return mFrames > 0 ? mFastClipTranslationRanges / mFrames : 0.0; }
+		public double getFastClipSubmitCullToggleAverage() { return mFrames > 0 ? mFastClipSubmitCullToggles / mFrames : 0.0; }
+		public double getFastClipSubmitCullDeferredAverage() { return mFrames > 0 ? mFastClipSubmitCullDeferredFrames / mFrames : 0.0; }
 		public double getFastHierarchyResumeAverage() { return mFrames > 0 ? mFastHierarchyResumeMS / mFrames : 0.0; }
 		public double getFastPositionFastPathAverage() { return mFrames > 0 ? mFastPositionFastPathMS / mFrames : 0.0; }
 		public double getFastMatrixFastPathAverage() { return mFrames > 0 ? mFastMatrixFastPathMS / mFrames : 0.0; }
@@ -352,8 +501,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double mCPUMainThreadFrameMS;
 		public double mCPURenderThreadFrameMS;
 		public int mCPUFrameTimingFrames;
+		public int mCPUInvalidTimingFrames;
 		public double mGPUFrameMS;
 		public int mGPUTimingFrames;
+		public int mGPUInvalidTimingFrames;
 		public double mWallFrameMS;
 		public int mWallFrameSamples;
 		public double mWallFrameMedianMS;
@@ -401,6 +552,30 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		public double getWallFrameMedian() { return mWallFrameSamples > 0 ? mWallFrameMedianMS : -1.0; }
 		public double getWallFrameP95() { return mWallFrameSamples > 0 ? mWallFrameP95MS : -1.0; }
 	}
+	protected struct ClipHolePolicySample
+	{
+		public RenderSampleResult mRender;
+		public int mSubmitDrawRuns;
+		public int mExtraDrawRuns;
+		public int mSavedIndices;
+	}
+	protected struct MaterialCompactPolicySample
+	{
+		public RenderSampleResult mRender;
+		public int mSubmitDrawRuns;
+		public int mLogicalBatchCount;
+		public int mCurrentIndexCount;
+		public int mLiveGeometryIndexCount;
+		public int mExtraDrawRuns;
+		public int mSavedIndices;
+	}
+	protected class RenderGPUCalibrationRecord
+	{
+		public string mCaseName;
+		public double mFastGPU;
+		public double mUGUIGPU;
+		public bool mComplete;
+	}
 	protected struct ComparisonResult
 	{
 		public double mFastScopedMS;
@@ -443,12 +618,17 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		InventoryCase.RectMaskPaddingRefresh,
 		InventoryCase.RectMaskMoveResize,
 	};
-	protected static readonly BenchmarkTarget[] SANDWICH_ORDER =
+	protected static readonly BenchmarkTarget[] FULL_SANDWICH_ORDER =
 	{
 		BenchmarkTarget.FastUI,
 		BenchmarkTarget.UGUI,
 		BenchmarkTarget.UGUI,
 		BenchmarkTarget.FastUI,
+	};
+	protected static readonly BenchmarkTarget[] FAST_SANDWICH_ORDER =
+	{
+		BenchmarkTarget.FastUI,
+		BenchmarkTarget.UGUI,
 	};
 		protected static readonly double TICK_TO_MS = 1000.0 / Stopwatch.Frequency;
 	public Texture mTextureA;
@@ -486,12 +666,18 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	public float mValidationTimeout = 10.0f;
 	public int mFastRenderDrawCallAbortThreshold = 512;
 	public bool mRunCompactIndexCalibration = true;
-		public bool mRunRenderDiagnosis = true;
+	public bool mRunRenderDiagnosis = true;
+	public bool mRunInternalOptimizationDiagnostics = true;
 	public int mRenderWarmupFrames = 30;
 	public int mRenderSampleFrames = 120;
 	public int mGPUPrimeFrames = 8;
 	public bool mRunGPUWarmStateRepeatValidation = true;
-	// 历史V128/V130/V133-V137一次性诊断已移除；正式Benchmark、当前GPU复测与Compact回归继续保留。
+	public int mGPUMeasurementBaselineWarmupFrames = 10;
+	public int mGPUMeasurementBaselineSampleFrames = 60;
+	public int mGPUMeasurementBaselinePrimeFrames = 4;
+	public float mGPUMeasurementFloorToleranceMS = 0.5f;
+	public float mGPUMeasurementFloorTolerancePercent = 3.0f;
+	// 一次性诊断代码不进入长期Benchmark；正式CPU/Render/Compact回归与通用GPU测量校准长期保留。
 	public string mCppCompilerConfigurationTag = "Master";
 	protected float mComparisonDisplayScale = 1.0f;
 	protected float mComparisonWindowOffsetX;
@@ -580,6 +766,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected bool mRenderRecordersStarted;
 	protected readonly FrameTiming[] mFrameTimings = new FrameTiming[1];
 	protected bool mFrameTimingEnabled;
+	protected bool mGPUFrameTimingAvailable;
+	protected RenderSampleResult mGPUMeasurementBaselineStart;
+	protected RenderSampleResult mGPUMeasurementBaselineEnd;
+	protected ClipHolePolicySample mV244LastClipHolePolicySample;
+	protected MaterialCompactPolicySample mV249LastMaterialCompactPolicySample;
+	protected bool mGPUMeasurementBaselineStartValid;
+	protected bool mGPUMeasurementBaselineEndValid;
+	protected readonly List<RenderGPUCalibrationRecord> mRenderGPUCalibrationRecords = new(64);
 	protected bool mAllBenchmarkComplete;
 	protected GameObject mBenchmarkCompleteRoot;
 	protected Material mBenchmarkMaterialA;
@@ -588,6 +782,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected readonly StringBuilder mBenchmarkAnalysisLog = new(65536);
 	protected string mBenchmarkAnalysisLogPath;
 	protected bool mBenchmarkAnalysisLogFlushed;
+	protected StackTraceLogType mPreviousBenchmarkLogStackTraceType;
+	protected bool mBenchmarkLogStackTraceOverridden;
 	protected bool mInitializationComplete;
 	protected bool mBenchmarkAborted;
 	protected float mValidationWaitStartTime;
@@ -598,6 +794,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected double mUGUICreateScaffoldMS;
 	protected double mUGUICreateItemsMS;
 	protected double mUGUICreateDetailMS;
+	protected float mBenchmarkSuiteStartTime;
 	protected int mLastInitializationProgress;
 	public bool mShowBenchmarkCompleteScreen = true;
 	public float mBenchmarkCompleteFontSize = 72.0f;
@@ -606,17 +803,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		int safeTotal = Mathf.Max(total, 1);
 		mLastInitializationProgress = completed;
 		float elapsed = Time.realtimeSinceStartup - mInitializationStartTime;
-		string line = "[INIT] Stage=" + stage + " | " + completed + "/" + safeTotal + " | " +
-			(completed * 100.0f / safeTotal).ToString("F1") + "% | Elapsed=" + elapsed.ToString("F2") + "s";
-		appendBenchmarkAnalysisLine(line);
-		try
-		{
-			File.WriteAllText(mBenchmarkAnalysisLogPath, mBenchmarkAnalysisLog.ToString(), new UTF8Encoding(false));
-		}
-		catch
-		{
-		}
+		benchmarkLog("[INIT] Stage=" + stage + " | " + completed + "/" + safeTotal + " | " +
+			(completed * 100.0f / safeTotal).ToString("F1") + "% | Elapsed=" + elapsed.ToString("F2") + "s");
 	}
+
 	protected void applyV125HeavyRuntimeProfile()
 	{
 		mItemCount = V125_ITEM_COUNT;
@@ -626,190 +816,299 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mScatterRefreshCount = V125_SCATTER_REFRESH_COUNT;
 		mScatterStride = V125_SCATTER_STRIDE;
 	}
+	protected BenchmarkTarget[] getActiveSandwichOrder()
+	{
+		return mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression ? FAST_SANDWICH_ORDER : FULL_SANDWICH_ORDER;
+	}
+	protected bool isFullIntensityProfile() { return mBenchmarkProfile == BenchmarkExecutionProfile.FullRegression; }
+	protected bool isReadmeFullProfile() { return mBenchmarkProfile == BenchmarkExecutionProfile.ReadmeFull; }
+	protected bool isReducedIntensityProfile() { return mBenchmarkProfile != BenchmarkExecutionProfile.FullRegression; }
+	protected bool shouldRunInternalOptimizationDiagnostics() { return mBenchmarkProfile == BenchmarkExecutionProfile.FullRegression && mRunInternalOptimizationDiagnostics; }
+	protected void applyBenchmarkExecutionProfile()
+	{
+		if (mBenchmarkProfile == BenchmarkExecutionProfile.FullRegression)
+		{
+			mStartDelay = 1.0f;
+			mWarmupTime = 0.25f;
+			mSampleTime = 0.75f;
+			mRenderWarmupFrames = 30;
+			mRenderSampleFrames = 120;
+			mGPUPrimeFrames = 8;
+			mGPUMeasurementBaselineWarmupFrames = 10;
+			mGPUMeasurementBaselineSampleFrames = 60;
+			mGPUMeasurementBaselinePrimeFrames = 4;
+			return;
+		}
+		if (isReadmeFullProfile())
+		{
+			// README公开数据：完整Case覆盖 + F/U/U/F顺序，但不使用历史研发全强度重复采样。
+			mStartDelay = 0.10f;
+			mWarmupTime = 0.05f;
+			mSampleTime = 0.20f;
+			mRenderWarmupFrames = 3;
+			mRenderSampleFrames = 20;
+			mGPUPrimeFrames = 2;
+			mGPUMeasurementBaselineWarmupFrames = 2;
+			mGPUMeasurementBaselineSampleFrames = 16;
+			mGPUMeasurementBaselinePrimeFrames = 2;
+			mRunCompactIndexCalibration = false;
+			mRunGPUWarmStateRepeatValidation = false;
+			mRunInternalOptimizationDiagnostics = false;
+			return;
+		}
+		// FastRegression保持正式Case与2400/1400~2200输入规模，只降低采样强度。
+		mStartDelay = 0.05f;
+		mWarmupTime = 0.02f;
+		mSampleTime = 0.10f;
+		mRenderWarmupFrames = 1;
+		mRenderSampleFrames = 6;
+		mGPUPrimeFrames = 1;
+		mGPUMeasurementBaselineWarmupFrames = 1;
+		mGPUMeasurementBaselineSampleFrames = 6;
+		mGPUMeasurementBaselinePrimeFrames = 1;
+	}
+	protected int getGPUWarmRepeatWarmupFrames() { return isFullIntensityProfile() ? 2 : 1; }
+	protected int getGPUWarmRepeatSampleFrames() { return isFullIntensityProfile() ? 30 : 8; }
+	protected int getGPUWarmRepeatPrimeFrames() { return isFullIntensityProfile() ? 4 : 1; }
+	protected int getFastDiagnosticSampleCount() { return isFullIntensityProfile() ? 3 : 2; }
+	protected bool reachedFastRegressionFrameBudget(long startTick, int completedFrames, double budgetMS, int minimumFrames)
+	{
+		return mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression && completedFrames >= minimumFrames &&
+			(System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS >= budgetMS;
+	}
+	protected bool isPlausibleCPUFrameTime(double cpuMS, double wallMS)
+	{
+		if (double.IsNaN(cpuMS) || double.IsInfinity(cpuMS) || cpuMS <= 0.0 || cpuMS > MAX_PLAUSIBLE_CPU_FRAME_MS)
+		{
+			return false;
+		}
+		if (wallMS <= 0.0)
+		{
+			return true;
+		}
+		double maxByWall = Math.Max(wallMS * MAX_CPU_TO_WALL_RATIO, wallMS + CPU_TO_WALL_ABSOLUTE_TOLERANCE_MS);
+		return cpuMS <= maxByWall;
+	}
+	protected bool isPlausibleGPUFrameTime(double gpuMS, double cpuMS)
+	{
+		if (double.IsNaN(gpuMS) || double.IsInfinity(gpuMS) || gpuMS <= 0.0)
+		{
+			return false;
+		}
+		double maxMS = Math.Max(MAX_PLAUSIBLE_GPU_FRAME_MS, cpuMS > 0.0 ? cpuMS * 8.0 : 0.0);
+		return gpuMS <= maxMS;
+	}
+	protected string formatV197TextRangeBatchPhase(FastUIFrameStats stats)
+	{
+		return "Scan" + stats.mInitialSimpleTextRangeBatchCandidateScanCPUTimeMS.ToString("F4") +
+			"/Validate" + stats.mInitialSimpleTextRangeBatchValidateCPUTimeMS.ToString("F4") +
+			"/Arena" + stats.mInitialSimpleTextRangeBatchArenaCPUTimeMS.ToString("F4") +
+			"/VertexEnsure" + stats.mInitialSimpleTextRangeBatchVertexEnsureCPUTimeMS.ToString("F4") +
+			"/StateEnsure" + stats.mInitialSimpleTextRangeBatchStateEnsureCPUTimeMS.ToString("F4") +
+			"/Assign" + stats.mInitialSimpleTextRangeBatchAssignCPUTimeMS.ToString("F4");
+	}
+	protected double getV197DirtyBuildResidual(FastUIFrameStats stats)
+	{
+		double known = stats.mInitialSimpleQuadPartitionCPUTimeMS + stats.mRuntimeSimpleQuadPartitionCPUTimeMS + stats.mInitialSimpleTextRangeBatchCPUTimeMS + stats.mSimpleTextBatchPrepareCPUTimeMS + stats.mSimpleTextBatchApplyCPUTimeMS + stats.mDirtyGeometryCPUTimeMS +
+			stats.mDirtyColorOnlyCPUTimeMS + stats.mDirtyUVOnlyCPUTimeMS + stats.mDirtyPositionDeltaCPUTimeMS + stats.mLeafPositionDeltaQueueApplyCPUTimeMS + stats.mDirtyRangeFinalizeCPUTimeMS;
+		return Math.Max(0.0, stats.mBuildVertexCPUTimeMS - known);
+	}
+	protected void logV197OneFrameDirtyBreakdown(FastUIFrameStats stats)
+	{
+		double residual = getV197DirtyBuildResidual(stats);
+		double processOverhead = Math.Max(0.0, stats.mDirtyProcessStageCPUTimeMS - stats.mBuildVertexCPUTimeMS);
+		benchmarkLog("[V254 Dirty Stage Breakdown] Context=OneFrame" +
+			" | Process=" + stats.mDirtyProcessStageCPUTimeMS.ToString("F4") + "ms | Build=" + stats.mBuildVertexCPUTimeMS.ToString("F4") + "ms" +
+			" | Elements=Initial" + stats.mInitialDirtyElementCount + "/Runtime" + stats.mRuntimeDirtyElementCount +
+			" | TextBatch=" + (stats.mSimpleTextBatchPrepareCPUTimeMS + stats.mSimpleTextBatchApplyCPUTimeMS).ToString("F4") + "ms(P=" + stats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") + "/A=" + stats.mSimpleTextBatchApplyCPUTimeMS.ToString("F4") + "/Init=" + stats.mInitialDirtyTextBatchElementCount + "/Run=" + stats.mRuntimeDirtyTextBatchElementCount + ")" +
+			" | Geometry=" + stats.mDirtyGeometryCPUTimeMS.ToString("F4") + "ms(Quad=" + stats.mDirtySimpleQuadGeometryCPUTimeMS.ToString("F4") + "#" + stats.mSimpleQuadGeometryFastPathElementCount + "/QuadBatch=" + stats.mInitialSimpleQuadBatchCPUTimeMS.ToString("F4") + "#" + stats.mInitialSimpleQuadBatchElementCount + "/TextDirect=" + stats.mDirtySimpleTextDirectGeometryCPUTimeMS.ToString("F4") + "#" + stats.mSimpleTextDirectGeometryElementCount + "/Generic=" + stats.mDirtyGenericGeometryCPUTimeMS.ToString("F4") + "#" + stats.mGenericGeometryElementCount + ")" +
+			" | Incremental=Color" + stats.mDirtyColorOnlyCPUTimeMS.ToString("F4") + "/UV" + stats.mDirtyUVOnlyCPUTimeMS.ToString("F4") + "/Delta" + stats.mDirtyPositionDeltaCPUTimeMS.ToString("F4") +
+			" | Partition=" + stats.mInitialSimpleQuadPartitionCPUTimeMS.ToString("F4") + "ms/Scan" + stats.mInitialSimpleQuadPartitionScanCount + "/Remain" + stats.mInitialSimpleQuadRemainingDirtyCount +
+			" | RuntimeQuadBatch=F" + stats.mRuntimeSimpleQuadBatchFrameCount + "/Candidate" + stats.mRuntimeSimpleQuadBatchCandidateCount + "/Built" + stats.mRuntimeSimpleQuadBatchElementCount + "/V" + stats.mRuntimeSimpleQuadBatchVertexCount + "/Fallback" + stats.mRuntimeSimpleQuadBatchFallbackCount + "/CPU" + stats.mRuntimeSimpleQuadBatchCPUTimeMS.ToString("F4") + "ms/Partition" + stats.mRuntimeSimpleQuadPartitionCPUTimeMS.ToString("F4") + "ms/Scan" + stats.mRuntimeSimpleQuadPartitionScanCount + "/Remain" + stats.mRuntimeSimpleQuadRemainingDirtyCount +
+			"/Hot=Element" + stats.mRuntimeSimpleQuadElementResolveCPUTimeMS.ToString("F4") + "/Transform" + stats.mRuntimeSimpleQuadTransformSyncCPUTimeMS.ToString("F4") + "/Geometry" + stats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS.ToString("F4") + "/Write" + stats.mRuntimeSimpleQuadPositionWriteCPUTimeMS.ToString("F4") + "/Range" + stats.mRuntimeSimpleQuadDirtyRangeCPUTimeMS.ToString("F4") + "/Finalize" + stats.mRuntimeSimpleQuadStateFinalizeCPUTimeMS.ToString("F4") + "/Residual" + Math.Max(0.0, stats.mRuntimeSimpleQuadBatchCPUTimeMS - stats.mRuntimeSimpleQuadElementResolveCPUTimeMS - stats.mRuntimeSimpleQuadTransformSyncCPUTimeMS - stats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS - stats.mRuntimeSimpleQuadPositionWriteCPUTimeMS - stats.mRuntimeSimpleQuadDirtyRangeCPUTimeMS - stats.mRuntimeSimpleQuadStateFinalizeCPUTimeMS).ToString("F4") +
+			"/Mode=Identity" + stats.mRuntimeSimpleQuadGeometryDirectIdentityCPUTimeMS.ToString("F4") + "#" + stats.mRuntimeSimpleQuadGeometryDirectIdentityCount + "/Affine" + stats.mRuntimeSimpleQuadGeometryDirectAffineCPUTimeMS.ToString("F4") + "#" + stats.mRuntimeSimpleQuadGeometryDirectAffineCount + "/Matrix" + stats.mRuntimeSimpleQuadGeometryMatrixCPUTimeMS.ToString("F4") + "#" + stats.mRuntimeSimpleQuadGeometryMatrixCount +
+			" | TextRange=" + stats.mInitialSimpleTextRangeBatchCPUTimeMS.ToString("F4") + "ms/" + formatV197TextRangeBatchPhase(stats) +
+			" | RangeFinalize=" + stats.mDirtyRangeFinalizeCPUTimeMS.ToString("F4") + " | QueueApply=" + stats.mLeafPositionDeltaQueueApplyCPUTimeMS.ToString("F4") +
+			" | BuildResidual=" + residual.ToString("F4") + " | ProcessOverhead=" + processOverhead.ToString("F4") + " | DiagnosticOnly=True");
+		FastUITextPrepareBreakdown detail = stats.mSimpleTextPrepareBreakdown;
+		if (detail.mAttemptCount <= 0) { return; }
+		double topKnown = stats.mSimpleTextPrepareStateResolveCPUTimeMS + detail.mLocalStateCPUTimeMS + detail.mLayoutCPUTimeMS + detail.mPersistentRangeCPUTimeMS + detail.mSlotPrepareCPUTimeMS + detail.mAlignmentCPUTimeMS + detail.mMatrixCPUTimeMS + detail.mWorkAppendCPUTimeMS;
+		double topOther = Math.Max(0.0, stats.mSimpleTextBatchPrepareCPUTimeMS - topKnown);
+		double layoutKnown = detail.mLayoutResetCPUTimeMS + detail.mSimpleEligibilityCPUTimeMS + detail.mSimpleMetricsCPUTimeMS + detail.mGlyphCacheAcquireCPUTimeMS + detail.mGlyphColumnResolveCPUTimeMS + detail.mGlyphBuildCPUTimeMS + detail.mLayoutFinalizeCPUTimeMS + detail.mGenericLayoutCPUTimeMS + detail.mMetadataSyncCPUTimeMS;
+		double layoutOther = Math.Max(0.0, detail.mLayoutCPUTimeMS - layoutKnown);
+		double perAttemptUS = stats.mSimpleTextBatchPrepareCPUTimeMS * 1000.0 / Math.Max(detail.mAttemptCount, 1);
+		benchmarkLog("[V254 Text Prepare Breakdown] Context=OneFrame" +
+			" | Prepare=" + stats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") + "ms/Attempt=" + detail.mAttemptCount + "/Work=" + stats.mSimpleTextBatchWorkCount + "/Rejected=" + stats.mSimpleTextBatchRejectedCount + "/PerAttempt=" + perAttemptUS.ToString("F3") + "us" +
+			" | Top=StateResolve" + stats.mSimpleTextPrepareStateResolveCPUTimeMS.ToString("F4") + "/LocalState" + detail.mLocalStateCPUTimeMS.ToString("F4") + "/Layout" + detail.mLayoutCPUTimeMS.ToString("F4") + "/Range" + detail.mPersistentRangeCPUTimeMS.ToString("F4") + "/Slot" + detail.mSlotPrepareCPUTimeMS.ToString("F4") + "/Align" + detail.mAlignmentCPUTimeMS.ToString("F4") + "/Matrix" + detail.mMatrixCPUTimeMS.ToString("F4") + "/WorkAppend" + detail.mWorkAppendCPUTimeMS.ToString("F4") + "/Other" + topOther.ToString("F4") +
+			" | AxisApply=W" + stats.mSimpleTextBatchAxisAlignedWorkCount + "/G" + stats.mSimpleTextBatchAxisAlignedGlyphCount +
+			" | Layout=Rebuild" + detail.mLayoutRebuildCount + "/Reuse" + detail.mLayoutReuseCount + "/Simple" + detail.mSimpleLayoutCount + "/Generic" + detail.mGenericLayoutCount +
+			" | LayoutDetail=Reset" + detail.mLayoutResetCPUTimeMS.ToString("F4") + "/Eligibility" + detail.mSimpleEligibilityCPUTimeMS.ToString("F4") + "/Metrics" + detail.mSimpleMetricsCPUTimeMS.ToString("F4") + "/CacheAcquire" + detail.mGlyphCacheAcquireCPUTimeMS.ToString("F4") + "/Columns" + detail.mGlyphColumnResolveCPUTimeMS.ToString("F4") + "/GlyphBuild" + detail.mGlyphBuildCPUTimeMS.ToString("F4") + "/Finalize" + detail.mLayoutFinalizeCPUTimeMS.ToString("F4") + "/Generic" + detail.mGenericLayoutCPUTimeMS.ToString("F4") + "/Metadata" + detail.mMetadataSyncCPUTimeMS.ToString("F4") + "/Other" + layoutOther.ToString("F4") +
+			" | Cache=Reuse" + stats.mSimpleTextPersistentCacheReuseCount + "/Grow" + stats.mSimpleTextPersistentCacheGrowCount + "/Storage" + stats.mSimpleTextPersistentGlyphStorageCount + " | DiagnosticOnly=True");
+	}
+	protected void logBenchmarkExecutionProfile()
+	{
+		benchmarkLog("[V256 Benchmark Profile] Mode=" + mBenchmarkProfile +
+			" | Purpose=" + (isReadmeFullProfile() ? "READMEPublicationComparison" : (mBenchmarkProfile == BenchmarkExecutionProfile.FullRegression ? "HistoricalRegression" : "FastRegression")) +
+			" | TargetMaxDuration=" + (mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression ? "220s" : (isReadmeFullProfile() ? "600s" : "Unlimited")) +
+			" | Cases=All | ItemScale=Unchanged" +
+			" | CPUWarmup=" + mWarmupTime.ToString("F2") + "s | CPUSample=" + mSampleTime.ToString("F2") + "s" +
+			" | RenderWarmup=" + mRenderWarmupFrames + " | RenderSample=" + mRenderSampleFrames + " | GPUPrime=" + mGPUPrimeFrames +
+			" | GPUBaseline=" + mGPUMeasurementBaselineWarmupFrames + "/" + mGPUMeasurementBaselineSampleFrames + "/" + mGPUMeasurementBaselinePrimeFrames +
+			" | Sandwich=" + (mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression ? "F/U" : "F/U/U/F") +
+			" | InternalOptimizationDiagnostics=" + shouldRunInternalOptimizationDiagnostics() +
+			" | RenderDiagnosis=" + mRunRenderDiagnosis + " | CompactPolicyAB=" + mRunCompactIndexCalibration);
+		benchmarkLog("[README Matrix] CPUCases=31 | RenderCases=13 | ImageMutationCases=10 | WeaknessCases=34 | Creation=OneFrameCreate+FirstFullFlush+Ready | Prefab=AssetLoad+Instantiate+FirstFlush+Ready | Clone=Baseline+FastUtility | RenderMetrics=WallMedian+WallP95+GPU+DrawCalls+SetPass+Triangles+Vertices+VBUpload+IBUpload | Sandwich=F/U/U/F | Sampling=PublicationBalanced");
+	}
 	protected void initializeBenchmarkAnalysisLog()
 	{
 		mBenchmarkAnalysisLog.Clear();
+		mBenchmarkAnalysisLogPath = null;
 		mBenchmarkAnalysisLogFlushed = false;
-		string rootPath = getBenchmarkAnalysisLogRootPath();
-		mBenchmarkAnalysisLogPath = Path.Combine(rootPath, V125_BENCHMARK_LOG_FILE);
-		appendBenchmarkAnalysisLine("================ FastGUI Benchmark Analysis Log V125 =================");
-		appendBenchmarkAnalysisLine("LogPath=" + mBenchmarkAnalysisLogPath);
-		appendBenchmarkAnalysisLine("StackTrace=DisabledForThisFile");
+		if (!mBenchmarkLogStackTraceOverridden)
+		{
+			mPreviousBenchmarkLogStackTraceType = Application.GetStackTraceLogType(LogType.Log);
+			Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+			mBenchmarkLogStackTraceOverridden = true;
+		}
+		UnityEngine.Debug.Log("================ FastGUI README Benchmark V256 =================");
+		UnityEngine.Debug.Log("[V256 Build Fingerprint] Version=256 | SourceTag=FinalBalancedReadmeBenchmark+V254ProductionRuntime+V253EditorUX+NoPooling+NoVirtualization+StandardUnityNodes+MobileLowSubmittedGeometryPolicy | BuildToken=V256-ReadmeBalanced-20260828-A");
+		UnityEngine.Debug.Log("[V256 Benchmark Logging] Target=AndroidStudioLogcat | LogStackTrace=None | READMEFilteredReplay=True | FileOutput=False");
+		UnityEngine.Debug.Log("[V256 Device Profile] Model=" + SystemInfo.deviceModel + " | OS=" + SystemInfo.operatingSystem + " | CPU=" + SystemInfo.processorType + " | Cores=" + SystemInfo.processorCount + " | MemoryMB=" + SystemInfo.systemMemorySize + " | GPU=" + SystemInfo.graphicsDeviceName + " | GraphicsAPI=" + SystemInfo.graphicsDeviceType + " | Unity=" + Application.unityVersion + " | Platform=" + Application.platform + " | Editor=" + Application.isEditor);
+		benchmarkLog("[README Environment] Device=" + SystemInfo.deviceModel + " | OS=" + SystemInfo.operatingSystem + " | CPU=" + SystemInfo.processorType + " | Cores=" + SystemInfo.processorCount + " | RAM=" + SystemInfo.systemMemorySize + "MB | GPU=" + SystemInfo.graphicsDeviceName + " | API=" + SystemInfo.graphicsDeviceType + " | Unity=" + Application.unityVersion + " | IL2CPP=" + (getScriptingBackendName() == "IL2CPP") + " | DevelopmentBuild=" + Debug.isDebugBuild);
+		UnityEngine.Debug.Log("[V254 Real Device Priority Baseline] DiagnosticOnly=True | PriorityInputs=StressCPU+MobileSubmittedGeometry+CreateCloneFloor+FirstFullFlush+Dirty+Draw+Deferred+RuntimeCases+Weakness | ProductionCandidate=V254RuntimeSimpleQuadRectBasisMatrixTolerance | ProductionOptimization=V254RuntimeSimpleQuadRectBasisMatrixTolerance+V242RuntimeSimpleQuadParentTransformReuse+V194MaterialCacheLastKey+V197RuntimeSimpleQuadBatch+V198RuntimeTextCachedLocalState+V199RuntimeTextCachedRectAlignment+V200RuntimeTextCachedGeometryMatrix+V201SimpleNumberMetricCache+V202RuntimeSimpleQuadCachedLocalState+V203RuntimeSlicedDirectGeometry+V205DenseIndexDirectWrite+V206DenseIndexBatchStateColumns+V208CurrentRectDeltaSetSize+V210DeferredClipTranslationRecovery+V212TransformPositionBatchSlotMap+V213ClipBoundsCachedCull+V214ClipBoundsCachedCullSafeSparseRefresh+V217UnorderedRangeMergeGuard+V219RepeatedTextMutationDeferredRunSync+V223SimpleLayoutMetricsCache+V225PositionTranslationMatrixCarry+V226RepeatedTextPrimaryAtlasMask+V229InitialDeltaTransformSyncReuse+V231InitialSimpleQuadCachedLocalState+V232InitialSimpleQuadTMPUVFusion+V236FastImageCachedSpriteTexture | RejectedOptimization=V240TransformRangeExistingNodeAncestorResolve+V238TransformRangeResolvePathInstanceIDCarry+V237DeferredRegistryHierarchyOrderValidation+V235TrustedFullBatchStateSmallGain+V204RuntimeTextAxisAlignedApply+V207CoalescedTextMutationFastReplace+V209TransformPositionBatchContiguousSlot+V211PrimaryAtlasTextDeferredRunSync+V215ClipStencilOwnRectGeometry+V221FixedAnchorCachedSetSize+V224SimpleGlyphTemplateCache+V227LeafPositionGeometrySupersede+V230TransformRangeOpenDepthMap+V234FullStableIndexDirectWrite+V248SimpleLayoutPrimaryAtlasMaskEligibilitySmallNetGain+V249SimpleLayoutDeferredPersistentGlyphClearNoNetGain | ProductionAlgorithm=V239StableTransformRangeBaseline+V242RuntimeSimpleQuadParentTransformReuse | BenchmarkOptimization=FastRegressionAllCasesReducedIntensity | FullRegression=HistoricalSamplingUnchanged | FastRegressionTarget=About220s");
+		UnityEngine.Debug.Log("[V254 Dirty Priority Diagnostic] DiagnosticOnly=True | AfterFormalBenchmarks=True | Scene=ExistingInventory19233 | Modes=GeometryOnly+TransformGeometry+AllVertex | DirtyBreakdownInstrumentation=True | TextQueue=ProductionTextGeometryQueue | RuntimeSimpleQuadBatch=ProductionDefault | RuntimeSimpleQuadCachedState=ProductionDefault | RuntimeTextCachedState=ProductionDefault | RuntimeTextCachedRect=ProductionDefault | RuntimeTextCachedMatrix=ProductionDefault | RuntimeTextAxisAlignedApply=RejectedOff | DenseIndexDirectWrite=ProductionDefault | CoalescedTextMutationFastReplace=RejectedOff | CurrentRectDeltaSetSize=ProductionDefault | TransformPositionBatchContiguousSlot=RejectedOff | DeferredClipTranslationRecovery=ProductionDefault | PrimaryAtlasTextDeferredRunSync=RejectedOff | TransformPositionBatchSlotMap=ProductionDefault | ClipBoundsCachedCull=ProductionDefault | DiagnosticDoesNotChangeProductionAlgorithm=True");
+		UnityEngine.Debug.Log("[V254 Initial Quad Batch] Enabled=True | MinCount=64 | Scope=InitialAllVertexSimpleImageRawImage | DirtyPartition=CandidateMetadataECS | SameRunAB=Legacy-Batch-Batch-Legacy | LogicalVertexHash=True | RenderSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Initial SimpleQuad Cached Local State] Enabled=True | Scope=InitialSimpleQuadBatchOnly | Source=ExistingCachedRect+CachedLocalTransform+CachedGeometryMatrix | NoNewCache=True | LegacyFallback=InitialQuadBatchOff | Validation=InitialQuadBatchAB+OneFrameFirstFullFlush+VertexHash | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Initial SimpleQuad TMP UV Fusion] Enabled=True | Scope=InitialSimpleQuadBatchTMPLayout | Source=ExistingSlotUVRect | Write=UV0+TMPUV0+TMPUV2SingleLoop | Removed=SecondInitialQuadTMPUVPass | NoNewCache=True | Validation=InitialQuadBatchAB+OneFrameFirstFullFlush+VertexHash | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 FastImage Cached Sprite Texture] Enabled=True | Scope=FastImage.getRenderTexture+setSpriteOldTexture | Source=Existing_mCachedSpriteTexture | CacheMiss=SingleSpriteTextureRead | NewCache=False | Validation=OneFrameBatchState+BatchStateBreakdown+SpriteMutation+Weakness");
+		UnityEngine.Debug.Log("[V254 Deferred Registry Hierarchy Order Validation] Enabled=False | V237Result=RejectedNoMeaningfulGain | Evidence=HierarchyCollect42.89to41.07ms_OnlyAbout1.8ms | ValidationCanConsumeDoubleDigitMS | Complexity=NotWorthExtending | Scope=RejectedCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Transform Range Resolve Path InstanceID Carry] Enabled=False | V238Result=RejectedNoMeasuredNetGain | Evidence=OneFrameBuild37.18to40.34ms_Range52.41to54.63ms | IDCarryHit=28849of28850 | WholeRunAlsoSlowerSoNoPositiveEvidence | Scope=RejectedCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Transform Range Existing Node Ancestor Resolve] Enabled=False | V240Result=RejectedRegression | SameRunEvidence=Build12.7784to13.2565ms_-3.7pct_Range14.2425to14.7026ms_-3.2pct_Flush78.7813to80.8365ms_-2.6pct | OpenCompareReduced75.3pctButNodeMapLookupMoreExpensive | ProductionRollback=V239InstanceIDReverseLinear | V241OverwritePackagingMiss=FixedByV242ExplicitTransformRangeFile");
+		UnityEngine.Debug.Log("[V254 Transform Range Build Breakdown] DiagnosticOnly=True | FormalBenchmarks=False | Trigger=ItemCloneSingleSample | Phases=Resolve+Close+PathAdd+ElementMap | PathAddSub=NodeMap+NodeECS+OpenStack | ProductionInstrumentation=Off | InstrumentedSampleAbsoluteDoNotCompareToFormal=True | RangeSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Initial Delta Transform Sync Reuse] Enabled=True | Scope=InitialSimpleQuadBatch | Registration=Uninitialized | DeferredStructureSync=ReuseWhenValid | MissingSync=LazyEnsure | PositionDelta=LazyEnsure | GeometrySemantics=Unchanged | Validation=InitialQuadBatchAB+OneFrameFirstFullFlush+RootPosition");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Batch] Enabled=True | MinCount=64 | Scope=RuntimeStable4VertexSimpleImageRawImage+TransformGeometry | PositionDirectSOA=True | ColorUVResidual=LegacyLoop | SameRunAB=Legacy-Batch-Batch-Legacy | RangeIndexSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Cached Local State] Enabled=True | Scope=RuntimeSimpleQuadBatchOnly | Source=CachedRect+CachedLocalTransform+CachedCanvasLocalMatrix | LegacyRefreshPath=DiagnosticABOnly | SameRunAB=RefreshState-CachedState-CachedState-RefreshState | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Parent Transform Reuse] Enabled=" + (mFastCanvas == null || mFastCanvas.isRuntimeSimpleQuadParentTransformReuseEnabled()) + " | Scope=RuntimeSimpleQuadBatchTransformDirty | Source=HoistedDeltaTransformDirectColumns+SingleCanvasTransform+ConsecutiveParentReuse | NewPersistentData=False | LegacyFallback=ToggleOff | SameRunAB=Legacy-Reuse-Reuse-Legacy | Validation=RuntimeQuadTransformAB+RootPosition+Stress+Weakness+VertexHash | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Direct Cached Geometry] Enabled=" + (mFastCanvas != null && mFastCanvas.isRuntimeSimpleQuadDirectCachedGeometryEnabled()) + " | V243Result=RejectedNoiseLevel | Evidence=BatchCPU2.3289to2.3349ms_-0.3pct_FlushOnly1.9pct | ProductionRollback=V242VirtualPath | DiagnosticABRetained=True | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Clone Pending OnEnable Reuse] Enabled=False | V246Result=RejectedNoMechanismHit | Evidence=ReuseHits0_DespiteApparentClone10pct_TotalReady7.3pct | Interpretation=OrderOrThermalNoise_NotCandidateEffect | ProductionRollback=V245CloneLifecycle | NewPersistentState=False | SubmittedGeometry=Unchanged");
+		UnityEngine.Debug.Log("[V254 Material Fragmentation CompactIndex A/B] DiagnosticOnly=True | Weakness=MobileSubmittedGeometry | Trigger=V246MaterialCase_FastVertices65565_vs_UGUI14284_About4.6x | Compare=StableHolesVsCompactHoles | Order=Stable-Compact-Compact-Stable | ProductionUnchanged=True | NoSceneStateCoupling=True | Metrics=Triangles+Vertices+DrawCalls+SetPass+Wall+Main+Render+VBIBUpload");
+		UnityEngine.Debug.Log("[V254 Compact Clip Interior Hole A/B] DiagnosticOnly=True | Weakness=RenderGPU | ProductionPolicy=InteriorHolesEnabled | V244Conclusion=KeepHoles_NoStaticScrollSpecialCase | Contexts=CompactStatic+CompactScroll | Compare=HolesVsTrimOnly | Metrics=DrawCalls+SetPass+Triangles+Vertices+Wall+Main+Render+GPU+VBIBUpload | FormalRenderCases=Unchanged");
+		UnityEngine.Debug.Log("[V254 Mobile Render Budget] Priority=LowSubmittedVerticesTriangles | Production=KeepInteriorHoles+CurrentCompactPolicy | V247MaterialSettleStableVertices19692_Compact17096_Reduce13.2Pct | V247MaterialIBUpload847872to1697792_About2x | MaterialCompactConclusion=RejectProductionExpansion | NoMaterialStateCoupling=True | NoScrollStateCoupling=True | RuntimeComplexityAdded=False");
+		UnityEngine.Debug.Log("[V254 Create Weakness Diagnostic] DiagnosticOnly=True | Scope=SharedUnityLifecycle | RectTransform=Construct+SetParent+AnchorPivot+SizePosition+ScaleRotation | Clone=ActiveHierarchyVsInactiveStructurePlusActivate | ProductionAlgorithm=Unchanged | NewPersistentState=False | CrossModuleCoupling=False");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Hot Path Breakdown] DiagnosticOnly=True | Trigger=ExistingDirtyPriorityInstrumentation | FormalProductionTiming=Off | Phases=ElementResolve+TransformSync+GeometryCalc+PositionWrite+DirtyRange+StateFinalize | NoAlgorithmChange=True | Purpose=ChooseNextLowComplexityProductionOptimization");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Geometry Mode Breakdown] DiagnosticOnly=True | Scope=DirtyStageBreakdownRuntimeSimpleQuadCachedLocalState | Modes=DirectIdentity+DirectAffine+Matrix | Metrics=Count+GeometryCPU | ProductionAlgorithm=Unchanged | NewPersistentState=False | SubmittedGeometry=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime SimpleQuad Rect Basis Matrix] Enabled=" + (mFastCanvas == null || mFastCanvas.isRuntimeSimpleQuadRectBasisMatrixGeometryEnabled()) + " | Scope=RuntimeCachedSimpleQuadMatrixOnly | V251Evidence=Matrix12004of12004_Geometry17.7233ms | V252Evidence=Flush14.1pct_Geometry58.6pct_VertexHashMismatch | Formula=TransformBottomLeftPlusMatrixXYBasis | NewPersistentData=False | NewLifecycleState=False | NodeModelChange=False | SubmittedGeometry=Unchanged | SameRunAB=Legacy-Basis-Basis-Legacy | ExactHash=DiagnosticOnly | Validation=GeometryCPU+BatchCPU+Flush+NumericTolerance(Position1e-3+UV1e-6+ColorExact+IndexExact)");
+		UnityEngine.Debug.Log("[V254 Runtime Sliced Direct Geometry] Enabled=True | Scope=RuntimeStableSlicedFastImage | Path=DirectGridToVertexColumns | BuilderScratch=Bypassed | CachedLocalState=True | SameRunAB=LegacyBuilder-Direct-Direct-LegacyBuilder | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime Text Cached State Batch] Enabled=True | Scope=RuntimeSimpleTextBatchOnly | InitialDirty=LegacyRefresh | CachedRectTransformState=True | SameRunAB=Legacy-Cached-Cached-Legacy | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime Text Cached Rect Alignment] Enabled=True | Scope=RuntimeSimpleTextBatchOnly | Source=mCachedRectWhenCachedLocalState | InitialDirty=RectTransformRead | SameRunAB=RectRead-CachedRect-CachedRect-RectRead | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime Text Cached Geometry Matrix] Enabled=True | Scope=RuntimeSimpleTextBatchOnly | Source=CachedCanvasLocalMatrix | NonPositionTransform=CanvasCacheVersionInvalidateO1 | PositionOnly=V225RangeTranslationCarry | OwnTransformChange=SelfInvalidate | InitialDirty=MatrixReadAndPrime | SameRunAB=MatrixRead-CachedMatrix-CachedMatrix-MatrixRead | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Runtime Text Axis Aligned Apply] Enabled=False | V204Result=RejectedRegression | Scope=DiagnosticABOnly | SameRunAB=GeneralAffine-AxisAlignedFast-AxisAlignedFast-GeneralAffine | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Dense Index Direct Write] Enabled=True | Scope=ReorderedDenseIndexPatchStable+Compact | SparsePath=LegacyUnchanged | CapacityChange=LegacyUnchanged | Source=DrawOrder+Prefix+GeometryRange+IndexDirectColumns+BatchStateDirectColumns | DrawableFastPath=NoIndexHiddenRange | HiddenFallback=LegacyDrawableQuery | SameRunAB=LegacyDense-DirectDense-DirectDense-LegacyDense | IndexSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Full Stable Index Direct Write] Enabled=False | V234Result=RejectedSmallAbsoluteGain | Evidence=IndexBuild22.08to19.89ms_About2.2ms | Complexity=NotWorthKeeping | Scope=RejectedCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Trusted Full Batch State] Enabled=False | V235Result=RejectedNoiseLevel | Evidence=BatchState35.2516to35.1713ms_About0.08ms | Complexity=NotWorthKeeping | Scope=RejectedCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Coalesced Text Mutation Fast Replace] Enabled=" + FastText.isCoalescedTextMutationFastReplaceEnabled() + " | V207Result=RejectedNoiseLevel | Scope=DiagnosticCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Current Rect Delta SetSize] Enabled=" + FastUIRenderElement.isCurrentRectDeltaSetSizeEnabled() + " | Scope=FastUIRenderElement.setSize | Formula=CurrentSizeDelta+TargetMinusCurrentRectSize | ParentRectRead=Removed | AnchorRead=Removed | GeometrySemantics=Unchanged | Validation=Existing1400Size+2200IconComposite+WeaknessSizeMutation");
+		UnityEngine.Debug.Log("[V254 Transform Position Batch Contiguous Slot] Enabled=False | V209Result=RejectedNoHitInInventory | LastObserved=Direct0_Legacy1 | Scope=DiagnosticCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Transform Position Batch Slot Map] ProductionDefault=True | Scope=StableRenderIndexToVertexSlotMap | RequiresContiguousSlot=False | Source=EasyECSIntMap+GeometryRangeDirectColumns | Rebuild=StructureDirtyOnly | Fallback=ManagedRenderElementScan | Validation=2200ItemRootBatchPosition");
+		UnityEngine.Debug.Log("[V254 Clip Bounds Cached Cull] ProductionDefault=True | V213Result=PaddingClip13.18to4.91ms_ButExtendedRunSIGSEGVNeedsSafetyValidation | Scope=FastRectMask2DRectPaddingBoundsChange | ElementGeometry=ReuseCachedBounds | StableStorage=StrictCountGuard | GeometryRange=SkipAlreadyRefreshed | UnchangedOutside=NoManagedRenderElementAccess | LegacyFallback=FullGeometryBoundsScan | ClipSemantics=Unchanged | Validation=ViewportPadding+ViewportSize+ViewportMoveSize+SpriteImage+Weakness");
+		UnityEngine.Debug.Log("[V254 Unordered Range Add Guard] ProductionDefault=True | Scope=FastUIRangeUtility.addRange | Rule=MergeLastOnlyWhenOverlapOrAdjacent | ReverseDisjoint=KeepSeparate | V216Evidence=StencilSingle4_PendingBefore2Span19203_After1Span19202 | RangeUnionSemantics=Unchanged | Validation=ViewportSize+NestedRectMaskResize+Index+Weakness");
+		UnityEngine.Debug.Log("[V254 Stress Mutation Breakdown] DiagnosticOnly=True | AfterFormalBenchmarks=True | Samples=3 | TopLevel=Scroll+Pass0+Pass1+IconGeometry+SelectionDetail | TwoPassIsolation=Full+Image+Text+State | ExistingStressCase=Unchanged | ProductionAlgorithm=V219RepeatedTextMutationDeferredRunSync");
+		UnityEngine.Debug.Log("[V254 Icon Geometry Mutation Breakdown] DiagnosticOnly=True | AfterFormalBenchmarks=True | Samples=3 | Families=Size+Sprite+Position+SizeSprite+SizePosition+SpritePosition+All | ExistingFormalCases=Unchanged | ProductionAlgorithm=V219Unchanged");
+		UnityEngine.Debug.Log("[V254 Stress DirtyVertex Text Breakdown] DiagnosticOnly=True | AfterFormalBenchmarks=True | SingleStressReplay=True | DirtyBreakdownInstrumentation=True | Phases=TextPrepare+TextApply+LayoutDetail+QuadGeneric | ExistingFormalStress=Unchanged | ProductionAlgorithm=V219Unchanged");
+		UnityEngine.Debug.Log("[V254 Deferred Clip Translation Recovery] Enabled=True | Scope=StableIndexLargeTranslatedRange | MovingFrame=DisableClipSubmitCull | DeferredWork=PreserveTranslationAndGeometryRanges | Recovery=IncrementalRangeCull | RangeCap=64+64 | LegacyFallback=FullScan | ClipSemantics=Unchanged | Validation=2200ItemRootBatchPosition+StressMixedRefresh");
+		UnityEngine.Debug.Log("[V254 Primary Atlas Text Deferred Run Sync] Enabled=" + FastText.isPrimaryAtlasTextDeferredRunSyncEnabled() + " | V211Result=RejectedSingleMutationRegression | StressEvidence=UsefulButNotProduction | Scope=DiagnosticCompatibilityOnly");
+		UnityEngine.Debug.Log("[V254 Repeated Text Mutation Deferred Run Sync] Enabled=" + FastText.isRepeatedTextMutationDeferredRunSyncEnabled() + " | Scope=SameCanvasMutationEpochSecondAndLaterSetText | FirstMutation=LegacyImmediateRunSync | Repeat=FinalStringOnlyUntilFlush | Requires=StablePrimaryAtlasSingleRun+CandidatePrimaryAtlas | FlushBoundary=FastCanvasMutationEpoch | V218Evidence=TwoPassText39.2948ms | SinglePassSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Repeated Text Primary Atlas Mask] Enabled=" + FastText.isPrimaryAtlasAsciiMaskFastCheckEnabled() + " | Scope=V219CandidatePrimaryAtlasASCIIValidation | Cache=SharedFont128BitMask+CloneDataCarry | HotLoop=CharRange+BitTest | LegacyFallback=ToggleOff | RunSemantics=Unchanged | Validation=TwoPassTextAB+VertexHash+FormalStress+2400Text");
+		UnityEngine.Debug.Log("[V254 Simple Layout Primary Atlas Mask Eligibility] Enabled=" + FastText.isSimpleLayoutPrimaryAtlasMaskEligibilityEnabled() + " | V248Result=RejectedSmallNetGain | Evidence=Mutation0.6pct_Canvas0.6pct_Prepare0.3pct_Eligibility10.6pct | ProductionRollback=LegacyEligibility | DiagnosticABRetained=True");
+		UnityEngine.Debug.Log("[V254 Simple Layout Deferred Persistent Glyph Clear] Enabled=" + FastText.isSimpleLayoutDeferredPersistentGlyphClearEnabled() + " | V249Result=RejectedNoNetGain | Evidence=Canvas0pct_Prepare0.1pct_Reset0.4pct_LayoutMinus2.4pct | ProductionRollback=LegacyImmediateClear | DiagnosticABRetained=True");
+		UnityEngine.Debug.Log("[V254 Clone Structural Floor] DiagnosticOnly=True | V250MeasuredFastGUI=13.9373ms/Clone172.3677ms/About8.1Pct | V250EstimatedUnityStructuralPlusUninstrumented=158.4304ms/About91.9Pct | V250ValidFalseCause=DiagnosticCount350WasValidatedAgainstFormalCount750 | V251ValidationFixed=True | Pooling=False | Virtualization=False | NodeModelChange=False | ProductionCloneAlgorithm=Unchanged");
+		UnityEngine.Debug.Log("[V254 Simple Layout Metrics Cache] Enabled=" + FastText.isSimpleLayoutMetricsCacheEnabled() + " | Scope=SimplePrimaryLayoutFontScale+AscentDescent+AtlasInverse+SDFRelativeScale+BatchAlignment | SDFInvalidation=ScaleOnlyVersion | PositionScroll=NoInvalidation | CanvasScaleCheck=OncePerMutationEpoch | LegacyFallback=ToggleOff | GeometrySemantics=Unchanged | Validation=FormalStress+2400Text+Weakness+SameRunAB");
+		UnityEngine.Debug.Log("[V254 Position Translation Matrix Carry] Enabled=" + (mFastCanvas == null || mFastCanvas.isGeometryMatrixPositionTranslationCarryEnabled()) + " | Scope=PositionOnlyRenderRange+CanvasDelta | Storage=EasyECSRangeLog | TextLookup=LazyByLogicalRenderIndex | NoRenderElementRangeScan=True | NonPositionTransform=LegacyGlobalInvalidate | MaxEvents=64ThenLegacyInvalidate | GeometrySemantics=Unchanged | Validation=FormalRootPosition+FormalStress+SameRunAB+VertexHash");
+		UnityEngine.Debug.Log("[V254 Simple Number Metric Cache] Enabled=True | Scope=FastText.setText UVOnlyEligibility | Cache=SharedFont+FontSize PairMetricRows | LegacyUVOnlySemantics=Unchanged | FailedEligibility=O1PairMask | SameRunAB=LegacyMetric-CachedMetric-CachedMetric-LegacyMetric");
+		UnityEngine.Debug.Log("[V254 Text Prepare Breakdown] TextPrepareBreakdown=DiagnosticOnly | Context=WarmClone+FreshInstantiateLegacyPrewarmVsTextAware+RuntimeMutation | ProductionRuntimeTextLocalState=Cached | ProductionRuntimeTextRectAlignment=Cached | ProductionRuntimeTextGeometryMatrix=Cached | InitialTextLocalState=LegacyRefresh");
+		UnityEngine.Debug.Log("[V254 Initial Text Range Batch] Enabled=True | MinCount=64 | Scope=InitialDirtyFastTextNewGeometryRange | Arena=ContiguousAppend | TextSlotState=EnsureFinalCountOnce+DirectColumnAssign | PhaseBreakdown=CandidateScan+Validate+Arena+VertexEnsure+StateEnsure+Assign | FreeRange=FallbackLegacy | LogicalVertexHash=True");
+		UnityEngine.Debug.Log("[V254 Initial Vertex Prewarm] ProductionDefault=LegacyRenderElement*4 | TextAware=DiagnosticABOnly | V185Result=PrewarmPlusRangeRegressed | SameRunAB=LegacyEstimate-TextAwareEstimate | GeometrySemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Transform Range Node Reserve] Enabled=True | RootHint=Transform.hierarchyCount | NestedHint=RenderCount*1.5+16 | Reserve=NodeECSList+NodeMap | RangeSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Transform Range Open Compare] Key=Transform.InstanceID | OpenStack=Int_ECSList+DirectColumn | SearchOrder=ReverseLinearUnchanged | DFSRangeSemantics=Unchanged");
+		UnityEngine.Debug.Log("[V254 Transform Range Open Compare A/B] DiagnosticOnly=True | SameRunOrder=Legacy-InstanceID-InstanceID-Legacy | Counts+VertexHashValidation=True | ProductionDefault=InstanceID");
+		UnityEngine.Debug.Log("[V254 Transform Range Breakdown] DiagnosticOnly=CoarsePhase+OperationCounts | Phase=Clear+Reserve+Build+FinalClose+Apply | ProductionAlgorithm=NodeStoragePrewarm+InstanceIDOpenCompare");
+		UnityEngine.Debug.Log("[V254 Draw Full Breakdown] DiagnosticOnly=True | Canvas=BatchState+SOACall+Mesh+Cleanup | Mesh=Prepare+SetOrder+IndexBuild+BatchRun+IndexPrepare+IndexUpload+BatchApply+Finalize+Residual | ProductionDrawAlgorithm=Unchanged");
+		UnityEngine.Debug.Log("[V254 Batch State Breakdown] DiagnosticOnly=True | Context=ColdClone2000.Unmasked+StencilMasked | MaterialSplit=NonText+Text | Counts=Text+Masked | Phase=ClearEnsure+Member+Material+Texture+StateClear+Active+Visible+Cull+Clip+NonMemberClear | WarmReplay=OriginalMonolithicLoop | ProductionBatchStateAlgorithm=Unchanged");
+		UnityEngine.Debug.Log("[V254 Material Cache Last-Key] Enabled=True | TextCache=ReferenceLastSourceTexture+IEquatableKey | MaskCache=ReferenceLastSource+MaskState+EntryRefCount+IEquatableKey | MaterialCreation+Refresh+ReleaseSemantics=Unchanged");
 	}
-	protected string getBenchmarkAnalysisLogRootPath()
+	protected void restoreBenchmarkLogStackTrace()
 	{
-		string persistentPath = Application.persistentDataPath;
-		try
+		if (!mBenchmarkLogStackTraceOverridden)
 		{
-			if (Application.isEditor)
-			{
-				return Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-			}
-			RuntimePlatform platform = Application.platform;
-			if (platform == RuntimePlatform.WindowsPlayer || platform == RuntimePlatform.LinuxPlayer || platform == RuntimePlatform.OSXPlayer)
-			{
-				DirectoryInfo dataDirectory = Directory.GetParent(Application.dataPath);
-				if (dataDirectory != null)
-				{
-					return dataDirectory.FullName;
-				}
-			}
+			return;
 		}
-		catch
-		{
-		}
-		return persistentPath;
+		Application.SetStackTraceLogType(LogType.Log, mPreviousBenchmarkLogStackTraceType);
+		mBenchmarkLogStackTraceOverridden = false;
 	}
 	protected void benchmarkLog(object message)
 	{
 		string text = message != null ? message.ToString() : "null";
-		UnityEngine.Debug.Log(text);
 		appendFilteredBenchmarkAnalysis(text, false);
+		UnityEngine.Debug.Log(text);
 	}
 	protected void benchmarkLogWarning(object message)
 	{
 		string text = message != null ? message.ToString() : "null";
-		UnityEngine.Debug.LogWarning(text);
 		appendFilteredBenchmarkAnalysis(text, true);
+		UnityEngine.Debug.LogWarning(text);
 	}
 	protected void benchmarkLogError(object message)
 	{
 		string text = message != null ? message.ToString() : "null";
+		appendFilteredBenchmarkAnalysis(text, true);
 		UnityEngine.Debug.LogError(text);
-		appendBenchmarkAnalysisLine("[ERROR] " + text.Replace("\r", " ").Replace("\n", " | "));
 	}
 	protected void appendFilteredBenchmarkAnalysis(string text, bool warning)
 	{
-		if (string.IsNullOrEmpty(text))
-		{
-			return;
-		}
-		string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-		string[] lines = normalized.Split('\n');
+		if (!isReadmeFullProfile() || string.IsNullOrEmpty(text)) { return; }
+		string[] lines = text.Replace("\r", string.Empty).Split('\n');
 		for (int i = 0; i < lines.Length; ++i)
 		{
 			string line = lines[i].Trim();
-			if (!shouldKeepBenchmarkAnalysisLine(line))
-			{
-				continue;
-			}
-			appendBenchmarkAnalysisLine(warning ? "[WARN] " + line : line);
+			if (shouldKeepBenchmarkAnalysisLine(line)) { appendBenchmarkAnalysisLine((warning ? "[Warning] " : string.Empty) + line); }
 		}
 	}
 	protected bool shouldKeepBenchmarkAnalysisLine(string line)
 	{
-		if (string.IsNullOrEmpty(line))
-		{
-			return false;
-		}
-		if (line.StartsWith("Runtime:") || line.StartsWith("EasyECS:") || line.StartsWith("Inventory:") ||
-			line.StartsWith("FastUI:Rects=") || line.StartsWith("UGUI:Rects=") || line.StartsWith("V1 Scope:") ||
-			line.StartsWith("StableCases:") || line.StartsWith("Scope:"))
-		{
-			return true;
-		}
-		if (line.StartsWith("================ FastUI vs UGUI Real-World Inventory Benchmark V1") ||
-			line.StartsWith("================ FastUI vs UGUI Render Validation V2") ||
-			line.StartsWith("================ FASTGUI BENCHMARK ALL TESTS COMPLETE") ||
-			line.StartsWith("================ FASTGUI BENCHMARK ABORTED"))
-		{
-			return true;
-		}
-		if (line.StartsWith("[FastUI CPU Stage Breakdown]") || line.StartsWith("[FastUI CPU Stage Detail]") ||
-			line.StartsWith("[FastUI vs UGUI Render V2]") || line.StartsWith("[FastUI vs UGUI EndToEnd V1]") ||
-			line.StartsWith("[FastUI Vertex Upload Decision]") || line.StartsWith("[FastUI Render Diagnosis]") ||
-			line.StartsWith("[FastUI Batch Diagnosis]") || line.StartsWith("[FastUI Batch Run Diagnosis]") ||
-			line.StartsWith("[UGUI Render Diagnosis]") || line.StartsWith("[V125 Final Text Restore]") ||
-			line.StartsWith("[Extended Benchmark Display]") || line.StartsWith("[Benchmark Complete Display]") ||
-			line.StartsWith("[Benchmark Overlay Text]"))
-		{
-			return true;
-		}
-		if (line.StartsWith("[V125 OneFrame") || line.StartsWith("[V125 Create Breakdown]") || line.StartsWith("[V131 Visual") || line.StartsWith("[V132 Vertex") ||
-			line.StartsWith("[V125 Init Render Validation]") || line.StartsWith("[V125 Batch Slot Validation]") || line.StartsWith("[V125 Prefab") ||
-			line.StartsWith("[V125 CPU Checkpoint]") || line.StartsWith("[V125 Benchmark Abort]") ||
-			line.StartsWith("[FastUI Render Checkpoint]"))
-		{
-			return true;
-		}
-		if (line.StartsWith("[FastUI Sparse SOA Validation]") || line.StartsWith("[FastUI Nested SOA Validation]"))
-		{
-			return true;
-		}
-		if (line.StartsWith("[FastUI Sparse Negative Validation] Cases="))
-		{
-			return true;
-		}
-		if (line.StartsWith("[FastUI vs UGUI Inventory V1]"))
-		{
-			return line.Contains(" | FastUI:") || line.Contains("FastSOA:") || line.Contains("SuggestedSOABatch:") ||
-				line.Contains("FastClipStencil:") || line.Contains("FastClipStencilDrawOrder:") || line.Contains("BenchmarkEnvironment:");
-		}
-		if (line.StartsWith("[V65 "))
-		{
-			return line.Contains("Result]") || line.Contains("Workload]");
-		}
-		if (line.StartsWith("[FastUIText") || line.StartsWith("[FastText") || line.StartsWith("[V125 Storage") || line.StartsWith("[V125 CanvasLookup") ||
-			line.StartsWith("[V125 CreationLifecycle") || line.StartsWith("[V125 ItemClone") || line.StartsWith("[V125 InstantiateAnatomy"))
-		{
-			return true;
-		}
-		if (line.StartsWith("================ FastGUI vs UGUI Usage Coverage & Weakness Probe") ||
-			line.StartsWith("================ FastImage vs UGUI Image Sprite Benchmark") ||
-			line.StartsWith("[Weakness Probe") || line.StartsWith("[Weakness Compare]") || line.StartsWith("[Weakness Summary]") ||
-			line.StartsWith("[Index Boundary") || line.StartsWith("[SpriteImage Setup]") || line.StartsWith("[SpriteImage FastPath Assert]") ||
-			line.StartsWith("[SpriteImage Compare]") || line.StartsWith("[SpriteImage Summary]"))
-		{
-			return true;
-		}
-		return false;
+		if (string.IsNullOrEmpty(line)) { return false; }
+		return line.StartsWith("[README ") || line.StartsWith("[V256 Device Profile]") ||
+			line.StartsWith("[Prefab AssetLoad]") || line.StartsWith("[Prefab Instantiate]") || line.StartsWith("[Prefab FirstFullFlush]") ||
+			line.StartsWith("[Prefab InstantiateToReady]") || line.StartsWith("[Prefab LoadToReady]") ||
+			line.StartsWith("[V125 ItemClone SyncBaseline Clone2000]") || line.StartsWith("[V125 ItemClone SyncBaseline FirstFullFlush]") ||
+			line.StartsWith("[V125 ItemClone SyncBaseline TotalReady]") || line.StartsWith("[V125 ItemClone FastUtility Clone2000]") ||
+			line.StartsWith("[V125 ItemClone FastUtility FirstFullFlush]") || line.StartsWith("[V125 ItemClone FastUtility TotalReady]") ||
+			line.StartsWith("[SpriteImage Compare]") || line.StartsWith("[SpriteImage Summary]") || line.StartsWith("[Weakness Compare]") || line.StartsWith("[Weakness Summary]") ||
+			line.StartsWith("[FastUI vs UGUI EndToEnd V1]") || line.StartsWith("[FastUI Render Diagnosis]") || line.StartsWith("[UGUI Render Diagnosis]") ||
+			line.StartsWith("[Inventory Sprite Usage]") || line.StartsWith("[Index Boundary Assert]") || line.StartsWith("[FastUI GPU Measurement Calibration]");
 	}
 	protected void appendBenchmarkAnalysisLine(string line)
 	{
-		if (string.IsNullOrEmpty(line))
-		{
-			return;
-		}
-		mBenchmarkAnalysisLog.AppendLine(line);
+		if (mBenchmarkAnalysisLog.Length > 0) { mBenchmarkAnalysisLog.Append('\n'); }
+		mBenchmarkAnalysisLog.Append(line);
 	}
-	protected void flushBenchmarkAnalysisCheckpoint()
-	{
-		if (string.IsNullOrEmpty(mBenchmarkAnalysisLogPath))
-		{
-			return;
-		}
-		try
-		{
-			File.WriteAllText(mBenchmarkAnalysisLogPath, mBenchmarkAnalysisLog.ToString(), new UTF8Encoding(false));
-		}
-		catch (Exception e)
-		{
-			UnityEngine.Debug.LogError("[FastGUI Benchmark] Failed to write checkpoint log:" + e.Message);
-		}
-	}
+	protected void flushBenchmarkAnalysisCheckpoint() { }
 	protected void flushBenchmarkAnalysisLog()
 	{
-		if (mBenchmarkAnalysisLogFlushed || string.IsNullOrEmpty(mBenchmarkAnalysisLogPath))
-		{
-			return;
-		}
-		try
-		{
-			File.WriteAllText(mBenchmarkAnalysisLogPath, mBenchmarkAnalysisLog.ToString(), new UTF8Encoding(false));
-			mBenchmarkAnalysisLogFlushed = true;
-			UnityEngine.Debug.Log("[FastGUI Benchmark] Analysis log written:" + mBenchmarkAnalysisLogPath);
-		}
-		catch (Exception e)
-		{
-			UnityEngine.Debug.LogError("[FastGUI Benchmark] Failed to write analysis log:" + e.Message);
-		}
+		if (!isReadmeFullProfile() || mBenchmarkAnalysisLogFlushed) { return; }
+		mBenchmarkAnalysisLogFlushed = true;
+		UnityEngine.Debug.Log("================ README BENCHMARK DATA BEGIN ================\n" + mBenchmarkAnalysisLog + "\n================ README BENCHMARK DATA END ==================");
 	}
+
 	protected IEnumerator Start()
 	{
+		mBenchmarkSuiteStartTime = Time.realtimeSinceStartup;
 		QualitySettings.vSyncCount = 0;
 		Application.targetFrameRate = -1;
+		if (mForceReadmeFullProfile) { mBenchmarkProfile = BenchmarkExecutionProfile.ReadmeFull; }
 		initializeBenchmarkAnalysisLog();
 		applyV125HeavyRuntimeProfile();
+		applyBenchmarkExecutionProfile();
+		logBenchmarkExecutionProfile();
 		if (!configureBenchmarkCameraForVisualParity())
 		{
 			abortBenchmark("V131视觉一致性初始化失败：Benchmark需要一个启用的正交MainCamera。");
@@ -851,7 +1150,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		if (mRunLargePrefabLoadBenchmark)
 		{
-			yield return FastUIPrefabLoadBenchmark.run(benchmarkLog);
+			yield return FastUIPrefabLoadBenchmark.run(benchmarkLog, isReducedIntensityProfile());
 		}
 		prepareStrings();
 		mFastItems = new FastItemView[mItemCount];
@@ -890,6 +1189,21 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			"/RuntimeSync=" + fastInitStats.mDeferredRuntimeSyncCPUTimeMS.ToString("F4") +
 			"/TransformRange=" + fastInitStats.mDeferredTransformRangeCPUTimeMS.ToString("F4") +
 			"/TransformDirty=" + fastInitStats.mDeferredTransformDirtyCPUTimeMS.ToString("F4") + ")" +
+			" | TransformRangePhase=Clear" + fastInitStats.mTransformRangeClearCPUTimeMS.ToString("F4") +
+			"/Reserve" + fastInitStats.mTransformRangeReserveCPUTimeMS.ToString("F4") +
+			"/Build" + fastInitStats.mTransformRangeBuildCPUTimeMS.ToString("F4") +
+			"/FinalClose" + fastInitStats.mTransformRangeFinalCloseCPUTimeMS.ToString("F4") +
+			"/Apply" + fastInitStats.mTransformRangeApplyCPUTimeMS.ToString("F4") +
+			" | TransformRangeCount=ParentStep" + fastInitStats.mTransformRangeResolveParentStepCount +
+			"/OpenCompare" + fastInitStats.mTransformRangeOpenDepthCompareCount +
+			"/NodeAdd" + fastInitStats.mTransformRangeNodeAddCount +
+			"/NodeClose" + fastInitStats.mTransformRangeCloseNodeCount +
+			"/ElementMap" + fastInitStats.mTransformRangeElementMapCount +
+			"/MaxDepth" + fastInitStats.mTransformRangeMaxOpenDepth +
+			"/ReserveTarget" + fastInitStats.mTransformRangeNodeReserveTarget +
+			"/NodeCap" + fastInitStats.mTransformRangeNodeListCapacity +
+			"/MapCap" + fastInitStats.mTransformRangeNodeMapCapacity +
+			"/HierarchyHint" + fastInitStats.mTransformRangeHierarchyCapacityHintCount +
 			" | DirtyVertex=" + fastInitStats.mBuildVertexCPUTimeMS.ToString("F4") +
 			" | VertexUpload=" + fastInitStats.mUploadCPUTimeMS.ToString("F4") +
 			" | IndexBuild=" + fastInitStats.mIndexBuildCPUTimeMS.ToString("F4") +
@@ -904,33 +1218,59 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | DrawStage=" + fastInitStats.mDrawStructureStageCPUTimeMS.ToString("F4") +
 			" | Prewarm=" + fastInitStats.mInitialStoragePrewarmCPUTimeMS.ToString("F4") +
 			"(VertexCap=" + fastInitStats.mInitialVertexStorageCapacity +
+			"/Estimate=" + fastInitStats.mInitialVertexStorageBaseEstimate + "+" + fastInitStats.mInitialVertexStorageTextExtraEstimate +
+			"/TextHint=" + fastInitStats.mInitialVertexStorageTextHintCount +
 			"/GlyphCap=" + fastInitStats.mInitialPersistentGlyphReserveCapacity +
 			"/TextWorkCap=" + fastInitStats.mInitialTextBatchWorkReserveCapacity + ")" +
+			" | TextRangeBatch=F" + fastInitStats.mInitialSimpleTextRangeBatchFrameCount + "/Scan" + fastInitStats.mInitialSimpleTextRangeBatchScanCount +
+			"/Candidate" + fastInitStats.mInitialSimpleTextRangeBatchCandidateCount + "/Built" + fastInitStats.mInitialSimpleTextRangeBatchElementCount +
+			"/VCap" + fastInitStats.mInitialSimpleTextRangeBatchVertexCapacity + "/Fallback" + fastInitStats.mInitialSimpleTextRangeBatchFallbackCount +
+			"/CPU" + fastInitStats.mInitialSimpleTextRangeBatchCPUTimeMS.ToString("F4") + "ms" +
+			"/Phase=Scan" + fastInitStats.mInitialSimpleTextRangeBatchCandidateScanCPUTimeMS.ToString("F4") +
+			"/Validate" + fastInitStats.mInitialSimpleTextRangeBatchValidateCPUTimeMS.ToString("F4") +
+			"/Arena" + fastInitStats.mInitialSimpleTextRangeBatchArenaCPUTimeMS.ToString("F4") +
+			"/VertexEnsure" + fastInitStats.mInitialSimpleTextRangeBatchVertexEnsureCPUTimeMS.ToString("F4") +
+			"/StateEnsure" + fastInitStats.mInitialSimpleTextRangeBatchStateEnsureCPUTimeMS.ToString("F4") +
+			"/Assign" + fastInitStats.mInitialSimpleTextRangeBatchAssignCPUTimeMS.ToString("F4") +
 			" | TextBatch=" + fastInitStats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") + "/" + fastInitStats.mSimpleTextBatchApplyCPUTimeMS.ToString("F4") +
 			" | TextCacheGrow=" + fastInitStats.mSimpleTextPersistentCacheGrowCount + "/Storage=" + fastInitStats.mSimpleTextPersistentGlyphStorageCount +
 			" | QuadFast=" + fastInitStats.mSimpleQuadGeometryFastPathElementCount +
+			" | QuadBatch=F" + fastInitStats.mInitialSimpleQuadBatchFrameCount + "/Candidate" + fastInitStats.mInitialSimpleQuadBatchCandidateCount +
+			"/Built" + fastInitStats.mInitialSimpleQuadBatchElementCount + "/V" + fastInitStats.mInitialSimpleQuadBatchVertexCount +
+			"/Fallback" + fastInitStats.mInitialSimpleQuadBatchFallbackCount + "/CPU" + fastInitStats.mInitialSimpleQuadBatchCPUTimeMS.ToString("F4") + "ms" +
+			"/Partition" + fastInitStats.mInitialSimpleQuadPartitionCPUTimeMS.ToString("F4") + "ms/Scan" + fastInitStats.mInitialSimpleQuadPartitionScanCount + "/Remain" + fastInitStats.mInitialSimpleQuadRemainingDirtyCount +
 			" | TransformNodes=" + mFastCanvas.getTransformNodeCount() +
 			" | ClipNodes=" + mFastCanvas.getClipHierarchyNodeCount() +
 			" | UGUIForceUpdate=" + uguiFirstFlushMS.ToString("F4") + "ms");
 		double fastReadyMS = fastCreateMS + fastFirstFlushMS;
 		double uguiReadyMS = uguiCreateMS + uguiFirstFlushMS;
 		FastUIMeshRenderer initRenderer = mFastCanvas.getMeshRenderer();
-		int logicalBatchCount = initRenderer != null ? initRenderer.getBatchCount() : 0;
+		int logicalBatchCount = initRenderer != null ? initRenderer.getLogicalBatchCount() : 0;
+		int submitDrawRunCount = initRenderer != null ? initRenderer.getBatchCount() : 0;
 		int activeSubMeshCount = initRenderer != null ? initRenderer.getActiveSubMeshCount() : 0;
 		int meshSubMeshCount = initRenderer != null ? initRenderer.getMeshSubMeshCount() : 0;
 		int materialSlotCount = initRenderer != null ? initRenderer.getAppliedMaterialSlotCount() : 0;
 		int subMeshCapacity = initRenderer != null ? initRenderer.getSubMeshCapacity() : 0;
-		int expectedActiveSlots = Mathf.Max(logicalBatchCount, 1);
+		int expectedActiveSlots = Mathf.Max(submitDrawRunCount, 1);
 		bool batchSlotValid = activeSubMeshCount == expectedActiveSlots && meshSubMeshCount == expectedActiveSlots &&
 			materialSlotCount == expectedActiveSlots;
-		benchmarkLog("[V125 Batch Slot Validation] LogicalBatch=" + logicalBatchCount +
+		double fullDrawIndexKnownMS = fastInitStats.mFullDrawIndexPrepareCPUTimeMS + (fastInitStats.mFullDrawCompactIndexModeCount > 0 ? 0.0 : fastInitStats.mIndexUploadCPUTimeMS);
+		double fullDrawMeshKnownMS = fastInitStats.mFullDrawMeshPrepareCPUTimeMS + fastInitStats.mFullDrawSetOrderCPUTimeMS + fastInitStats.mIndexBuildCPUTimeMS + fastInitStats.mBatchPatchRunsCPUTimeMS + fullDrawIndexKnownMS + fastInitStats.mBatchBuildCPUTimeMS + fastInitStats.mFullDrawMeshFinalizeCPUTimeMS;
+		double fullDrawMeshResidualMS = System.Math.Max(0.0, fastInitStats.mFullDrawMeshCPUTimeMS - fullDrawMeshKnownMS);
+		double fullDrawCanvasResidualMS = System.Math.Max(0.0, fastInitStats.mFullDrawTotalCPUTimeMS - fastInitStats.mFullDrawBatchStateCPUTimeMS - fastInitStats.mFullDrawSOACallCPUTimeMS - fastInitStats.mFullDrawMeshCPUTimeMS - fastInitStats.mFullDrawCleanupCPUTimeMS);
+		double fullDrawStageResidualMS = System.Math.Max(0.0, fastInitStats.mDrawStructureStageCPUTimeMS - fastInitStats.mFullDrawTotalCPUTimeMS);
+		benchmarkLog("[V254 Draw Full Breakdown] Context=OneFrame | Total=" + fastInitStats.mFullDrawTotalCPUTimeMS.ToString("F4") + "ms | Canvas=BatchState" + fastInitStats.mFullDrawBatchStateCPUTimeMS.ToString("F4") + "/SOACall" + fastInitStats.mFullDrawSOACallCPUTimeMS.ToString("F4") + "/Mesh" + fastInitStats.mFullDrawMeshCPUTimeMS.ToString("F4") + "/Cleanup" + fastInitStats.mFullDrawCleanupCPUTimeMS.ToString("F4") + " | Mesh=Prepare" + fastInitStats.mFullDrawMeshPrepareCPUTimeMS.ToString("F4") + "/SetOrder" + fastInitStats.mFullDrawSetOrderCPUTimeMS.ToString("F4") + "/IndexBuild" + fastInitStats.mIndexBuildCPUTimeMS.ToString("F4") + "/BatchRun" + fastInitStats.mBatchPatchRunsCPUTimeMS.ToString("F4") + "/IndexPrepare" + fastInitStats.mFullDrawIndexPrepareCPUTimeMS.ToString("F4") + "/IndexUpload" + fastInitStats.mIndexUploadCPUTimeMS.ToString("F4") + "/Compact" + fastInitStats.mFullDrawCompactIndexModeCount + "/BatchApply" + fastInitStats.mBatchBuildCPUTimeMS.ToString("F4") + "/Finalize" + fastInitStats.mFullDrawMeshFinalizeCPUTimeMS.ToString("F4") + "/Residual" + fullDrawMeshResidualMS.ToString("F4") + " | CanvasResidual=" + fullDrawCanvasResidualMS.ToString("F4") + " | StageResidual=" + fullDrawStageResidualMS.ToString("F4") + " | DiagnosticOnly=True");
+		logV197OneFrameDirtyBreakdown(fastInitStats);
+		benchmarkLog("[V254 Priority Inputs] Context=OneFrame | Create=Fast" + fastCreateMS.ToString("F4") + "/UGUI" + uguiCreateMS.ToString("F4") + "ms | FirstFullFlush=Fast" + fastFirstFlushMS.ToString("F4") + "/UGUI" + uguiFirstFlushMS.ToString("F4") + "ms | Ready=Fast" + fastReadyMS.ToString("F4") + "/UGUI" + uguiReadyMS.ToString("F4") + "ms | FlushStage=Dirty" + fastInitStats.mDirtyProcessStageCPUTimeMS.ToString("F4") + "/Draw" + fastInitStats.mDrawStructureStageCPUTimeMS.ToString("F4") + "/Deferred" + fastInitStats.mDeferredStructureFlushCPUTimeMS.ToString("F4") + "/Clip" + fastInitStats.mClipStructureCPUTimeMS.ToString("F4") + "/Capacity" + fastInitStats.mVertexCapacityStageCPUTimeMS.ToString("F4") + "/Visibility" + fastInitStats.mVisibilityStageCPUTimeMS.ToString("F4") + " | Draw=BatchState" + fastInitStats.mFullDrawBatchStateCPUTimeMS.ToString("F4") + "/SOA" + fastInitStats.mFullDrawSOACallCPUTimeMS.ToString("F4") + "/Mesh" + fastInitStats.mFullDrawMeshCPUTimeMS.ToString("F4") + " | Deferred=Hierarchy" + fastInitStats.mDeferredHierarchyCollectCPUTimeMS.ToString("F4") + "/TransformRange" + fastInitStats.mDeferredTransformRangeCPUTimeMS.ToString("F4") + "/RuntimeSync" + fastInitStats.mDeferredRuntimeSyncCPUTimeMS.ToString("F4") + " | DiagnosticOnly=True");
+		benchmarkLog("[V125 Batch Slot Validation] LogicalBatch=" + logicalBatchCount + " | SubmitDrawRuns=" + submitDrawRunCount +
 			" | ActiveSubMeshes=" + activeSubMeshCount + " | MeshSubMeshes=" + meshSubMeshCount +
 			" | MaterialSlots=" + materialSlotCount + " | Capacity=" + subMeshCapacity +
-			" | Expected=" + expectedActiveSlots + " | Valid=" + batchSlotValid);
+			" | ExpectedSubmitSlots=" + expectedActiveSlots + " | Valid=" + batchSlotValid);
 		benchmarkLog("[V125 OneFrame TotalReady] FastGUI=" + fastReadyMS.ToString("F4") +
 			"ms | UGUI=" + uguiReadyMS.ToString("F4") + "ms | UGUI/Fast=" +
 			(fastReadyMS > 0.000001 ? (uguiReadyMS / fastReadyMS).ToString("F2") : "0.00") + "x" +
 			" | Order=FastGUIThenUGUI");
+		benchmarkLog("[README Creation] Items=" + mItemCount + " | CreateFast=" + fastCreateMS.ToString("F4") + "ms | CreateUGUI=" + uguiCreateMS.ToString("F4") + "ms | CreateU/F=" + (fastCreateMS > 0.000001 ? (uguiCreateMS / fastCreateMS).ToString("F2") : "N/A") + "x | FirstFlushFast=" + fastFirstFlushMS.ToString("F4") + "ms | FirstFlushUGUI=" + uguiFirstFlushMS.ToString("F4") + "ms | FlushU/F=" + (fastFirstFlushMS > 0.000001 ? (uguiFirstFlushMS / fastFirstFlushMS).ToString("F2") : "N/A") + "x | ReadyFast=" + fastReadyMS.ToString("F4") + "ms | ReadyUGUI=" + uguiReadyMS.ToString("F4") + "ms | ReadyU/F=" + (fastReadyMS > 0.000001 ? (uguiReadyMS / fastReadyMS).ToString("F2") : "N/A") + "x");
 		if (mRunSparseSOAValidation)
 		{
 			createSparseSOAValidation();
@@ -981,12 +1321,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		int fastMeshVertexCount = fastRenderer != null ? fastRenderer.getMeshVertexCount() : 0;
 		int fastLiveVertexCount = fastRenderer != null ? fastRenderer.getLiveVertexCount() : 0;
 		int fastCurrentIndexCount = fastRenderer != null ? fastRenderer.getCurrentIndexCount() : 0;
-		int fastBatchCount = fastRenderer != null ? fastRenderer.getBatchCount() : 0;
+		int fastLogicalBatchCount = fastRenderer != null ? fastRenderer.getLogicalBatchCount() : 0;
+		int fastSubmitDrawRunCount = fastRenderer != null ? fastRenderer.getBatchCount() : 0;
 		bool fastRendererEnabled = fastRenderer != null && fastRenderer.getRenderer() != null && fastRenderer.getRenderer().enabled;
-		bool fastRenderValid = fastLiveVertexCount > 4 && fastCurrentIndexCount > 6 && fastBatchCount > 0 && fastRendererEnabled;
+		bool fastRenderValid = fastLiveVertexCount > 4 && fastCurrentIndexCount > 6 && fastLogicalBatchCount > 0 && fastSubmitDrawRunCount > 0 && fastRendererEnabled;
 		benchmarkLog("[V125 Init Render Validation] MeshVertexCount=" + fastMeshVertexCount +
 			" | LiveVertices=" + fastLiveVertexCount + " | CurrentIndices=" + fastCurrentIndexCount +
-			" | BatchCount=" + fastBatchCount + " | RendererEnabled=" + fastRendererEnabled +
+			" | LogicalBatch=" + fastLogicalBatchCount + " | SubmitDrawRuns=" + fastSubmitDrawRunCount + " | RendererEnabled=" + fastRendererEnabled +
 			" | VertexBackend=" + (fastRenderer != null ? fastRenderer.getVertexUploadBackend().ToString() : "None") +
 			" | IndexBackend=" + (fastRenderer != null ? fastRenderer.getIndexUploadBackend().ToString() : "None") +
 			" | GPUIndexCapacity=" + (fastRenderer != null ? fastRenderer.getGPUIndexCapacity() : 0) +
@@ -1013,7 +1354,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		{
 			return;
 		}
-		BenchmarkTarget target = SANDWICH_ORDER[mSegmentIndex];
+		BenchmarkTarget[] sandwichOrder = getActiveSandwichOrder();
+		BenchmarkTarget target = sandwichOrder[mSegmentIndex];
 		long mutationStart = Stopwatch.GetTimestamp();
 		executeMutation(TEST_CASES[mCaseIndex], target);
 		mLastMutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
@@ -1095,7 +1437,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 			return;
 		}
-		accumulateSampleFrame(SANDWICH_ORDER[mSegmentIndex]);
+		accumulateSampleFrame(getActiveSandwichOrder()[mSegmentIndex]);
 		if (now - mPhaseStartTime < Mathf.Max(mSampleTime, 0.1f))
 		{
 			return;
@@ -1120,13 +1462,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	}
 	protected void logCPUCheckpoint(string phase)
 	{
-		if (mCaseIndex < 0 || mCaseIndex >= TEST_CASES.Length || mSegmentIndex < 0 || mSegmentIndex >= SANDWICH_ORDER.Length)
+		if (mCaseIndex < 0 || mCaseIndex >= TEST_CASES.Length || mSegmentIndex < 0 || mSegmentIndex >= getActiveSandwichOrder().Length)
 		{
 			return;
 		}
 		benchmarkLog("[V125 CPU Checkpoint] Case=" + getCaseName(TEST_CASES[mCaseIndex]) +
-			" | Segment=" + (mSegmentIndex + 1) + "/" + SANDWICH_ORDER.Length +
-			" | Phase=" + phase + " | Target=" + SANDWICH_ORDER[mSegmentIndex] +
+			" | Segment=" + (mSegmentIndex + 1) + "/" + getActiveSandwichOrder().Length +
+			" | Phase=" + phase + " | Target=" + getActiveSandwichOrder()[mSegmentIndex] +
 			" | Elapsed=" + (Time.realtimeSinceStartup - mInitializationStartTime).ToString("F2") + "s");
 		flushBenchmarkAnalysisCheckpoint();
 	}
@@ -1149,7 +1491,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mPhase = BenchmarkPhase.Warmup;
 		mPhaseStartTime = Time.realtimeSinceStartup;
 		benchmarkLog("[FastUI vs UGUI Inventory V1] 开始:" + getCaseName(TEST_CASES[mCaseIndex]) + " | Segment:" +
-			(mSegmentIndex + 1) + "/4 | Target:" + SANDWICH_ORDER[mSegmentIndex] + " | Warmup:" + mWarmupTime.ToString("F2") + "s");
+			(mSegmentIndex + 1) + "/" + getActiveSandwichOrder().Length + " | Target:" + getActiveSandwichOrder()[mSegmentIndex] + " | Warmup:" + mWarmupTime.ToString("F2") + "s");
 		logCPUCheckpoint("Begin");
 	}
 	protected void beginSampling()
@@ -1178,11 +1520,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			return;
 		}
 		mCurrentSegment.mFrameworkMS += stats.mCPUTimeMS;
-		mCurrentSegment.mFastBatchCount += stats.mBatchCount;
+		mCurrentSegment.mFastBatchCount += mFastCanvas.getLogicalBatchCount();
 		mCurrentSegment.mFastRebuiltVertices += stats.mRebuiltVertexCount;
 		mCurrentSegment.mFastSimpleQuadGeometryFastPathElements += stats.mSimpleQuadGeometryFastPathElementCount;
 		mCurrentSegment.mFastSimpleTextECSFastPathElements += stats.mSimpleTextECSFastPathElementCount;
 		mCurrentSegment.mFastSimpleTextECSFastPathGlyphs += stats.mSimpleTextECSFastPathGlyphCount;
+		mCurrentSegment.mFastSimpleNumberUVOnlyElements += stats.mSimpleNumberUVOnlyElementCount;
+		mCurrentSegment.mFastSimpleNumberUVOnlyGlyphs += stats.mSimpleNumberUVOnlyGlyphCount;
 		mCurrentSegment.mFastSimpleTextBatchQueued += stats.mSimpleTextBatchQueuedCount;
 		mCurrentSegment.mFastSimpleTextBatchRejected += stats.mSimpleTextBatchRejectedCount;
 		mCurrentSegment.mFastSimpleTextBatchWorks += stats.mSimpleTextBatchWorkCount;
@@ -1202,6 +1546,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mCurrentSegment.mFastTransformPositionBatchMerged += stats.mTransformPositionBatchMergedCount;
 		mCurrentSegment.mFastTransformPositionBatchRanges += stats.mTransformPositionBatchRangeCount;
 		mCurrentSegment.mFastTransformPositionBatchElements += stats.mTransformPositionBatchElementCount;
+		mCurrentSegment.mFastTransformPositionBatchContiguousFast += stats.mTransformPositionBatchContiguousSlotFastCount;
+		mCurrentSegment.mFastTransformPositionBatchLegacyScan += stats.mTransformPositionBatchLegacyScanCount;
+		mCurrentSegment.mFastTransformPositionBatchSlotMapFast += stats.mTransformPositionBatchSlotMapFastCount;
 		mCurrentSegment.mFastTransformPositionBatchMS += stats.mTransformPositionBatchCPUTimeMS;
 		mCurrentSegment.mFastClipRoots += stats.mClipRootCount;
 		mCurrentSegment.mFastStencilReaders += stats.mClippedElementCount;
@@ -1252,6 +1599,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mCurrentSegment.mFastBatchFusedDirectMS += stats.mBatchFusedDirectCPUTimeMS;
 		mCurrentSegment.mFastVisibilityBuildMS += stats.mVisibilityBuildCPUTimeMS;
 		mCurrentSegment.mFastClipStructureMS += stats.mClipStructureCPUTimeMS;
+		mCurrentSegment.mFastClipCullMS += stats.mClipCullCPUTimeMS;
+		mCurrentSegment.mFastClipCullFullScanElements += stats.mClipCullFullScanElementCount;
+		mCurrentSegment.mFastClipCullIncrementalElements += stats.mClipCullIncrementalElementCount;
+		mCurrentSegment.mFastClipCullCachedBoundsElements += stats.mClipCullCachedClipBoundsElementCount;
+		mCurrentSegment.mFastClipTranslationElements += stats.mClipTranslationElementCount;
+		mCurrentSegment.mFastClipTranslationRanges += stats.mClipTranslationRangeCount;
+		mCurrentSegment.mFastClipSubmitCullToggles += stats.mClipSubmitCullToggleCount;
+		mCurrentSegment.mFastClipSubmitCullDeferredFrames += stats.mClipSubmitCullDeferredFrameCount;
 		mCurrentSegment.mFastHierarchyResumeMS += stats.mHierarchyResumeCPUTimeMS;
 		mCurrentSegment.mFastPositionFastPathMS += stats.mPositionFastPathCPUTimeMS;
 		mCurrentSegment.mFastMatrixFastPathMS += stats.mMatrixFastPathCPUTimeMS;
@@ -1263,10 +1618,16 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mSegmentResults[mSegmentIndex] = mCurrentSegment;
 		logCPUCheckpoint("SampleComplete");
 		++mSegmentIndex;
-		if (mSegmentIndex < SANDWICH_ORDER.Length)
+		BenchmarkTarget[] sandwichOrder = getActiveSandwichOrder();
+		if (mSegmentIndex < sandwichOrder.Length)
 		{
 			beginSegment();
 			return;
+		}
+		if (mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression)
+		{
+			mSegmentResults[2] = mSegmentResults[1];
+			mSegmentResults[3] = mSegmentResults[0];
 		}
 		reportCurrentCase();
 		flushBenchmarkAnalysisCheckpoint();
@@ -1299,6 +1660,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		double fastSimpleQuadGeometry = average(fastA.getFastSimpleQuadGeometryFastPathAverage(), fastB.getFastSimpleQuadGeometryFastPathAverage());
 		double fastSimpleTextECS = average(fastA.getFastSimpleTextECSFastPathAverage(), fastB.getFastSimpleTextECSFastPathAverage());
 		double fastSimpleTextGlyphs = average(fastA.getFastSimpleTextECSGlyphAverage(), fastB.getFastSimpleTextECSGlyphAverage());
+		double fastSimpleNumberUVOnly = average(fastA.getFastSimpleNumberUVOnlyElementAverage(), fastB.getFastSimpleNumberUVOnlyElementAverage());
+		double fastSimpleNumberUVOnlyGlyphs = average(fastA.getFastSimpleNumberUVOnlyGlyphAverage(), fastB.getFastSimpleNumberUVOnlyGlyphAverage());
 		double fastTextBatchQueued = average(fastA.getFastSimpleTextBatchQueuedAverage(), fastB.getFastSimpleTextBatchQueuedAverage());
 		double fastTextBatchRejected = average(fastA.getFastSimpleTextBatchRejectedAverage(), fastB.getFastSimpleTextBatchRejectedAverage());
 		double fastTextBatchWorks = average(fastA.getFastSimpleTextBatchWorkAverage(), fastB.getFastSimpleTextBatchWorkAverage());
@@ -1318,6 +1681,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		double fastPositionBatchMerged = average(fastA.getFastTransformPositionBatchMergedAverage(), fastB.getFastTransformPositionBatchMergedAverage());
 		double fastPositionBatchRanges = average(fastA.getFastTransformPositionBatchRangeAverage(), fastB.getFastTransformPositionBatchRangeAverage());
 		double fastPositionBatchElements = average(fastA.getFastTransformPositionBatchElementAverage(), fastB.getFastTransformPositionBatchElementAverage());
+		double fastPositionBatchContiguousFast = average(fastA.getFastTransformPositionBatchContiguousFastAverage(), fastB.getFastTransformPositionBatchContiguousFastAverage());
+		double fastPositionBatchLegacyScan = average(fastA.getFastTransformPositionBatchLegacyScanAverage(), fastB.getFastTransformPositionBatchLegacyScanAverage());
+		double fastPositionBatchSlotMapFast = average(fastA.getFastTransformPositionBatchSlotMapFastAverage(), fastB.getFastTransformPositionBatchSlotMapFastAverage());
 		double fastPositionBatchMS = average(fastA.getFastTransformPositionBatchMSAverage(), fastB.getFastTransformPositionBatchMSAverage());
 		double fastClipRoots = average(fastA.getFastClipRootAverage(), fastB.getFastClipRootAverage());
 		double fastStencilReaders = average(fastA.getFastStencilReaderAverage(), fastB.getFastStencilReaderAverage());
@@ -1369,6 +1735,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | Stable:" + stable +
 			" | FastBatch:" + fastBatch.ToString("F1") + " | FastRebuildVerts:" + fastVerts.ToString("F1") +
 			" | FastQuadGeo:" + fastSimpleQuadGeometry.ToString("F1") + " | FastTextECS:E" + fastSimpleTextECS.ToString("F1") + "/G" + fastSimpleTextGlyphs.ToString("F1") +
+			" | NumberUV0:E" + fastSimpleNumberUVOnly.ToString("F1") + "/G" + fastSimpleNumberUVOnlyGlyphs.ToString("F1") +
 			" | TextBatch:Q" + fastTextBatchQueued.ToString("F1") + "/R" + fastTextBatchRejected.ToString("F1") +
 			"/W" + fastTextBatchWorks.ToString("F1") + "/G" + fastTextBatchGlyphs.ToString("F1") +
 			"/P" + fastTextBatchPrepare.ToString("F4") + "/A" + fastTextBatchApply.ToString("F4") +
@@ -1378,7 +1745,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | RenderOrigin:S" + fastRenderOriginShifts.ToString("F2") + "/A" + fastRenderOriginAffected.ToString("F1") +
 			"/C" + fastRenderOriginCompensation.ToString("F1") + "/Saved" + fastRenderOriginSaved.ToString("F1") +
 			" | PosBatch:I" + fastPositionBatchInputs.ToString("F1") + "/M" + fastPositionBatchMerged.ToString("F1") +
-			"/R" + fastPositionBatchRanges.ToString("F1") + "/E" + fastPositionBatchElements.ToString("F1") + "/CPU" + fastPositionBatchMS.ToString("F4") +
+			"/R" + fastPositionBatchRanges.ToString("F1") + "/E" + fastPositionBatchElements.ToString("F1") +
+			"/Direct" + fastPositionBatchContiguousFast.ToString("F2") + "/Legacy" + fastPositionBatchLegacyScan.ToString("F2") +
+			"/Map" + fastPositionBatchSlotMapFast.ToString("F2") + "/CPU" + fastPositionBatchMS.ToString("F4") +
 			" | SOA:Build" + fastSOABuildCount.ToString("F2") + "/CPU" + fastSOABuildMS.ToString("F4") + "ms" +
 			" Lane" + fastSOALaneRefreshCount.ToString("F2") + "/Dirty" + fastSOADirtyLaneCount.ToString("F2") + "/CPU" + fastSOALaneRefreshMS.ToString("F4") + "ms" +
 			" | Stencil:R" + fastClipRoots.ToString("F1") + "/Reader" + fastStencilReaders.ToString("F1") +
@@ -1395,6 +1764,8 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | CanvasSkip:" + fastCanvasVisibilitySkips.ToString("F2") +
 			" | StatePatch:A" + fastStateActivePatch.ToString("F1") + "/V" + fastStateVisiblePatch.ToString("F1") + "/C" + fastStateCullPatch.ToString("F1") +
 			" | ClipResume:F" + fastClipResume.ToString("F1") + "/D" + fastClipResumeDirty.ToString("F1"));
+		double readmeRatio = fastScoped > 0.000001 ? uguiScoped / fastScoped : 0.0;
+		benchmarkLog("[README CPU] Case=" + getCaseName(TEST_CASES[mCaseIndex]) + " | Fast=" + fastScoped.ToString("F4") + "ms | UGUI=" + uguiScoped.ToString("F4") + "ms | U/F=" + readmeRatio.ToString("F2") + "x | FastSpread=" + fastSpread.ToString("F1") + "% | UGUISpread=" + uguiSpread.ToString("F1") + "% | Stable=" + stable);
 		if (mLogFastCPUStageBreakdown)
 		{
 			reportFastCPUStageBreakdown(getCaseName(TEST_CASES[mCaseIndex]), fastA, fastB, fastFramework);
@@ -1412,7 +1783,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		double visibilityApply = average(fastA.getFastVisibilityStateApplyAverage(), fastB.getFastVisibilityStateApplyAverage());
 		double indexBatch = average(fastA.getFastReorderedIndexBatchMSAverage(), fastB.getFastReorderedIndexBatchMSAverage());
 		double indexBatchOverhead = average(fastA.getFastReorderedIndexBatchOverheadMSAverage(), fastB.getFastReorderedIndexBatchOverheadMSAverage());
-		double clip = average(fastA.getFastClipStructureAverage(), fastB.getFastClipStructureAverage());
+		double clipStructure = average(fastA.getFastClipStructureAverage(), fastB.getFastClipStructureAverage());
+		double clipCull = average(fastA.getFastClipCullAverage(), fastB.getFastClipCullAverage());
+		double clip = clipStructure + clipCull;
 		double hierarchy = average(fastA.getFastHierarchyResumeAverage(), fastB.getFastHierarchyResumeAverage());
 		double soaBuild = average(fastA.getFastSOABuildAverage(), fastB.getFastSOABuildAverage());
 		double soaLane = average(fastA.getFastSOALaneRefreshAverage(), fastB.getFastSOALaneRefreshAverage());
@@ -1429,7 +1802,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | Visibility=" + visibility.ToString("F4") +
 			" | VisibilityApply=" + visibilityApply.ToString("F4") +
 			" | IndexBatch=" + indexBatch.ToString("F4") + "/Overhead=" + indexBatchOverhead.ToString("F4") +
-			" | Clip=" + clip.ToString("F4") +
+			" | Clip=" + clip.ToString("F4") + "(Structure=" + clipStructure.ToString("F4") + "/Cull=" + clipCull.ToString("F4") + ")" +
 			" | Hierarchy=" + hierarchy.ToString("F4") +
 			" | SOA=" + (soaBuild + soaLane).ToString("F4") +
 			" | Known=" + known.ToString("F4") +
@@ -1454,6 +1827,13 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			"/Material=" + batchMaterial.ToString("F4") +
 			"/Texture=" + batchTexture.ToString("F4") +
 			"/Fused=" + batchFused.ToString("F4") +
+			" | ClipCull:Full=" + average(fastA.getFastClipCullFullScanAverage(), fastB.getFastClipCullFullScanAverage()).ToString("F1") +
+			"/Incremental=" + average(fastA.getFastClipCullIncrementalAverage(), fastB.getFastClipCullIncrementalAverage()).ToString("F1") +
+			"/CachedBounds=" + average(fastA.getFastClipCullCachedBoundsAverage(), fastB.getFastClipCullCachedBoundsAverage()).ToString("F1") +
+			"/Translated=" + average(fastA.getFastClipTranslationElementAverage(), fastB.getFastClipTranslationElementAverage()).ToString("F1") +
+			"/Ranges=" + average(fastA.getFastClipTranslationRangeAverage(), fastB.getFastClipTranslationRangeAverage()).ToString("F1") +
+			"/Toggle=" + average(fastA.getFastClipSubmitCullToggleAverage(), fastB.getFastClipSubmitCullToggleAverage()).ToString("F2") +
+			"/Deferred=" + average(fastA.getFastClipSubmitCullDeferredAverage(), fastB.getFastClipSubmitCullDeferredAverage()).ToString("F2") +
 			" | MutationSide:PositionFast=" + positionFast.ToString("F4") +
 			"/PositionBatch=" + positionBatch.ToString("F4") +
 			"/MatrixFast=" + matrixFast.ToString("F4") +
@@ -1495,6 +1875,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 				++closeCount;
 			}
 		}
+		benchmarkLog("[README CPU Summary] Cases=" + TEST_CASES.Length + " | Stable=" + stableCount + " | FastLowerBy10PctOrMore=" + fastClearlyLower + " | UGUILowerBy10PctOrMore=" + uguiClearlyLower + " | Within10Pct=" + closeCount);
 		benchmarkLog("================ FastUI vs UGUI Real-World Inventory Benchmark V1 Complete =================\n" +
 			"StableCases:" + stableCount + "/" + TEST_CASES.Length +
 			" | FastUI ScopedCPU Lower>=10%:" + fastClearlyLower +
@@ -1513,17 +1894,33 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected IEnumerator runRenderValidation()
 	{
 		mRenderWarmupFrames = Mathf.Max(mRenderWarmupFrames, 1);
-		mRenderSampleFrames = Mathf.Max(mRenderSampleFrames, 10);
-		mGPUPrimeFrames = Mathf.Max(mGPUPrimeFrames, 2);
+		mRenderSampleFrames = Mathf.Max(mRenderSampleFrames, isFullIntensityProfile() ? 10 : FAST_REGRESSION_MIN_RENDER_SAMPLE_FRAMES);
+		mGPUPrimeFrames = Mathf.Max(mGPUPrimeFrames, isFullIntensityProfile() ? 2 : 1);
 		mFrameTimingEnabled = FrameTimingManager.IsFeatureEnabled();
+		mGPUFrameTimingAvailable = false;
 		startRenderRecorders();
 		benchmarkLog("================ FastUI vs UGUI Render Validation V2 =================\n" +
 			"Scope:每个Segment只启用一个Inventory Root | WarmupFrames:" + mRenderWarmupFrames + " | SampleFrames:" + mRenderSampleFrames +
 			" | GPUPrimeFrames:" + mGPUPrimeFrames + " | FastSOA:" + mFastEnableSOA + " | SuggestedSOA:" + mFastEnableSuggestedSOA +
-			" | FrameTimingStats:" + mFrameTimingEnabled);
+			" | FrameTimingStats:" + mFrameTimingEnabled + " | Profile:" + mBenchmarkProfile + " | GPUCalibration:" + mFrameTimingEnabled);
 		if (!mFrameTimingEnabled)
 		{
 			benchmarkLogError("[FastUI vs UGUI Render V2] Frame Timing Stats未启用，GPU数据将不可用。当前版本普通Build/Build And Run会自动启用；若仍为False，请检查Editor构建日志中的FastGUI Benchmark Build预处理输出.");
+		}
+		mRenderGPUCalibrationRecords.Clear();
+		mGPUMeasurementBaselineStartValid = false;
+		mGPUMeasurementBaselineEndValid = false;
+		if (mFrameTimingEnabled)
+		{
+			yield return runGPUMeasurementEmptyBaseline(true);
+			if (mBenchmarkAborted)
+			{
+				yield break;
+			}
+			mGPUFrameTimingAvailable = mGPUMeasurementBaselineStart.mGPUTimingFrames > 0;
+			benchmarkLog("[FastUI GPU Timing Capability] FeatureEnabled=True | EmptyBaselineValidFrames=" + mGPUMeasurementBaselineStart.mGPUTimingFrames +
+				" | EmptyBaselineInvalidFrames=" + mGPUMeasurementBaselineStart.mGPUInvalidTimingFrames +
+				" | State=" + (mGPUFrameTimingAvailable ? "Available" : "UnavailableUntilValidRenderSample"));
 		}
 		yield return runRenderCase("静态背包", null);
 		if (mBenchmarkAborted)
@@ -1577,14 +1974,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		// 正式Render V2 Case保持原采样参数不动；只在重负荷Case刚结束时追加一个短Warm-State诊断。
 		// 这样可比较开头Cold/Idle状态与刚经历重负荷后的GPU时间，不破坏历史Benchmark连续性。
-		if (mRunGPUWarmStateRepeatValidation)
+		if (mRunGPUWarmStateRepeatValidation && (isFullIntensityProfile() || mGPUFrameTimingAvailable))
 		{
 			int oldWarmupFrames = mRenderWarmupFrames;
 			int oldSampleFrames = mRenderSampleFrames;
 			int oldGPUPrimeFrames = mGPUPrimeFrames;
-			mRenderWarmupFrames = 2;
-			mRenderSampleFrames = 30;
-			mGPUPrimeFrames = 4;
+			mRenderWarmupFrames = getGPUWarmRepeatWarmupFrames();
+			mRenderSampleFrames = getGPUWarmRepeatSampleFrames();
+			mGPUPrimeFrames = getGPUWarmRepeatPrimeFrames();
 			benchmarkLog("================ GPU Warm-State Repeat Validation =================\n" +
 				"Scope:DiagnosticOnly | WarmupFrames:" + mRenderWarmupFrames + " | SampleFrames:" + mRenderSampleFrames + " | GPUPrimeFrames:" + mGPUPrimeFrames);
 			yield return runRenderCase("GPU复测/静态背包", null);
@@ -1623,6 +2020,29 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			{
 				yield break;
 			}
+			yield return runV244CompactClipInteriorHoleAB();
+			if (mBenchmarkAborted)
+			{
+				yield break;
+			}
+			yield return runV249MaterialFragmentationCompactIndexAB();
+			if (mBenchmarkAborted)
+			{
+				yield break;
+			}
+		}
+		if (mFrameTimingEnabled && (isFullIntensityProfile() || mGPUFrameTimingAvailable))
+		{
+			yield return runGPUMeasurementEmptyBaseline(false);
+			if (mBenchmarkAborted)
+			{
+				yield break;
+			}
+			reportGPUMeasurementCalibration();
+		}
+		else if (mFrameTimingEnabled)
+		{
+			benchmarkLog("[FastUI GPU Measurement Calibration] Baseline=Unavailable | Reason=NoValidGPUTiming | CaseCount=" + mRenderGPUCalibrationRecords.Count);
 		}
 		stopRenderRecorders();
 		mFrameTimingEnabled = false;
@@ -1632,7 +2052,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		resetBothToBaseline();
 		Canvas.ForceUpdateCanvases();
-		benchmarkLog("================ FastUI vs UGUI Render Validation V2 Complete =================");
+		benchmarkLog("================ FastUI vs UGUI Render Validation V2 Complete =================\n" +
+			"[V256 Render Complete] Profile=" + mBenchmarkProfile + " | GPUCalibration=" + (mGPUMeasurementBaselineStartValid && mGPUMeasurementBaselineEndValid) +
+			" | GPUTimingAvailable=" + mGPUFrameTimingAvailable + " | CalibrationCases=" + mRenderGPUCalibrationRecords.Count +
+			" | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
 		completeAllBenchmark();
 	}
 	protected void completeAllBenchmark()
@@ -1646,11 +2069,17 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			return;
 		}
 		mAllBenchmarkComplete = true;
-		benchmarkLog(FastUITextBenchmark.run(mFont));
-		benchmarkLog(runIsolatedFastTextMultiAtlasFallbackBenchmark());
-		benchmarkLog(FastUIBurstPositionBenchmark.run());
-		// V54改为独立Canvas，避免Benchmark临时FastText/FastTextAtlasRun污染正式Inventory的RenderRegistry。
-		// 最终仍执行一次延迟恢复，保证所有Object.Destroy完成后正式Canvas处于可验证的Stable文字状态。
+		if (mBenchmarkProfile == BenchmarkExecutionProfile.FullRegression)
+		{
+			benchmarkLog(FastUITextBenchmark.run(mFont));
+			benchmarkLog(runIsolatedFastTextMultiAtlasFallbackBenchmark());
+			benchmarkLog(FastUIBurstPositionBenchmark.run());
+		}
+		else if (isReadmeFullProfile())
+		{
+			benchmarkLog("[V256 README FastGUI-Only Microbenchmarks] FastTextSimple=False | MultiAtlasFallback=False | BurstPosition=False | Reason=NotFastGUIVsUGUIComparison");
+		}
+		// 最终执行一次延迟恢复，保证正式Canvas处于可验证状态。
 		StartCoroutine(recoverFastUIAfterAllBenchmark());
 	}
 	// V54会创建/销毁多组FastTextAtlasRun。验证必须使用独立Canvas，不能把测试节点挂到正式Inventory Canvas上。
@@ -1679,6 +2108,1099 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			}
 		}
 	}
+
+	protected void markV197DirtyPriorityElements(FastUIRenderElement[] elements, FastUIDirtyFlags flags, out int markedCount, out int textCount)
+	{
+		markedCount = 0;
+		textCount = 0;
+		if (elements == null || mFastCanvas == null) { return; }
+		for (int i = 0; i < elements.Length; ++i)
+		{
+			FastUIRenderElement element = elements[i];
+			if (element == null || element.getCanvas() != mFastCanvas || element.getVertexSlot() < 0) { continue; }
+			FastText text = element as FastText;
+			if (text != null && (flags & FastUIDirtyFlags.Geometry) != 0)
+			{
+				mFastCanvas.markTextElementGeometryDirty(text);
+				FastUIDirtyFlags remaining = flags & ~FastUIDirtyFlags.Geometry;
+				if (remaining != FastUIDirtyFlags.None) { mFastCanvas.markElementDirty(element, remaining); }
+				++textCount;
+			}
+			else
+			{
+				mFastCanvas.markElementDirty(element, flags);
+			}
+			++markedCount;
+		}
+	}
+	protected void logV197DirtyPriorityBreakdown(string context, FastUIDirtyFlags flags, int markedCount, int markedTextCount, FastUIFrameStats stats)
+	{
+		double residual = getV197DirtyBuildResidual(stats);
+		double processOverhead = Math.Max(0.0, stats.mDirtyProcessStageCPUTimeMS - stats.mBuildVertexCPUTimeMS);
+		double textTotal = stats.mSimpleTextBatchPrepareCPUTimeMS + stats.mSimpleTextBatchApplyCPUTimeMS;
+		benchmarkLog("[V254 Dirty Priority Breakdown] Context=" + context + " | Flags=" + flags + " | Marked=" + markedCount + "/Text" + markedTextCount +
+			" | Process=" + stats.mDirtyProcessStageCPUTimeMS.ToString("F4") + "ms | Build=" + stats.mBuildVertexCPUTimeMS.ToString("F4") + "ms" +
+			" | Elements=Initial" + stats.mInitialDirtyElementCount + "/Runtime" + stats.mRuntimeDirtyElementCount +
+			" | TextBatch=" + textTotal.ToString("F4") + "ms(P=" + stats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") + "/A=" + stats.mSimpleTextBatchApplyCPUTimeMS.ToString("F4") + "/Init=" + stats.mInitialDirtyTextBatchElementCount + "/Run=" + stats.mRuntimeDirtyTextBatchElementCount + ")" +
+			" | Geometry=" + stats.mDirtyGeometryCPUTimeMS.ToString("F4") + "ms(Quad=" + stats.mDirtySimpleQuadGeometryCPUTimeMS.ToString("F4") + "#" + stats.mSimpleQuadGeometryFastPathElementCount + "/TextDirect=" + stats.mDirtySimpleTextDirectGeometryCPUTimeMS.ToString("F4") + "#" + stats.mSimpleTextDirectGeometryElementCount + "/Generic=" + stats.mDirtyGenericGeometryCPUTimeMS.ToString("F4") + "#" + stats.mGenericGeometryElementCount + ")" +
+			" | RuntimeQuadBatch=F" + stats.mRuntimeSimpleQuadBatchFrameCount + "/Candidate" + stats.mRuntimeSimpleQuadBatchCandidateCount + "/Built" + stats.mRuntimeSimpleQuadBatchElementCount + "/V" + stats.mRuntimeSimpleQuadBatchVertexCount + "/Fallback" + stats.mRuntimeSimpleQuadBatchFallbackCount + "/CPU" + stats.mRuntimeSimpleQuadBatchCPUTimeMS.ToString("F4") + "ms/Partition" + stats.mRuntimeSimpleQuadPartitionCPUTimeMS.ToString("F4") + "ms/Scan" + stats.mRuntimeSimpleQuadPartitionScanCount + "/Remain" + stats.mRuntimeSimpleQuadRemainingDirtyCount +
+			"/Hot=Element" + stats.mRuntimeSimpleQuadElementResolveCPUTimeMS.ToString("F4") + "/Transform" + stats.mRuntimeSimpleQuadTransformSyncCPUTimeMS.ToString("F4") + "/Geometry" + stats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS.ToString("F4") + "/Write" + stats.mRuntimeSimpleQuadPositionWriteCPUTimeMS.ToString("F4") + "/Range" + stats.mRuntimeSimpleQuadDirtyRangeCPUTimeMS.ToString("F4") + "/Finalize" + stats.mRuntimeSimpleQuadStateFinalizeCPUTimeMS.ToString("F4") + "/Residual" + Math.Max(0.0, stats.mRuntimeSimpleQuadBatchCPUTimeMS - stats.mRuntimeSimpleQuadElementResolveCPUTimeMS - stats.mRuntimeSimpleQuadTransformSyncCPUTimeMS - stats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS - stats.mRuntimeSimpleQuadPositionWriteCPUTimeMS - stats.mRuntimeSimpleQuadDirtyRangeCPUTimeMS - stats.mRuntimeSimpleQuadStateFinalizeCPUTimeMS).ToString("F4") +
+			"/Mode=Identity" + stats.mRuntimeSimpleQuadGeometryDirectIdentityCPUTimeMS.ToString("F4") + "#" + stats.mRuntimeSimpleQuadGeometryDirectIdentityCount + "/Affine" + stats.mRuntimeSimpleQuadGeometryDirectAffineCPUTimeMS.ToString("F4") + "#" + stats.mRuntimeSimpleQuadGeometryDirectAffineCount + "/Matrix" + stats.mRuntimeSimpleQuadGeometryMatrixCPUTimeMS.ToString("F4") + "#" + stats.mRuntimeSimpleQuadGeometryMatrixCount +
+			" | Incremental=Color" + stats.mDirtyColorOnlyCPUTimeMS.ToString("F4") + "/UV" + stats.mDirtyUVOnlyCPUTimeMS.ToString("F4") + "/Delta" + stats.mDirtyPositionDeltaCPUTimeMS.ToString("F4") +
+			" | TransformCount=" + stats.mTransformDirtyElementCount + " | GeometryCount=" + stats.mGeometryDirtyElementCount + " | ColorCount=" + stats.mColorDirtyElementCount + " | UVCount=" + stats.mUVDirtyElementCount +
+			" | RangeFinalize=" + stats.mDirtyRangeFinalizeCPUTimeMS.ToString("F4") + " | QueueApply=" + stats.mLeafPositionDeltaQueueApplyCPUTimeMS.ToString("F4") +
+			" | BuildResidual=" + residual.ToString("F4") + " | ProcessOverhead=" + processOverhead.ToString("F4") +
+			" | Instrumentation=True | DiagnosticOnly=True | DoNotCompareAbsoluteToFormalFirstFlush=True");
+		FastUITextPrepareBreakdown detail = stats.mSimpleTextPrepareBreakdown;
+		if (detail.mAttemptCount <= 0) { return; }
+		double topKnown = stats.mSimpleTextPrepareStateResolveCPUTimeMS + detail.mLocalStateCPUTimeMS + detail.mLayoutCPUTimeMS + detail.mPersistentRangeCPUTimeMS + detail.mSlotPrepareCPUTimeMS + detail.mAlignmentCPUTimeMS + detail.mMatrixCPUTimeMS + detail.mWorkAppendCPUTimeMS;
+		double topOther = Math.Max(0.0, stats.mSimpleTextBatchPrepareCPUTimeMS - topKnown);
+		double layoutKnown = detail.mLayoutResetCPUTimeMS + detail.mSimpleEligibilityCPUTimeMS + detail.mSimpleMetricsCPUTimeMS + detail.mGlyphCacheAcquireCPUTimeMS + detail.mGlyphColumnResolveCPUTimeMS + detail.mGlyphBuildCPUTimeMS + detail.mLayoutFinalizeCPUTimeMS + detail.mGenericLayoutCPUTimeMS + detail.mMetadataSyncCPUTimeMS;
+		double layoutOther = Math.Max(0.0, detail.mLayoutCPUTimeMS - layoutKnown);
+		double perAttemptUS = stats.mSimpleTextBatchPrepareCPUTimeMS * 1000.0 / Math.Max(detail.mAttemptCount, 1);
+		benchmarkLog("[V254 Dirty Priority Text] Context=" + context + " | Prepare=" + stats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") + "ms/Attempt=" + detail.mAttemptCount + "/Work=" + stats.mSimpleTextBatchWorkCount + "/Rejected=" + stats.mSimpleTextBatchRejectedCount + "/PerAttempt=" + perAttemptUS.ToString("F3") + "us" +
+			" | Top=StateResolve" + stats.mSimpleTextPrepareStateResolveCPUTimeMS.ToString("F4") + "/LocalState" + detail.mLocalStateCPUTimeMS.ToString("F4") + "/Layout" + detail.mLayoutCPUTimeMS.ToString("F4") + "/Range" + detail.mPersistentRangeCPUTimeMS.ToString("F4") + "/Slot" + detail.mSlotPrepareCPUTimeMS.ToString("F4") + "/Align" + detail.mAlignmentCPUTimeMS.ToString("F4") + "/Matrix" + detail.mMatrixCPUTimeMS.ToString("F4") + "/WorkAppend" + detail.mWorkAppendCPUTimeMS.ToString("F4") + "/Other" + topOther.ToString("F4") +
+			" | Layout=Rebuild" + detail.mLayoutRebuildCount + "/Reuse" + detail.mLayoutReuseCount + "/Simple" + detail.mSimpleLayoutCount + "/Generic" + detail.mGenericLayoutCount +
+			" | LayoutDetail=Reset" + detail.mLayoutResetCPUTimeMS.ToString("F4") + "/Eligibility" + detail.mSimpleEligibilityCPUTimeMS.ToString("F4") + "/Metrics" + detail.mSimpleMetricsCPUTimeMS.ToString("F4") + "/CacheAcquire" + detail.mGlyphCacheAcquireCPUTimeMS.ToString("F4") + "/Columns" + detail.mGlyphColumnResolveCPUTimeMS.ToString("F4") + "/GlyphBuild" + detail.mGlyphBuildCPUTimeMS.ToString("F4") + "/Finalize" + detail.mLayoutFinalizeCPUTimeMS.ToString("F4") + "/Generic" + detail.mGenericLayoutCPUTimeMS.ToString("F4") + "/Metadata" + detail.mMetadataSyncCPUTimeMS.ToString("F4") + "/Other" + layoutOther.ToString("F4") + " | DiagnosticOnly=True");
+	}
+	protected FastUIFrameStats runV197DirtyPriorityMode(string context, FastUIRenderElement[] elements, FastUIDirtyFlags flags)
+	{
+		markV197DirtyPriorityElements(elements, flags, out int markedCount, out int textCount);
+		FastUIFrameStats stats = mFastCanvas.flushFrameNow();
+		logV197DirtyPriorityBreakdown(context, flags, markedCount, textCount, stats);
+		return stats;
+	}
+	protected RuntimeSimpleQuadRectBasisSample measureRuntimeSimpleQuadRectBasisSample(FastUIRenderElement[] elements, bool enabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		mFastCanvas.setRuntimeSimpleQuadRectBasisMatrixGeometryEnabled(enabled);
+		markV197DirtyPriorityElements(elements, FastUIDirtyFlags.Geometry, out _, out _);
+		long startTick = Stopwatch.GetTimestamp();
+		FastUIFrameStats stats = mFastCanvas.flushFrameNow();
+		double flushMS = (Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new RuntimeSimpleQuadRectBasisSample
+		{
+			mFlushMS = flushMS,
+			mStats = stats,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mVertexHashValid = hashValid,
+		};
+	}
+	protected bool tryCaptureRuntimeSimpleQuadToleranceSnapshot(out RuntimeSimpleQuadToleranceSnapshot snapshot)
+	{
+		snapshot = null;
+		if (mFastCanvas == null) { return false; }
+		FastUIMeshRenderer renderer = mFastCanvas.getMeshRenderer();
+		if (renderer == null) { return false; }
+		var ranges = renderer.getGeometryRangeECS();
+		var positions = renderer.getPositionECS();
+		var colors = renderer.getColorECS();
+		var uvs = renderer.getUVECS();
+		if (ranges == null || positions == null || colors == null || uvs == null) { return false; }
+		var starts = ranges.getVertexStartColumn();
+		var counts = ranges.getVertexCountColumn();
+		var positionColumn = positions.getPositionColumn();
+		var colorColumn = colors.getColorColumn();
+		var uvColumn = uvs.getUVColumn();
+		bool tmpLayout = renderer.isTMPVertexLayoutEnabled();
+		var tmpUV0ECS = tmpLayout ? renderer.getTMPUV0ECS() : null;
+		var tmpUV2ECS = tmpLayout ? renderer.getTMPUV2ECS() : null;
+		if (tmpLayout && (tmpUV0ECS == null || tmpUV2ECS == null)) { return false; }
+		var tmpUV0Column = tmpLayout ? tmpUV0ECS.getUVColumn() : default;
+		var tmpUV2Column = tmpLayout ? tmpUV2ECS.getUVColumn() : default;
+		int slotSpan = Mathf.Min(renderer.getSlotSpan(), ranges.Count);
+		int[] slotCounts = new int[slotSpan];
+		int logicalVertexCount = 0;
+		for (int slot = 0; slot < slotSpan; ++slot)
+		{
+			int start = starts[slot];
+			int count = counts[slot];
+			if (start < 0 || count <= 0) { continue; }
+			if (start > int.MaxValue - count || start + count > positions.Count || start + count > colors.Count || start + count > uvs.Count) { return false; }
+			if (tmpLayout && (start + count > tmpUV0ECS.Count || start + count > tmpUV2ECS.Count)) { return false; }
+			slotCounts[slot] = count;
+			logicalVertexCount += count;
+		}
+		if (logicalVertexCount <= 0) { return false; }
+		RuntimeSimpleQuadToleranceSnapshot result = new RuntimeSimpleQuadToleranceSnapshot
+		{
+			mSlotCounts = slotCounts,
+			mPositions = new Vector3[logicalVertexCount],
+			mUVs = new Vector2[logicalVertexCount],
+			mColors = new Color32[logicalVertexCount],
+			mTMPUV0 = tmpLayout ? new Vector4[logicalVertexCount] : null,
+			mTMPUV2 = tmpLayout ? new Vector2[logicalVertexCount] : null,
+			mLogicalVertexCount = logicalVertexCount,
+			mTMPLayout = tmpLayout,
+		};
+		int write = 0;
+		for (int slot = 0; slot < slotSpan; ++slot)
+		{
+			int count = slotCounts[slot];
+			if (count <= 0) { continue; }
+			int start = starts[slot];
+			for (int i = 0; i < count; ++i)
+			{
+				int vertex = start + i;
+				result.mPositions[write] = positionColumn[vertex];
+				result.mUVs[write] = uvColumn[vertex];
+				result.mColors[write] = colorColumn[vertex];
+				if (tmpLayout)
+				{
+					result.mTMPUV0[write] = tmpUV0Column[vertex];
+					result.mTMPUV2[write] = tmpUV2Column[vertex];
+				}
+				++write;
+			}
+		}
+		result.mIndexHashValid = tryCaptureLogicalIndexHash(out result.mIndexHash, out result.mIndexCount);
+		snapshot = result;
+		return write == logicalVertexCount && result.mIndexHashValid;
+	}
+	protected RuntimeSimpleQuadToleranceResult compareCurrentRuntimeSimpleQuadGeometry(RuntimeSimpleQuadToleranceSnapshot baseline)
+	{
+		RuntimeSimpleQuadToleranceResult result = new RuntimeSimpleQuadToleranceResult
+		{
+			mCompared = baseline != null,
+			mStructureExact = true,
+			mPositionWithinTolerance = false,
+			mUVWithinTolerance = false,
+			mColorExact = true,
+			mIndexExact = false,
+			mWorstSlot = -1,
+			mWorstVertex = -1,
+		};
+		if (baseline == null || mFastCanvas == null) { return result; }
+		FastUIMeshRenderer renderer = mFastCanvas.getMeshRenderer();
+		if (renderer == null) { return result; }
+		var ranges = renderer.getGeometryRangeECS();
+		var positions = renderer.getPositionECS();
+		var colors = renderer.getColorECS();
+		var uvs = renderer.getUVECS();
+		if (ranges == null || positions == null || colors == null || uvs == null) { return result; }
+		bool tmpLayout = renderer.isTMPVertexLayoutEnabled();
+		if (tmpLayout != baseline.mTMPLayout) { result.mStructureExact = false; return result; }
+		var starts = ranges.getVertexStartColumn();
+		var counts = ranges.getVertexCountColumn();
+		var positionColumn = positions.getPositionColumn();
+		var colorColumn = colors.getColorColumn();
+		var uvColumn = uvs.getUVColumn();
+		var tmpUV0ECS = tmpLayout ? renderer.getTMPUV0ECS() : null;
+		var tmpUV2ECS = tmpLayout ? renderer.getTMPUV2ECS() : null;
+		if (tmpLayout && (tmpUV0ECS == null || tmpUV2ECS == null)) { result.mStructureExact = false; return result; }
+		var tmpUV0Column = tmpLayout ? tmpUV0ECS.getUVColumn() : default;
+		var tmpUV2Column = tmpLayout ? tmpUV2ECS.getUVColumn() : default;
+		int slotSpan = Mathf.Min(renderer.getSlotSpan(), ranges.Count);
+		if (slotSpan != baseline.mSlotCounts.Length) { result.mStructureExact = false; return result; }
+		int read = 0;
+		double positionDeltaSum = 0.0;
+		for (int slot = 0; slot < slotSpan; ++slot)
+		{
+			int currentCount = counts[slot];
+			if (currentCount < 0) { currentCount = 0; }
+			if (currentCount != baseline.mSlotCounts[slot]) { result.mStructureExact = false; return result; }
+			if (currentCount <= 0) { continue; }
+			int start = starts[slot];
+			if (start < 0 || start > int.MaxValue - currentCount || start + currentCount > positions.Count || start + currentCount > colors.Count || start + currentCount > uvs.Count) { result.mStructureExact = false; return result; }
+			if (tmpLayout && (start + currentCount > tmpUV0ECS.Count || start + currentCount > tmpUV2ECS.Count)) { result.mStructureExact = false; return result; }
+			for (int i = 0; i < currentCount; ++i)
+			{
+				if (read >= baseline.mLogicalVertexCount) { result.mStructureExact = false; return result; }
+				int vertex = start + i;
+				Vector3 legacyPosition = baseline.mPositions[read];
+				Vector3 candidatePosition = positionColumn[vertex];
+				float dx = Mathf.Abs(candidatePosition.x - legacyPosition.x);
+				float dy = Mathf.Abs(candidatePosition.y - legacyPosition.y);
+				float dz = Mathf.Abs(candidatePosition.z - legacyPosition.z);
+				float positionDelta = Mathf.Max(dx, Mathf.Max(dy, dz));
+				positionDeltaSum += positionDelta;
+				if (candidatePosition.x != legacyPosition.x || candidatePosition.y != legacyPosition.y || candidatePosition.z != legacyPosition.z) { ++result.mDifferentPositionVertexCount; }
+				if (positionDelta > result.mMaxPositionDelta)
+				{
+					result.mMaxPositionDelta = positionDelta;
+					result.mWorstSlot = slot;
+					result.mWorstVertex = i;
+					result.mWorstLegacyPosition = legacyPosition;
+					result.mWorstCandidatePosition = candidatePosition;
+				}
+				Vector2 legacyUV = baseline.mUVs[read];
+				Vector2 candidateUV = uvColumn[vertex];
+				float uvDelta = Mathf.Max(Mathf.Abs(candidateUV.x - legacyUV.x), Mathf.Abs(candidateUV.y - legacyUV.y));
+				bool uvDifferent = candidateUV.x != legacyUV.x || candidateUV.y != legacyUV.y;
+				if (tmpLayout)
+				{
+					Vector4 legacyTMPUV0 = baseline.mTMPUV0[read];
+					Vector4 candidateTMPUV0 = tmpUV0Column[vertex];
+					Vector2 legacyTMPUV2 = baseline.mTMPUV2[read];
+					Vector2 candidateTMPUV2 = tmpUV2Column[vertex];
+					uvDelta = Mathf.Max(uvDelta, Mathf.Abs(candidateTMPUV0.x - legacyTMPUV0.x));
+					uvDelta = Mathf.Max(uvDelta, Mathf.Abs(candidateTMPUV0.y - legacyTMPUV0.y));
+					uvDelta = Mathf.Max(uvDelta, Mathf.Abs(candidateTMPUV0.z - legacyTMPUV0.z));
+					uvDelta = Mathf.Max(uvDelta, Mathf.Abs(candidateTMPUV0.w - legacyTMPUV0.w));
+					uvDelta = Mathf.Max(uvDelta, Mathf.Abs(candidateTMPUV2.x - legacyTMPUV2.x));
+					uvDelta = Mathf.Max(uvDelta, Mathf.Abs(candidateTMPUV2.y - legacyTMPUV2.y));
+					uvDifferent |= candidateTMPUV0.x != legacyTMPUV0.x || candidateTMPUV0.y != legacyTMPUV0.y || candidateTMPUV0.z != legacyTMPUV0.z || candidateTMPUV0.w != legacyTMPUV0.w || candidateTMPUV2.x != legacyTMPUV2.x || candidateTMPUV2.y != legacyTMPUV2.y;
+				}
+				if (uvDifferent) { ++result.mDifferentUVVertexCount; }
+				if (uvDelta > result.mMaxUVDelta) { result.mMaxUVDelta = uvDelta; }
+				Color32 legacyColor = baseline.mColors[read];
+				Color32 candidateColor = colorColumn[vertex];
+				if (candidateColor.r != legacyColor.r || candidateColor.g != legacyColor.g || candidateColor.b != legacyColor.b || candidateColor.a != legacyColor.a)
+				{
+					++result.mDifferentColorVertexCount;
+					result.mColorExact = false;
+				}
+				++read;
+			}
+		}
+		if (read != baseline.mLogicalVertexCount) { result.mStructureExact = false; return result; }
+		result.mAveragePositionDelta = read > 0 ? (float)(positionDeltaSum / read) : 0.0f;
+		result.mPositionWithinTolerance = result.mMaxPositionDelta <= RUNTIME_SIMPLE_QUAD_POSITION_TOLERANCE;
+		result.mUVWithinTolerance = result.mMaxUVDelta <= RUNTIME_SIMPLE_QUAD_UV_TOLERANCE;
+		bool indexHashValid = tryCaptureLogicalIndexHash(out ulong indexHash, out int indexCount);
+		result.mIndexExact = baseline.mIndexHashValid && indexHashValid && baseline.mIndexHash == indexHash && baseline.mIndexCount == indexCount;
+		result.mValid = result.mStructureExact && result.mPositionWithinTolerance && result.mUVWithinTolerance && result.mColorExact && result.mIndexExact;
+		return result;
+	}
+	protected void logRuntimeSimpleQuadRectBasisAB(RuntimeSimpleQuadRectBasisSample legacyA, RuntimeSimpleQuadRectBasisSample fastA, RuntimeSimpleQuadRectBasisSample fastB, RuntimeSimpleQuadRectBasisSample legacyB, int expectedCount, bool toleranceSnapshotValid)
+	{
+		double legacyFlush = (legacyA.mFlushMS + legacyB.mFlushMS) * 0.5;
+		double fastFlush = (fastA.mFlushMS + fastB.mFlushMS) * 0.5;
+		double legacyBuild = (legacyA.mStats.mBuildVertexCPUTimeMS + legacyB.mStats.mBuildVertexCPUTimeMS) * 0.5;
+		double fastBuild = (fastA.mStats.mBuildVertexCPUTimeMS + fastB.mStats.mBuildVertexCPUTimeMS) * 0.5;
+		double legacyBatch = (legacyA.mStats.mRuntimeSimpleQuadBatchCPUTimeMS + legacyB.mStats.mRuntimeSimpleQuadBatchCPUTimeMS) * 0.5;
+		double fastBatch = (fastA.mStats.mRuntimeSimpleQuadBatchCPUTimeMS + fastB.mStats.mRuntimeSimpleQuadBatchCPUTimeMS) * 0.5;
+		double legacyGeometry = (legacyA.mStats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS + legacyB.mStats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS) * 0.5;
+		double fastGeometry = (fastA.mStats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS + fastB.mStats.mRuntimeSimpleQuadGeometryCalcCPUTimeMS) * 0.5;
+		int legacyCount = Math.Min(legacyA.mStats.mRuntimeSimpleQuadGeometryMatrixCount, legacyB.mStats.mRuntimeSimpleQuadGeometryMatrixCount);
+		int fastCount = Math.Min(fastA.mStats.mRuntimeSimpleQuadGeometryMatrixCount, fastB.mStats.mRuntimeSimpleQuadGeometryMatrixCount);
+		bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && fastA.mVertexHashValid && fastB.mVertexHashValid;
+		bool exactHashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == fastA.mVertexHash && legacyA.mVertexHash == fastB.mVertexHash &&
+			legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastA.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastB.mLogicalVertexCount;
+		bool legacyStable = legacyA.mVertexHashValid && legacyB.mVertexHashValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount;
+		bool countValid = legacyCount == expectedCount && fastCount == expectedCount;
+		bool toleranceCompared = toleranceSnapshotValid && fastA.mTolerance.mCompared && fastB.mTolerance.mCompared && legacyB.mTolerance.mCompared;
+		bool structureExact = toleranceCompared && fastA.mTolerance.mStructureExact && fastB.mTolerance.mStructureExact && legacyB.mTolerance.mStructureExact;
+		bool positionValid = toleranceCompared && fastA.mTolerance.mPositionWithinTolerance && fastB.mTolerance.mPositionWithinTolerance;
+		bool uvValid = toleranceCompared && fastA.mTolerance.mUVWithinTolerance && fastB.mTolerance.mUVWithinTolerance;
+		bool colorExact = toleranceCompared && fastA.mTolerance.mColorExact && fastB.mTolerance.mColorExact;
+		bool indexExact = toleranceCompared && fastA.mTolerance.mIndexExact && fastB.mTolerance.mIndexExact;
+		bool numericValid = toleranceCompared && fastA.mTolerance.mValid && fastB.mTolerance.mValid && legacyB.mTolerance.mValid;
+		bool valid = countValid && legacyStable && numericValid;
+		RuntimeSimpleQuadToleranceResult worst = fastA.mTolerance.mMaxPositionDelta >= fastB.mTolerance.mMaxPositionDelta ? fastA.mTolerance : fastB.mTolerance;
+		float maxPositionDelta = Mathf.Max(fastA.mTolerance.mMaxPositionDelta, fastB.mTolerance.mMaxPositionDelta);
+		float avgPositionDelta = (fastA.mTolerance.mAveragePositionDelta + fastB.mTolerance.mAveragePositionDelta) * 0.5f;
+		float maxUVDelta = Mathf.Max(fastA.mTolerance.mMaxUVDelta, fastB.mTolerance.mMaxUVDelta);
+		int differentPositionVertices = Math.Max(fastA.mTolerance.mDifferentPositionVertexCount, fastB.mTolerance.mDifferentPositionVertexCount);
+		int differentUVVertices = Math.Max(fastA.mTolerance.mDifferentUVVertexCount, fastB.mTolerance.mDifferentUVVertexCount);
+		int differentColorVertices = Math.Max(fastA.mTolerance.mDifferentColorVertexCount, fastB.mTolerance.mDifferentColorVertexCount);
+		benchmarkLog("[V254 Runtime SimpleQuad Rect Basis Matrix A/B] FormalBenchmark=False | Order=Legacy-Basis-Basis-Legacy" +
+			" | Flush=" + legacyFlush.ToString("F4") + "->" + fastFlush.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyFlush, fastFlush).ToString("F1") + "%" +
+			" | Build=" + legacyBuild.ToString("F4") + "->" + fastBuild.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyBuild, fastBuild).ToString("F1") + "%" +
+			" | BatchCPU=" + legacyBatch.ToString("F4") + "->" + fastBatch.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyBatch, fastBatch).ToString("F1") + "%" +
+			" | Geometry=" + legacyGeometry.ToString("F4") + "->" + fastGeometry.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyGeometry, fastGeometry).ToString("F1") + "%" +
+			" | MatrixCount=" + legacyCount + "->" + fastCount + "/Expected=" + expectedCount + "/CountValid=" + countValid +
+			" | VertexHashExact=" + (hashesValid ? (exactHashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + fastA.mVertexHash.ToString("X16") + "/LegacyStable=" + legacyStable +
+			" | Tolerance=Position<=" + RUNTIME_SIMPLE_QUAD_POSITION_TOLERANCE.ToString("G") + "/UV<=" + RUNTIME_SIMPLE_QUAD_UV_TOLERANCE.ToString("G") + "/ColorExact/IndexExact" +
+			" | Numeric=MaxPosDelta" + maxPositionDelta.ToString("G9") + "/AvgPosDelta" + avgPositionDelta.ToString("G9") + "/PosDiffVertices" + differentPositionVertices +
+			"/MaxUVDelta" + maxUVDelta.ToString("G9") + "/UVDiffVertices" + differentUVVertices + "/ColorDiffVertices" + differentColorVertices +
+			"/StructureExact" + structureExact + "/PositionValid" + positionValid + "/UVValid" + uvValid + "/ColorExact" + colorExact + "/IndexExact" + indexExact +
+			" | Worst=Slot" + worst.mWorstSlot + "/Vertex" + worst.mWorstVertex + "/Legacy(" + worst.mWorstLegacyPosition.x.ToString("G9") + "," + worst.mWorstLegacyPosition.y.ToString("G9") + "," + worst.mWorstLegacyPosition.z.ToString("G9") + ")" +
+			"/Basis(" + worst.mWorstCandidatePosition.x.ToString("G9") + "," + worst.mWorstCandidatePosition.y.ToString("G9") + "," + worst.mWorstCandidatePosition.z.ToString("G9") + ")" +
+			" | LogicalVertices=" + fastA.mLogicalVertexCount + " | SubmittedGeometry=Unchanged | NumericValid=" + numericValid + " | Valid=" + valid);
+	}
+	protected RuntimeSlicedDirectSample measureRuntimeSlicedDirectSample(FastImage[] images, bool directEnabled)
+	{
+		mFastCanvas.setRuntimeSlicedDirectGeometryEnabled(directEnabled);
+		int markedCount = 0;
+		if (images != null)
+		{
+			for (int i = 0; i < images.Length; ++i)
+			{
+				FastImage image = images[i];
+				if (image == null || image.getCanvas() != mFastCanvas || image.getVertexSlot() < 0) { continue; }
+				mFastCanvas.markElementDirty(image, FastUIDirtyFlags.Geometry);
+				++markedCount;
+			}
+		}
+		long startTick = Stopwatch.GetTimestamp();
+		FastUIFrameStats stats = mFastCanvas.flushFrameNow();
+		double flushMS = (Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new RuntimeSlicedDirectSample
+		{
+			mFlushMS = flushMS,
+			mStats = stats,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mMarkedCount = markedCount,
+			mVertexHashValid = hashValid,
+		};
+	}
+	protected void logRuntimeSlicedDirectAB(RuntimeSlicedDirectSample legacyA, RuntimeSlicedDirectSample directA, RuntimeSlicedDirectSample directB, RuntimeSlicedDirectSample legacyB, int expectedCount)
+	{
+		double legacyFlush = (legacyA.mFlushMS + legacyB.mFlushMS) * 0.5;
+		double directFlush = (directA.mFlushMS + directB.mFlushMS) * 0.5;
+		double legacyGeneric = (legacyA.mStats.mDirtyGenericGeometryCPUTimeMS + legacyB.mStats.mDirtyGenericGeometryCPUTimeMS) * 0.5;
+		double directGeneric = (directA.mStats.mDirtyGenericGeometryCPUTimeMS + directB.mStats.mDirtyGenericGeometryCPUTimeMS) * 0.5;
+		double flushImprove = legacyFlush > 0.0 ? (legacyFlush - directFlush) * 100.0 / legacyFlush : 0.0;
+		double genericImprove = legacyGeneric > 0.0 ? (legacyGeneric - directGeneric) * 100.0 / legacyGeneric : 0.0;
+		bool countValid = legacyA.mMarkedCount == expectedCount && legacyB.mMarkedCount == expectedCount && directA.mMarkedCount == expectedCount && directB.mMarkedCount == expectedCount &&
+			legacyA.mStats.mGenericGeometryElementCount == expectedCount && legacyB.mStats.mGenericGeometryElementCount == expectedCount &&
+			directA.mStats.mGenericGeometryElementCount == expectedCount && directB.mStats.mGenericGeometryElementCount == expectedCount;
+		bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && directA.mVertexHashValid && directB.mVertexHashValid;
+		bool hashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == directA.mVertexHash && legacyA.mVertexHash == directB.mVertexHash &&
+			legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == directA.mLogicalVertexCount && legacyA.mLogicalVertexCount == directB.mLogicalVertexCount;
+		bool valid = countValid && hashMatch;
+		benchmarkLog("[V254 Runtime Sliced Direct Geometry A/B] FormalBenchmark=False | Order=LegacyBuilder-Direct-Direct-LegacyBuilder" +
+			" | Flush=" + legacyFlush.ToString("F4") + "->" + directFlush.ToString("F4") + "ms/Improve=" + flushImprove.ToString("F1") + "%" +
+			" | Generic=" + legacyGeneric.ToString("F4") + "->" + directGeneric.ToString("F4") + "ms/Improve=" + genericImprove.ToString("F1") + "%" +
+			" | Sliced=" + expectedCount + "/CountValid=" + countValid +
+			" | VertexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + directA.mVertexHash.ToString("X16") +
+			" | LogicalVertices=" + directA.mLogicalVertexCount + " | Valid=" + valid);
+	}
+	protected bool tryCaptureLogicalIndexHash(out ulong hash, out int indexCount)
+	{
+		hash = 1469598103934665603UL;
+		indexCount = 0;
+		if (mFastCanvas == null) { return false; }
+		FastUIMeshRenderer renderer = mFastCanvas.getMeshRenderer();
+		if (renderer == null) { return false; }
+		indexCount = renderer.getCurrentIndexCount();
+		for (int i = 0; i < indexCount; ++i)
+		{
+			if (!renderer.tryGetRawIndex(i, out int value)) { return false; }
+			unchecked
+			{
+				hash ^= (uint)value;
+				hash *= 1099511628211UL;
+			}
+		}
+		return true;
+	}
+	protected DenseIndexDirectSample measureDenseIndexDirectSample(bool directEnabled, int mutationStep)
+	{
+		// 正式高压场景使用Stable Index。A/B固定锁定Stable，避免误测Compact Dense路径。
+		if (mFastCanvas.getCompactIndexMode()) { mFastCanvas.setCompactIndexMode(false); }
+		// Baseline恢复固定使用生产Direct路径，测量窗口只切换目标Dense写入实现。
+		mFastCanvas.setDenseIndexDirectWriteEnabled(true);
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		mMutationStep = mutationStep;
+		mFastCanvas.setDenseIndexDirectWriteEnabled(directEnabled);
+		executeStressMixedRefresh(BenchmarkTarget.FastUI);
+		long startTick = Stopwatch.GetTimestamp();
+		FastUIFrameStats stats = mFastCanvas.flushFrameNow();
+		double flushMS = (Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
+		bool hashValid = tryCaptureLogicalIndexHash(out ulong hash, out int indexCount);
+		return new DenseIndexDirectSample
+		{
+			mFlushMS = flushMS,
+			mStats = stats,
+			mIndexHash = hash,
+			mIndexCount = indexCount,
+			mIndexHashValid = hashValid,
+		};
+	}
+	protected void logDenseIndexDirectAB(DenseIndexDirectSample legacyA, DenseIndexDirectSample directA, DenseIndexDirectSample directB, DenseIndexDirectSample legacyB)
+	{
+		double legacyFlush = (legacyA.mFlushMS + legacyB.mFlushMS) * 0.5;
+		double directFlush = (directA.mFlushMS + directB.mFlushMS) * 0.5;
+		double legacyBatch = (legacyA.mStats.mReorderedIndexBatchCPUTimeMS + legacyB.mStats.mReorderedIndexBatchCPUTimeMS) * 0.5;
+		double directBatch = (directA.mStats.mReorderedIndexBatchCPUTimeMS + directB.mStats.mReorderedIndexBatchCPUTimeMS) * 0.5;
+		double legacyBuild = (legacyA.mStats.mIndexBuildCPUTimeMS + legacyB.mStats.mIndexBuildCPUTimeMS) * 0.5;
+		double directBuild = (directA.mStats.mIndexBuildCPUTimeMS + directB.mStats.mIndexBuildCPUTimeMS) * 0.5;
+		double legacyOverhead = (legacyA.mStats.mReorderedIndexBatchOverheadCPUTimeMS + legacyB.mStats.mReorderedIndexBatchOverheadCPUTimeMS) * 0.5;
+		double directOverhead = (directA.mStats.mReorderedIndexBatchOverheadCPUTimeMS + directB.mStats.mReorderedIndexBatchOverheadCPUTimeMS) * 0.5;
+		double flushImprove = legacyFlush > 0.0 ? (legacyFlush - directFlush) * 100.0 / legacyFlush : 0.0;
+		double batchImprove = legacyBatch > 0.0 ? (legacyBatch - directBatch) * 100.0 / legacyBatch : 0.0;
+		double buildImprove = legacyBuild > 0.0 ? (legacyBuild - directBuild) * 100.0 / legacyBuild : 0.0;
+		bool denseValid = legacyA.mStats.mReorderedIndexBatchDenseScanCount > 0 && legacyB.mStats.mReorderedIndexBatchDenseScanCount > 0 && directA.mStats.mReorderedIndexBatchDenseScanCount > 0 && directB.mStats.mReorderedIndexBatchDenseScanCount > 0;
+		bool hashesValid = legacyA.mIndexHashValid && legacyB.mIndexHashValid && directA.mIndexHashValid && directB.mIndexHashValid;
+		bool hashMatch = hashesValid && legacyA.mIndexHash == legacyB.mIndexHash && legacyA.mIndexHash == directA.mIndexHash && legacyA.mIndexHash == directB.mIndexHash && legacyA.mIndexCount == legacyB.mIndexCount && legacyA.mIndexCount == directA.mIndexCount && legacyA.mIndexCount == directB.mIndexCount;
+		bool stableModeValid = !mFastCanvas.getCompactIndexMode();
+		bool valid = denseValid && hashMatch && stableModeValid;
+		benchmarkLog("[V254 Dense Index Direct Write A/B] FormalBenchmark=False | Order=LegacyDense-DirectDense-DirectDense-LegacyDense" +
+			" | Flush=" + legacyFlush.ToString("F4") + "->" + directFlush.ToString("F4") + "ms/Improve=" + flushImprove.ToString("F1") + "%" +
+			" | IndexBatch=" + legacyBatch.ToString("F4") + "->" + directBatch.ToString("F4") + "ms/Improve=" + batchImprove.ToString("F1") + "%" +
+			" | IndexBuild=" + legacyBuild.ToString("F4") + "->" + directBuild.ToString("F4") + "ms/Improve=" + buildImprove.ToString("F1") + "%" +
+			" | Overhead=" + legacyOverhead.ToString("F4") + "->" + directOverhead.ToString("F4") + "ms" +
+			" | IndexMode=Stable/StableModeValid=" + stableModeValid + " | DenseValid=" + denseValid + " | IndexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + directA.mIndexHash.ToString("X16") +
+			" | IndexCount=" + directA.mIndexCount + " | Valid=" + valid);
+	}
+	protected void runV197DirtyPriorityDiagnostic()
+	{
+		if (mFastCanvas == null || mFastRoot == null) { return; }
+		FastUIRenderElement[] elements = mFastRoot.GetComponentsInChildren<FastUIRenderElement>(true);
+		int textCount = 0;
+		int imageSimpleCount = 0;
+		int imageSimpleCandidateCount = 0;
+		int imageSlicedCount = 0;
+		int imageTiledCount = 0;
+		int imageFilledCount = 0;
+		int imagePreserveAspectCount = 0;
+		int otherCount = 0;
+		for (int i = 0; i < elements.Length; ++i)
+		{
+			FastUIRenderElement element = elements[i];
+			if (element == null || element.getCanvas() != mFastCanvas || element.getVertexSlot() < 0) { continue; }
+			if (element is FastText) { ++textCount; continue; }
+			FastImage image = element as FastImage;
+			if (image == null) { ++otherCount; continue; }
+			if (image.getPreserveAspect()) { ++imagePreserveAspectCount; }
+			switch (image.getType())
+			{
+				case FastUIImageType.Simple:
+					++imageSimpleCount;
+					if (!image.getPreserveAspect()) { ++imageSimpleCandidateCount; }
+					break;
+				case FastUIImageType.Sliced: ++imageSlicedCount; break;
+				case FastUIImageType.Tiled: ++imageTiledCount; break;
+				case FastUIImageType.Filled: ++imageFilledCount; break;
+			}
+		}
+		FastImage[] slicedImages = new FastImage[imageSlicedCount];
+		int slicedWrite = 0;
+		for (int i = 0; i < elements.Length && slicedWrite < slicedImages.Length; ++i)
+		{
+			FastImage image = elements[i] as FastImage;
+			if (image == null || image.getCanvas() != mFastCanvas || image.getVertexSlot() < 0 || image.getType() != FastUIImageType.Sliced) { continue; }
+			slicedImages[slicedWrite++] = image;
+		}
+		benchmarkLog("[V254 Dirty Priority Diagnostic] Stage=Begin | ElementsFound=" + elements.Length + " | Composition=Text" + textCount + "/ImageSimple" + imageSimpleCount + "/ImageSliced" + imageSlicedCount + "/ImageTiled" + imageTiledCount + "/ImageFilled" + imageFilledCount + "/PreserveAspect" + imagePreserveAspectCount + "/Other" + otherCount + " | ExistingInventory=True | AfterFormalBenchmarks=True | RuntimeSimpleQuadBatch=ProductionDefault | RuntimeSimpleQuadCachedState=ProductionDefault | RuntimeSlicedDirectGeometry=ProductionDefault | RuntimeTextAxisAlignedApply=RejectedOff | DenseIndexDirectWrite=ProductionDefault | CoalescedTextMutationFastReplace=RejectedOff | DeferredClipTranslationRecovery=ProductionDefault | PrimaryAtlasTextDeferredRunSync=RejectedOff | TransformPositionBatchSlotMap=ProductionDefault | ClipBoundsCachedCull=ProductionDefault | DiagnosticDoesNotChangeProductionAlgorithm=True");
+		bool previousBreakdown = mFastCanvas.isDirtyStageBreakdownEnabled();
+		mFastCanvas.setDirtyStageBreakdownEnabled(true);
+		bool previousSlicedDirect = mFastCanvas.isRuntimeSlicedDirectGeometryEnabled();
+		bool previousRectBasisMatrix = mFastCanvas.isRuntimeSimpleQuadRectBasisMatrixGeometryEnabled();
+		try
+		{
+			RuntimeSimpleQuadRectBasisSample matrixLegacyA = measureRuntimeSimpleQuadRectBasisSample(elements, false);
+			bool toleranceSnapshotValid = tryCaptureRuntimeSimpleQuadToleranceSnapshot(out RuntimeSimpleQuadToleranceSnapshot toleranceSnapshot);
+			RuntimeSimpleQuadRectBasisSample matrixFastA = measureRuntimeSimpleQuadRectBasisSample(elements, true);
+			matrixFastA.mTolerance = compareCurrentRuntimeSimpleQuadGeometry(toleranceSnapshot);
+			RuntimeSimpleQuadRectBasisSample matrixFastB = measureRuntimeSimpleQuadRectBasisSample(elements, true);
+			matrixFastB.mTolerance = compareCurrentRuntimeSimpleQuadGeometry(toleranceSnapshot);
+			RuntimeSimpleQuadRectBasisSample matrixLegacyB = measureRuntimeSimpleQuadRectBasisSample(elements, false);
+			matrixLegacyB.mTolerance = compareCurrentRuntimeSimpleQuadGeometry(toleranceSnapshot);
+			logRuntimeSimpleQuadRectBasisAB(matrixLegacyA, matrixFastA, matrixFastB, matrixLegacyB, imageSimpleCandidateCount, toleranceSnapshotValid);
+			mFastCanvas.setRuntimeSimpleQuadRectBasisMatrixGeometryEnabled(true);
+			RuntimeSlicedDirectSample slicedLegacyA = measureRuntimeSlicedDirectSample(slicedImages, false);
+			RuntimeSlicedDirectSample slicedDirectA = measureRuntimeSlicedDirectSample(slicedImages, true);
+			RuntimeSlicedDirectSample slicedDirectB = measureRuntimeSlicedDirectSample(slicedImages, true);
+			RuntimeSlicedDirectSample slicedLegacyB = measureRuntimeSlicedDirectSample(slicedImages, false);
+			logRuntimeSlicedDirectAB(slicedLegacyA, slicedDirectA, slicedDirectB, slicedLegacyB, imageSlicedCount);
+			mFastCanvas.setRuntimeSlicedDirectGeometryEnabled(previousSlicedDirect);
+			bool previousDenseIndexDirect = mFastCanvas.getDenseIndexDirectWriteEnabled();
+			bool previousCompactIndexMode = mFastCanvas.getCompactIndexMode();
+			int previousMutationStep = mMutationStep;
+			DenseIndexDirectSample denseLegacyA = measureDenseIndexDirectSample(false, 173);
+			DenseIndexDirectSample denseDirectA = measureDenseIndexDirectSample(true, 173);
+			DenseIndexDirectSample denseDirectB = measureDenseIndexDirectSample(true, 173);
+			DenseIndexDirectSample denseLegacyB = measureDenseIndexDirectSample(false, 173);
+			logDenseIndexDirectAB(denseLegacyA, denseDirectA, denseDirectB, denseLegacyB);
+			mFastCanvas.setDenseIndexDirectWriteEnabled(previousDenseIndexDirect);
+			if (mFastCanvas.getCompactIndexMode() != previousCompactIndexMode) { mFastCanvas.setCompactIndexMode(previousCompactIndexMode); }
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+			FastUIFrameStats geometry = runV197DirtyPriorityMode("InventoryWarm.GeometryOnly", elements, FastUIDirtyFlags.Geometry);
+			FastUIFrameStats transformGeometry = runV197DirtyPriorityMode("InventoryWarm.TransformGeometry", elements, FastUIDirtyFlags.Transform | FastUIDirtyFlags.Geometry);
+			FastUIFrameStats allVertex = runV197DirtyPriorityMode("InventoryWarm.AllVertex", elements, FastUIDirtyFlags.AllVertex);
+			double transformExtra = Math.Max(0.0, transformGeometry.mBuildVertexCPUTimeMS - geometry.mBuildVertexCPUTimeMS);
+			double allVertexExtra = Math.Max(0.0, allVertex.mBuildVertexCPUTimeMS - transformGeometry.mBuildVertexCPUTimeMS);
+			benchmarkLog("[V254 Dirty Priority Compare] Geometry=" + geometry.mBuildVertexCPUTimeMS.ToString("F4") + "ms | TransformGeometry=" + transformGeometry.mBuildVertexCPUTimeMS.ToString("F4") + "ms | AllVertex=" + allVertex.mBuildVertexCPUTimeMS.ToString("F4") + "ms | TransformExtra=" + transformExtra.ToString("F4") + "ms | ColorUVExtra=" + allVertexExtra.ToString("F4") + "ms | RelativeOnly=True | Instrumentation=True | DiagnosticOnly=True");
+		}
+		finally
+		{
+			mFastCanvas.setRuntimeSlicedDirectGeometryEnabled(previousSlicedDirect);
+			mFastCanvas.setRuntimeSimpleQuadRectBasisMatrixGeometryEnabled(previousRectBasisMatrix);
+			mFastCanvas.setDenseIndexDirectWriteEnabled(true);
+			mFastCanvas.setRuntimeSimpleTextAxisAlignedApplyEnabled(false);
+			mFastCanvas.setDirtyStageBreakdownEnabled(previousBreakdown);
+			mFastCanvas.flushFrameNow();
+		}
+		benchmarkLog("[V254 Dirty Priority Diagnostic] Stage=Complete | RuntimeSimpleQuadBatch=ProductionDefault | RuntimeSimpleQuadCachedState=ProductionDefault | RuntimeSlicedDirectGeometry=ProductionDefault | RuntimeTextCachedMatrix=ProductionDefault | RuntimeTextAxisAlignedApply=RejectedOff | DenseIndexDirectWrite=ProductionDefault | CoalescedTextMutationFastReplace=RejectedOff | CurrentRectDeltaSetSize=ProductionDefault | TransformPositionBatchContiguousSlot=RejectedOff | DeferredClipTranslationRecovery=ProductionDefault | PrimaryAtlasTextDeferredRunSync=RejectedOff | TransformPositionBatchSlotMap=ProductionDefault | ClipBoundsCachedCull=ProductionDefault | FormalResultsAlreadyComplete=True");
+	}
+	protected static double getV219Median3(double a, double b, double c)
+	{
+		if (a > b) { double t = a; a = b; b = t; }
+		if (b > c) { double t = b; b = c; c = t; }
+		if (a > b) { double t = a; a = b; b = t; }
+		return b;
+	}
+	protected static double getImprovementPercent(double legacy, double fast)
+	{
+		return legacy > 0.000001 ? (legacy - fast) * 100.0 / legacy : 0.0;
+	}
+
+	protected double runV219StressTwoPassFamilySample(int diagnosticStep, bool image, bool text, bool state)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		mMutationStep = diagnosticStep;
+		int count = Mathf.Min(mStressRefreshCount, mItemCount);
+		long startTick = Stopwatch.GetTimestamp();
+		for (int pass = 0; pass < V125_STRESS_MUTATION_PASSES; ++pass)
+		{
+			int start = getRangeStart(mMutationStep * 29 + pass * 197, count);
+			refreshRange(BenchmarkTarget.FastUI, start, count, image, text, state, (pass + 1) * 31);
+		}
+		return (Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
+	}
+	protected void runV219StressMutationBreakdownDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		double scroll0 = 0.0, scroll1 = 0.0, scroll2 = 0.0;
+		double pass00 = 0.0, pass01 = 0.0, pass02 = 0.0;
+		double pass10 = 0.0, pass11 = 0.0, pass12 = 0.0;
+		double icon0 = 0.0, icon1 = 0.0, icon2 = 0.0;
+		double selection0 = 0.0, selection1 = 0.0, selection2 = 0.0;
+		double total0 = 0.0, total1 = 0.0, total2 = 0.0;
+		double full0 = 0.0, full1 = 0.0, full2 = 0.0;
+		double image0 = 0.0, image1 = 0.0, image2 = 0.0;
+		double text0 = 0.0, text1 = 0.0, text2 = 0.0;
+		double state0 = 0.0, state1 = 0.0, state2 = 0.0;
+		try
+		{
+			for (int sample = 0; sample < 3; ++sample)
+			{
+				resetFastBaseline();
+				mFastCanvas.flushFrameNow();
+				mMutationStep = 37 + sample * 2;
+				int count = Mathf.Min(mStressRefreshCount, mItemCount);
+				long totalStart = Stopwatch.GetTimestamp();
+				long stageStart = totalStart;
+				scrollContent(BenchmarkTarget.FastUI);
+				double scrollMS = (Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				int start0 = getRangeStart(mMutationStep * 29, count);
+				stageStart = Stopwatch.GetTimestamp();
+				refreshRange(BenchmarkTarget.FastUI, start0, count, true, true, true, 31);
+				double pass0MS = (Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				int start1 = getRangeStart(mMutationStep * 29 + 197, count);
+				stageStart = Stopwatch.GetTimestamp();
+				refreshRange(BenchmarkTarget.FastUI, start1, count, true, true, true, 62);
+				double pass1MS = (Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				stageStart = Stopwatch.GetTimestamp();
+				refreshStressIconGeometry(BenchmarkTarget.FastUI);
+				double iconMS = (Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				stageStart = Stopwatch.GetTimestamp();
+				refreshSelectionAndDetail(BenchmarkTarget.FastUI);
+				double selectionMS = (Stopwatch.GetTimestamp() - stageStart) * TICK_TO_MS;
+				double totalMS = (Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
+				if (sample == 0) { scroll0 = scrollMS; pass00 = pass0MS; pass10 = pass1MS; icon0 = iconMS; selection0 = selectionMS; total0 = totalMS; }
+				else if (sample == 1) { scroll1 = scrollMS; pass01 = pass0MS; pass11 = pass1MS; icon1 = iconMS; selection1 = selectionMS; total1 = totalMS; }
+				else { scroll2 = scrollMS; pass02 = pass0MS; pass12 = pass1MS; icon2 = iconMS; selection2 = selectionMS; total2 = totalMS; }
+			}
+			full0 = runV219StressTwoPassFamilySample(43, true, true, true);
+			full1 = runV219StressTwoPassFamilySample(45, true, true, true);
+			full2 = runV219StressTwoPassFamilySample(47, true, true, true);
+			image0 = runV219StressTwoPassFamilySample(43, true, false, false);
+			image1 = runV219StressTwoPassFamilySample(45, true, false, false);
+			image2 = runV219StressTwoPassFamilySample(47, true, false, false);
+			FastText.resetRepeatedTextMutationDeferredRunSyncHitCount();
+			text0 = runV219StressTwoPassFamilySample(43, false, true, false);
+			text1 = runV219StressTwoPassFamilySample(45, false, true, false);
+			text2 = runV219StressTwoPassFamilySample(47, false, true, false);
+			int repeatedTextDeferredHits = FastText.getRepeatedTextMutationDeferredRunSyncHitCount();
+			state0 = runV219StressTwoPassFamilySample(43, false, false, true);
+			state1 = runV219StressTwoPassFamilySample(45, false, false, true);
+			state2 = runV219StressTwoPassFamilySample(47, false, false, true);
+			double scroll = getV219Median3(scroll0, scroll1, scroll2);
+			double pass0 = getV219Median3(pass00, pass01, pass02);
+			double pass1 = getV219Median3(pass10, pass11, pass12);
+			double icon = getV219Median3(icon0, icon1, icon2);
+			double selection = getV219Median3(selection0, selection1, selection2);
+			double total = getV219Median3(total0, total1, total2);
+			double known = scroll + pass0 + pass1 + icon + selection;
+			double full = getV219Median3(full0, full1, full2);
+			double image = getV219Median3(image0, image1, image2);
+			double text = getV219Median3(text0, text1, text2);
+			double state = getV219Median3(state0, state1, state2);
+			benchmarkLog("[V254 Stress Mutation Breakdown] TopLevel=Total" + total.ToString("F4") + "/Scroll" + scroll.ToString("F4") + "/Pass0" + pass0.ToString("F4") + "/Pass1" + pass1.ToString("F4") + "/IconGeometry" + icon.ToString("F4") + "/SelectionDetail" + selection.ToString("F4") + "/Residual" + Math.Max(0.0, total - known).ToString("F4") + "ms | TwoPass=Full" + full.ToString("F4") + "/Image" + image.ToString("F4") + "/Text" + text.ToString("F4") + "/State" + state.ToString("F4") + "/Interaction" + (full - image - text - state).ToString("F4") + "ms | RepeatedTextDeferredHits=" + repeatedTextDeferredHits + " | Items=" + Mathf.Min(mStressRefreshCount, mItemCount) + "x" + V125_STRESS_MUTATION_PASSES + " | Samples=3 | FlushExcluded=True | DiagnosticOnly=True | FormalStressUnchanged=True");
+		}
+		finally
+		{
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+	protected void runV223StressDirtyVertexTextBreakdownDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		bool previousBreakdown = mFastCanvas.isDirtyStageBreakdownEnabled();
+		try
+		{
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+			mMutationStep = 79;
+			mFastCanvas.setDirtyStageBreakdownEnabled(true);
+			long mutationStart = Stopwatch.GetTimestamp();
+			executeStressMixedRefresh(BenchmarkTarget.FastUI);
+			double mutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
+			mFastCanvas.flushFrameNow();
+			FastUIFrameStats stats = mFastCanvas.getLastFrameStats();
+			FastUITextPrepareBreakdown detail = stats.mSimpleTextPrepareBreakdown;
+			double prepareKnown = stats.mSimpleTextPrepareStateResolveCPUTimeMS + detail.mLocalStateCPUTimeMS + detail.mLayoutCPUTimeMS +
+				detail.mPersistentRangeCPUTimeMS + detail.mSlotPrepareCPUTimeMS + detail.mAlignmentCPUTimeMS + detail.mMatrixCPUTimeMS + detail.mWorkAppendCPUTimeMS;
+			double prepareResidual = Math.Max(0.0, stats.mSimpleTextBatchPrepareCPUTimeMS - prepareKnown);
+			benchmarkLog("[V254 Stress DirtyVertex Text Breakdown] Mutation=" + mutationMS.ToString("F4") + "ms | Canvas=" + stats.mCPUTimeMS.ToString("F4") +
+				"ms | DirtyVertex=" + stats.mBuildVertexCPUTimeMS.ToString("F4") + "ms | TextBatch=Prepare" + stats.mSimpleTextBatchPrepareCPUTimeMS.ToString("F4") +
+				"/Apply" + stats.mSimpleTextBatchApplyCPUTimeMS.ToString("F4") + "/Queued" + stats.mSimpleTextBatchQueuedCount + "/Work" + stats.mSimpleTextBatchWorkCount +
+				"/Rejected" + stats.mSimpleTextBatchRejectedCount + "/Glyph" + stats.mSimpleTextBatchGlyphCount +
+				" | Prepare=StateResolve" + stats.mSimpleTextPrepareStateResolveCPUTimeMS.ToString("F4") + "/LocalState" + detail.mLocalStateCPUTimeMS.ToString("F4") +
+				"/Layout" + detail.mLayoutCPUTimeMS.ToString("F4") + "/Range" + detail.mPersistentRangeCPUTimeMS.ToString("F4") + "/Slot" + detail.mSlotPrepareCPUTimeMS.ToString("F4") +
+				"/Align" + detail.mAlignmentCPUTimeMS.ToString("F4") + "/Matrix" + detail.mMatrixCPUTimeMS.ToString("F4") + "/WorkAppend" + detail.mWorkAppendCPUTimeMS.ToString("F4") +
+				"/Residual" + prepareResidual.ToString("F4") + "ms | Layout=Rebuild" + detail.mLayoutRebuildCount + "/Reuse" + detail.mLayoutReuseCount +
+				"/Simple" + detail.mSimpleLayoutCount + "/Generic" + detail.mGenericLayoutCount +
+				" | LayoutDetail=Reset" + detail.mLayoutResetCPUTimeMS.ToString("F4") + "/Eligibility" + detail.mSimpleEligibilityCPUTimeMS.ToString("F4") +
+				"/Metrics" + detail.mSimpleMetricsCPUTimeMS.ToString("F4") + "/CacheAcquire" + detail.mGlyphCacheAcquireCPUTimeMS.ToString("F4") +
+				"/Columns" + detail.mGlyphColumnResolveCPUTimeMS.ToString("F4") + "/GlyphBuild" + detail.mGlyphBuildCPUTimeMS.ToString("F4") +
+				"/Finalize" + detail.mLayoutFinalizeCPUTimeMS.ToString("F4") + "/Generic" + detail.mGenericLayoutCPUTimeMS.ToString("F4") +
+				"/Metadata" + detail.mMetadataSyncCPUTimeMS.ToString("F4") + "ms | Geometry=Quad" + stats.mDirtySimpleQuadGeometryCPUTimeMS.ToString("F4") +
+				"/Generic" + stats.mDirtyGenericGeometryCPUTimeMS.ToString("F4") + "/RuntimeQuadBatch" + stats.mRuntimeSimpleQuadBatchCPUTimeMS.ToString("F4") +
+				"ms | Instrumented=True | DiagnosticOnly=True | FormalStressUnchanged=True");
+		}
+		finally
+		{
+			mFastCanvas.setDirtyStageBreakdownEnabled(previousBreakdown);
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+	protected SimpleLayoutMetricsCacheSample runV223SimpleLayoutMetricsCacheSample(bool enabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		FastText.setSimpleLayoutMetricsCacheEnabled(enabled);
+		FastText.resetSimpleLayoutMetricsCacheStats();
+		mMutationStep = 83;
+		long mutationStart = Stopwatch.GetTimestamp();
+		executeStressMixedRefresh(BenchmarkTarget.FastUI);
+		double mutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
+		mFastCanvas.flushFrameNow();
+		FastUIFrameStats stats = mFastCanvas.getLastFrameStats();
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new SimpleLayoutMetricsCacheSample
+		{
+			mMutationMS = mutationMS,
+			mStats = stats,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mVertexHashValid = hashValid,
+			mMetricsHit = FastText.getSimpleLayoutMetricsCacheHitCount(),
+			mMetricsMiss = FastText.getSimpleLayoutMetricsCacheMissCount(),
+			mSDFHit = FastText.getSimpleLayoutSDFScaleCacheHitCount(),
+			mSDFMiss = FastText.getSimpleLayoutSDFScaleCacheMissCount(),
+		};
+	}
+	protected void runV223SimpleLayoutMetricsCacheABDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		bool previousBreakdown = mFastCanvas.isDirtyStageBreakdownEnabled();
+		bool previousEnabled = FastText.isSimpleLayoutMetricsCacheEnabled();
+		try
+		{
+			mFastCanvas.setDirtyStageBreakdownEnabled(true);
+			SimpleLayoutMetricsCacheSample legacyA = runV223SimpleLayoutMetricsCacheSample(false);
+			SimpleLayoutMetricsCacheSample fastA = runV223SimpleLayoutMetricsCacheSample(true);
+			SimpleLayoutMetricsCacheSample fastB = runV223SimpleLayoutMetricsCacheSample(true);
+			SimpleLayoutMetricsCacheSample legacyB = runV223SimpleLayoutMetricsCacheSample(false);
+			double legacyMutation = (legacyA.mMutationMS + legacyB.mMutationMS) * 0.5;
+			double fastMutation = (fastA.mMutationMS + fastB.mMutationMS) * 0.5;
+			double legacyCanvas = (legacyA.mStats.mCPUTimeMS + legacyB.mStats.mCPUTimeMS) * 0.5;
+			double fastCanvas = (fastA.mStats.mCPUTimeMS + fastB.mStats.mCPUTimeMS) * 0.5;
+			double legacyPrepare = (legacyA.mStats.mSimpleTextBatchPrepareCPUTimeMS + legacyB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double fastPrepare = (fastA.mStats.mSimpleTextBatchPrepareCPUTimeMS + fastB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double legacyMetrics = (legacyA.mStats.mSimpleTextPrepareBreakdown.mSimpleMetricsCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mSimpleMetricsCPUTimeMS) * 0.5;
+			double fastMetrics = (fastA.mStats.mSimpleTextPrepareBreakdown.mSimpleMetricsCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mSimpleMetricsCPUTimeMS) * 0.5;
+			double legacyAlign = (legacyA.mStats.mSimpleTextPrepareBreakdown.mAlignmentCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mAlignmentCPUTimeMS) * 0.5;
+			double fastAlign = (fastA.mStats.mSimpleTextPrepareBreakdown.mAlignmentCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mAlignmentCPUTimeMS) * 0.5;
+			bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && fastA.mVertexHashValid && fastB.mVertexHashValid;
+			bool hashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == fastA.mVertexHash && legacyA.mVertexHash == fastB.mVertexHash &&
+				legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastA.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastB.mLogicalVertexCount;
+			bool countValid = legacyA.mStats.mSimpleTextBatchWorkCount == legacyB.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastA.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastB.mStats.mSimpleTextBatchWorkCount &&
+				legacyA.mStats.mSimpleTextBatchGlyphCount == legacyB.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastA.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastB.mStats.mSimpleTextBatchGlyphCount;
+			benchmarkLog("[V254 Simple Layout Metrics Cache A/B] FormalBenchmark=False | Order=Legacy-Fast-Fast-Legacy" +
+				" | Mutation=" + legacyMutation.ToString("F4") + "->" + fastMutation.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMutation, fastMutation).ToString("F1") + "%" +
+				" | Canvas=" + legacyCanvas.ToString("F4") + "->" + fastCanvas.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyCanvas, fastCanvas).ToString("F1") + "%" +
+				" | Prepare=" + legacyPrepare.ToString("F4") + "->" + fastPrepare.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyPrepare, fastPrepare).ToString("F1") + "%" +
+				" | Metrics=" + legacyMetrics.ToString("F4") + "->" + fastMetrics.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMetrics, fastMetrics).ToString("F1") + "%" +
+				" | Align=" + legacyAlign.ToString("F4") + "->" + fastAlign.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyAlign, fastAlign).ToString("F1") + "%" +
+				" | CacheHits=Metrics" + ((fastA.mMetricsHit + fastB.mMetricsHit) / 2) + "/Miss" + ((fastA.mMetricsMiss + fastB.mMetricsMiss) / 2) + "/SDF" + ((fastA.mSDFHit + fastB.mSDFHit) / 2) + "/Miss" + ((fastA.mSDFMiss + fastB.mSDFMiss) / 2) +
+				" | Work=" + fastA.mStats.mSimpleTextBatchWorkCount + "/Glyph=" + fastA.mStats.mSimpleTextBatchGlyphCount + "/CountValid=" + countValid +
+				" | VertexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + fastA.mVertexHash.ToString("X16") + "/LogicalVertices=" + fastA.mLogicalVertexCount +
+				" | Valid=" + (countValid && hashMatch));
+		}
+		finally
+		{
+			FastText.setSimpleLayoutMetricsCacheEnabled(previousEnabled);
+			mFastCanvas.setDirtyStageBreakdownEnabled(previousBreakdown);
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+
+	protected SimpleLayoutPrimaryAtlasMaskSample runV249SimpleLayoutPrimaryAtlasMaskSample(bool enabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		FastText.setSimpleLayoutPrimaryAtlasMaskEligibilityEnabled(enabled);
+		mMutationStep = 87;
+		long mutationStart = Stopwatch.GetTimestamp();
+		executeStressMixedRefresh(BenchmarkTarget.FastUI);
+		double mutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
+		mFastCanvas.flushFrameNow();
+		FastUIFrameStats stats = mFastCanvas.getLastFrameStats();
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new SimpleLayoutPrimaryAtlasMaskSample
+		{
+			mMutationMS = mutationMS,
+			mStats = stats,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mVertexHashValid = hashValid,
+		};
+	}
+	protected void runV249SimpleLayoutPrimaryAtlasMaskABDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		bool previousBreakdown = mFastCanvas.isDirtyStageBreakdownEnabled();
+		bool previousEnabled = FastText.isSimpleLayoutPrimaryAtlasMaskEligibilityEnabled();
+		try
+		{
+			mFastCanvas.setDirtyStageBreakdownEnabled(true);
+			SimpleLayoutPrimaryAtlasMaskSample legacyA = runV249SimpleLayoutPrimaryAtlasMaskSample(false);
+			SimpleLayoutPrimaryAtlasMaskSample fastA = runV249SimpleLayoutPrimaryAtlasMaskSample(true);
+			SimpleLayoutPrimaryAtlasMaskSample fastB = runV249SimpleLayoutPrimaryAtlasMaskSample(true);
+			SimpleLayoutPrimaryAtlasMaskSample legacyB = runV249SimpleLayoutPrimaryAtlasMaskSample(false);
+			double legacyMutation = (legacyA.mMutationMS + legacyB.mMutationMS) * 0.5;
+			double fastMutation = (fastA.mMutationMS + fastB.mMutationMS) * 0.5;
+			double legacyCanvas = (legacyA.mStats.mCPUTimeMS + legacyB.mStats.mCPUTimeMS) * 0.5;
+			double fastCanvas = (fastA.mStats.mCPUTimeMS + fastB.mStats.mCPUTimeMS) * 0.5;
+			double legacyPrepare = (legacyA.mStats.mSimpleTextBatchPrepareCPUTimeMS + legacyB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double fastPrepare = (fastA.mStats.mSimpleTextBatchPrepareCPUTimeMS + fastB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double legacyLayout = (legacyA.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS) * 0.5;
+			double fastLayout = (fastA.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS) * 0.5;
+			double legacyEligibility = (legacyA.mStats.mSimpleTextPrepareBreakdown.mSimpleEligibilityCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mSimpleEligibilityCPUTimeMS) * 0.5;
+			double fastEligibility = (fastA.mStats.mSimpleTextPrepareBreakdown.mSimpleEligibilityCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mSimpleEligibilityCPUTimeMS) * 0.5;
+			bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && fastA.mVertexHashValid && fastB.mVertexHashValid;
+			bool hashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == fastA.mVertexHash && legacyA.mVertexHash == fastB.mVertexHash &&
+				legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastA.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastB.mLogicalVertexCount;
+			FastUITextPrepareBreakdown legacyDetail = legacyA.mStats.mSimpleTextPrepareBreakdown;
+			FastUITextPrepareBreakdown fastDetail = fastA.mStats.mSimpleTextPrepareBreakdown;
+			bool countValid = legacyA.mStats.mSimpleTextBatchWorkCount == legacyB.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastA.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastB.mStats.mSimpleTextBatchWorkCount &&
+				legacyA.mStats.mSimpleTextBatchGlyphCount == legacyB.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastA.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastB.mStats.mSimpleTextBatchGlyphCount &&
+				legacyA.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount == legacyB.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount && legacyA.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount == fastA.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount && legacyA.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount == fastB.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount &&
+				legacyA.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount == legacyB.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount && legacyA.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount == fastA.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount && legacyA.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount == fastB.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount;
+			benchmarkLog("[V254 V248-Rejected Simple Layout Primary Atlas Mask Eligibility A/B] FormalBenchmark=False | Order=Legacy-Mask-Mask-Legacy" +
+				" | Mutation=" + legacyMutation.ToString("F4") + "->" + fastMutation.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMutation, fastMutation).ToString("F1") + "%" +
+				" | Canvas=" + legacyCanvas.ToString("F4") + "->" + fastCanvas.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyCanvas, fastCanvas).ToString("F1") + "%" +
+				" | Prepare=" + legacyPrepare.ToString("F4") + "->" + fastPrepare.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyPrepare, fastPrepare).ToString("F1") + "%" +
+				" | Layout=" + legacyLayout.ToString("F4") + "->" + fastLayout.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyLayout, fastLayout).ToString("F1") + "%" +
+				" | Eligibility=" + legacyEligibility.ToString("F4") + "->" + fastEligibility.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyEligibility, fastEligibility).ToString("F1") + "%" +
+				" | LayoutCount=Simple" + fastDetail.mSimpleLayoutCount + "/Generic" + fastDetail.mGenericLayoutCount + "/Work" + fastA.mStats.mSimpleTextBatchWorkCount + "/Glyph" + fastA.mStats.mSimpleTextBatchGlyphCount + "/CountValid=" + countValid +
+				" | VertexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + fastA.mVertexHash.ToString("X16") + "/LogicalVertices=" + fastA.mLogicalVertexCount +
+				" | Valid=" + (countValid && hashMatch && fastDetail.mSimpleLayoutCount > 0));
+		}
+		finally
+		{
+			FastText.setSimpleLayoutPrimaryAtlasMaskEligibilityEnabled(previousEnabled);
+			mFastCanvas.setDirtyStageBreakdownEnabled(previousBreakdown);
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+
+
+	protected SimpleLayoutDeferredGlyphClearSample runV249SimpleLayoutDeferredGlyphClearSample(bool enabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		FastText.setSimpleLayoutDeferredPersistentGlyphClearEnabled(enabled);
+		mMutationStep = 91;
+		long mutationStart = Stopwatch.GetTimestamp();
+		executeStressMixedRefresh(BenchmarkTarget.FastUI);
+		double mutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
+		mFastCanvas.flushFrameNow();
+		FastUIFrameStats stats = mFastCanvas.getLastFrameStats();
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new SimpleLayoutDeferredGlyphClearSample
+		{
+			mMutationMS = mutationMS,
+			mStats = stats,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mVertexHashValid = hashValid,
+		};
+	}
+	protected void runV249SimpleLayoutDeferredGlyphClearABDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		bool previousBreakdown = mFastCanvas.isDirtyStageBreakdownEnabled();
+		bool previousEnabled = FastText.isSimpleLayoutDeferredPersistentGlyphClearEnabled();
+		bool previousMaskEligibility = FastText.isSimpleLayoutPrimaryAtlasMaskEligibilityEnabled();
+		try
+		{
+			mFastCanvas.setDirtyStageBreakdownEnabled(true);
+			// V248候选已Reject。固定Legacy eligibility，避免两个候选叠加污染V249因果关系。
+			FastText.setSimpleLayoutPrimaryAtlasMaskEligibilityEnabled(false);
+			SimpleLayoutDeferredGlyphClearSample legacyA = runV249SimpleLayoutDeferredGlyphClearSample(false);
+			SimpleLayoutDeferredGlyphClearSample fastA = runV249SimpleLayoutDeferredGlyphClearSample(true);
+			SimpleLayoutDeferredGlyphClearSample fastB = runV249SimpleLayoutDeferredGlyphClearSample(true);
+			SimpleLayoutDeferredGlyphClearSample legacyB = runV249SimpleLayoutDeferredGlyphClearSample(false);
+			double legacyMutation = (legacyA.mMutationMS + legacyB.mMutationMS) * 0.5;
+			double fastMutation = (fastA.mMutationMS + fastB.mMutationMS) * 0.5;
+			double legacyCanvas = (legacyA.mStats.mCPUTimeMS + legacyB.mStats.mCPUTimeMS) * 0.5;
+			double fastCanvas = (fastA.mStats.mCPUTimeMS + fastB.mStats.mCPUTimeMS) * 0.5;
+			double legacyPrepare = (legacyA.mStats.mSimpleTextBatchPrepareCPUTimeMS + legacyB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double fastPrepare = (fastA.mStats.mSimpleTextBatchPrepareCPUTimeMS + fastB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double legacyLayout = (legacyA.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS) * 0.5;
+			double fastLayout = (fastA.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mLayoutCPUTimeMS) * 0.5;
+			double legacyReset = (legacyA.mStats.mSimpleTextPrepareBreakdown.mLayoutResetCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mLayoutResetCPUTimeMS) * 0.5;
+			double fastReset = (fastA.mStats.mSimpleTextPrepareBreakdown.mLayoutResetCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mLayoutResetCPUTimeMS) * 0.5;
+			bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && fastA.mVertexHashValid && fastB.mVertexHashValid;
+			bool hashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == fastA.mVertexHash && legacyA.mVertexHash == fastB.mVertexHash &&
+				legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastA.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastB.mLogicalVertexCount;
+			FastUITextPrepareBreakdown legacyDetail = legacyA.mStats.mSimpleTextPrepareBreakdown;
+			FastUITextPrepareBreakdown fastDetail = fastA.mStats.mSimpleTextPrepareBreakdown;
+			bool countValid = legacyA.mStats.mSimpleTextBatchWorkCount == legacyB.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastA.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastB.mStats.mSimpleTextBatchWorkCount &&
+				legacyA.mStats.mSimpleTextBatchGlyphCount == legacyB.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastA.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastB.mStats.mSimpleTextBatchGlyphCount &&
+				legacyDetail.mSimpleLayoutCount == legacyB.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount && legacyDetail.mSimpleLayoutCount == fastDetail.mSimpleLayoutCount && legacyDetail.mSimpleLayoutCount == fastB.mStats.mSimpleTextPrepareBreakdown.mSimpleLayoutCount &&
+				legacyDetail.mGenericLayoutCount == legacyB.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount && legacyDetail.mGenericLayoutCount == fastDetail.mGenericLayoutCount && legacyDetail.mGenericLayoutCount == fastB.mStats.mSimpleTextPrepareBreakdown.mGenericLayoutCount;
+			benchmarkLog("[V254 V249-Rejected Simple Layout Deferred Persistent Glyph Clear A/B] FormalBenchmark=False | Order=Legacy-Deferred-Deferred-Legacy" +
+				" | Mutation=" + legacyMutation.ToString("F4") + "->" + fastMutation.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMutation, fastMutation).ToString("F1") + "%" +
+				" | Canvas=" + legacyCanvas.ToString("F4") + "->" + fastCanvas.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyCanvas, fastCanvas).ToString("F1") + "%" +
+				" | Prepare=" + legacyPrepare.ToString("F4") + "->" + fastPrepare.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyPrepare, fastPrepare).ToString("F1") + "%" +
+				" | Layout=" + legacyLayout.ToString("F4") + "->" + fastLayout.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyLayout, fastLayout).ToString("F1") + "%" +
+				" | Reset=" + legacyReset.ToString("F4") + "->" + fastReset.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyReset, fastReset).ToString("F1") + "%" +
+				" | LayoutCount=Simple" + fastDetail.mSimpleLayoutCount + "/Generic" + fastDetail.mGenericLayoutCount + "/Work" + fastA.mStats.mSimpleTextBatchWorkCount + "/Glyph" + fastA.mStats.mSimpleTextBatchGlyphCount + "/CountValid=" + countValid +
+				" | VertexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + fastA.mVertexHash.ToString("X16") + "/LogicalVertices=" + fastA.mLogicalVertexCount +
+				" | Valid=" + (countValid && hashMatch && fastDetail.mSimpleLayoutCount > 0));
+		}
+		finally
+		{
+			FastText.setSimpleLayoutDeferredPersistentGlyphClearEnabled(previousEnabled);
+			FastText.setSimpleLayoutPrimaryAtlasMaskEligibilityEnabled(previousMaskEligibility);
+			mFastCanvas.setDirtyStageBreakdownEnabled(previousBreakdown);
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+
+	protected PositionTranslationMatrixCarrySample runV225PositionTranslationMatrixCarrySample(bool enabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		mFastCanvas.setGeometryMatrixPositionTranslationCarryEnabled(enabled);
+		FastUIRenderElement.resetGeometryMatrixPositionTranslationCarryStats();
+		mMutationStep = 89;
+		long mutationStart = Stopwatch.GetTimestamp();
+		executeStressMixedRefresh(BenchmarkTarget.FastUI);
+		double mutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
+		mFastCanvas.flushFrameNow();
+		FastUIFrameStats stats = mFastCanvas.getLastFrameStats();
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new PositionTranslationMatrixCarrySample
+		{
+			mMutationMS = mutationMS,
+			mStats = stats,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mVertexHashValid = hashValid,
+			mCarryHitCount = FastUIRenderElement.getGeometryMatrixPositionTranslationCarryHitCount(),
+		};
+	}
+	protected void runV225PositionTranslationMatrixCarryABDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		bool previousBreakdown = mFastCanvas.isDirtyStageBreakdownEnabled();
+		bool previousEnabled = mFastCanvas.isGeometryMatrixPositionTranslationCarryEnabled();
+		try
+		{
+			mFastCanvas.setDirtyStageBreakdownEnabled(true);
+			PositionTranslationMatrixCarrySample legacyA = runV225PositionTranslationMatrixCarrySample(false);
+			PositionTranslationMatrixCarrySample fastA = runV225PositionTranslationMatrixCarrySample(true);
+			PositionTranslationMatrixCarrySample fastB = runV225PositionTranslationMatrixCarrySample(true);
+			PositionTranslationMatrixCarrySample legacyB = runV225PositionTranslationMatrixCarrySample(false);
+			double legacyMutation = (legacyA.mMutationMS + legacyB.mMutationMS) * 0.5;
+			double fastMutation = (fastA.mMutationMS + fastB.mMutationMS) * 0.5;
+			double legacyCanvas = (legacyA.mStats.mCPUTimeMS + legacyB.mStats.mCPUTimeMS) * 0.5;
+			double fastCanvas = (fastA.mStats.mCPUTimeMS + fastB.mStats.mCPUTimeMS) * 0.5;
+			double legacyPrepare = (legacyA.mStats.mSimpleTextBatchPrepareCPUTimeMS + legacyB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double fastPrepare = (fastA.mStats.mSimpleTextBatchPrepareCPUTimeMS + fastB.mStats.mSimpleTextBatchPrepareCPUTimeMS) * 0.5;
+			double legacyMatrix = (legacyA.mStats.mSimpleTextPrepareBreakdown.mMatrixCPUTimeMS + legacyB.mStats.mSimpleTextPrepareBreakdown.mMatrixCPUTimeMS) * 0.5;
+			double fastMatrix = (fastA.mStats.mSimpleTextPrepareBreakdown.mMatrixCPUTimeMS + fastB.mStats.mSimpleTextPrepareBreakdown.mMatrixCPUTimeMS) * 0.5;
+			double legacyPositionCPU = (legacyA.mStats.mPositionFastPathCPUTimeMS + legacyB.mStats.mPositionFastPathCPUTimeMS) * 0.5;
+			double fastPositionCPU = (fastA.mStats.mPositionFastPathCPUTimeMS + fastB.mStats.mPositionFastPathCPUTimeMS) * 0.5;
+			bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && fastA.mVertexHashValid && fastB.mVertexHashValid;
+			bool hashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == fastA.mVertexHash && legacyA.mVertexHash == fastB.mVertexHash &&
+				legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastA.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastB.mLogicalVertexCount;
+			bool countValid = legacyA.mStats.mSimpleTextBatchWorkCount == legacyB.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastA.mStats.mSimpleTextBatchWorkCount && legacyA.mStats.mSimpleTextBatchWorkCount == fastB.mStats.mSimpleTextBatchWorkCount &&
+				legacyA.mStats.mSimpleTextBatchGlyphCount == legacyB.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastA.mStats.mSimpleTextBatchGlyphCount && legacyA.mStats.mSimpleTextBatchGlyphCount == fastB.mStats.mSimpleTextBatchGlyphCount;
+			long carryHits = (fastA.mCarryHitCount + fastB.mCarryHitCount) / 2;
+			benchmarkLog("[V254 Position Translation Matrix Carry A/B] FormalBenchmark=False | Order=Legacy-Fast-Fast-Legacy" +
+				" | Mutation=" + legacyMutation.ToString("F4") + "->" + fastMutation.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMutation, fastMutation).ToString("F1") + "%" +
+				" | Canvas=" + legacyCanvas.ToString("F4") + "->" + fastCanvas.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyCanvas, fastCanvas).ToString("F1") + "%" +
+				" | Prepare=" + legacyPrepare.ToString("F4") + "->" + fastPrepare.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyPrepare, fastPrepare).ToString("F1") + "%" +
+				" | Matrix=" + legacyMatrix.ToString("F4") + "->" + fastMatrix.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMatrix, fastMatrix).ToString("F1") + "%" +
+				" | PositionCPU=" + legacyPositionCPU.ToString("F4") + "->" + fastPositionCPU.ToString("F4") + "ms" +
+				" | CarryHits=" + carryHits +
+				" | Work=" + fastA.mStats.mSimpleTextBatchWorkCount + "/Glyph=" + fastA.mStats.mSimpleTextBatchGlyphCount + "/CountValid=" + countValid +
+				" | VertexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + fastA.mVertexHash.ToString("X16") + "/LogicalVertices=" + fastA.mLogicalVertexCount +
+				" | Valid=" + (countValid && hashMatch && carryHits > 0));
+		}
+		finally
+		{
+			mFastCanvas.setGeometryMatrixPositionTranslationCarryEnabled(previousEnabled);
+			mFastCanvas.setDirtyStageBreakdownEnabled(previousBreakdown);
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+	protected RepeatedTextPrimaryAtlasMaskSample runV226RepeatedTextPrimaryAtlasMaskSample(bool enabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		FastText.setPrimaryAtlasAsciiMaskFastCheckEnabled(enabled);
+		FastText.resetRepeatedTextMutationDeferredRunSyncHitCount();
+		mMutationStep = 97;
+		int count = Mathf.Min(mStressRefreshCount, mItemCount);
+		long mutationStart = Stopwatch.GetTimestamp();
+		for (int pass = 0; pass < V125_STRESS_MUTATION_PASSES; ++pass)
+		{
+			int start = getRangeStart(mMutationStep * 29 + pass * 197, count);
+			refreshRange(BenchmarkTarget.FastUI, start, count, false, true, false, (pass + 1) * 31);
+		}
+		double mutationMS = (Stopwatch.GetTimestamp() - mutationStart) * TICK_TO_MS;
+		long canvasStart = Stopwatch.GetTimestamp();
+		mFastCanvas.flushFrameNow();
+		double canvasMS = (Stopwatch.GetTimestamp() - canvasStart) * TICK_TO_MS;
+		bool hashValid = FastUIItemCloneBenchmark.tryCaptureLogicalVertexHash(mFastCanvas, out ulong vertexHash, out int logicalVertexCount);
+		return new RepeatedTextPrimaryAtlasMaskSample
+		{
+			mMutationMS = mutationMS,
+			mCanvasMS = canvasMS,
+			mVertexHash = vertexHash,
+			mLogicalVertexCount = logicalVertexCount,
+			mVertexHashValid = hashValid,
+			mRepeatedDeferredHitCount = FastText.getRepeatedTextMutationDeferredRunSyncHitCount(),
+		};
+	}
+	protected void runV226RepeatedTextPrimaryAtlasMaskABDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		bool previousEnabled = FastText.isPrimaryAtlasAsciiMaskFastCheckEnabled();
+		try
+		{
+			RepeatedTextPrimaryAtlasMaskSample legacyA = runV226RepeatedTextPrimaryAtlasMaskSample(false);
+			RepeatedTextPrimaryAtlasMaskSample fastA = runV226RepeatedTextPrimaryAtlasMaskSample(true);
+			RepeatedTextPrimaryAtlasMaskSample fastB = runV226RepeatedTextPrimaryAtlasMaskSample(true);
+			RepeatedTextPrimaryAtlasMaskSample legacyB = runV226RepeatedTextPrimaryAtlasMaskSample(false);
+			double legacyMutation = (legacyA.mMutationMS + legacyB.mMutationMS) * 0.5;
+			double fastMutation = (fastA.mMutationMS + fastB.mMutationMS) * 0.5;
+			double legacyCanvas = (legacyA.mCanvasMS + legacyB.mCanvasMS) * 0.5;
+			double fastCanvas = (fastA.mCanvasMS + fastB.mCanvasMS) * 0.5;
+			bool hashesValid = legacyA.mVertexHashValid && legacyB.mVertexHashValid && fastA.mVertexHashValid && fastB.mVertexHashValid;
+			bool hashMatch = hashesValid && legacyA.mVertexHash == legacyB.mVertexHash && legacyA.mVertexHash == fastA.mVertexHash && legacyA.mVertexHash == fastB.mVertexHash &&
+				legacyA.mLogicalVertexCount == legacyB.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastA.mLogicalVertexCount && legacyA.mLogicalVertexCount == fastB.mLogicalVertexCount;
+			bool countValid = legacyA.mRepeatedDeferredHitCount == legacyB.mRepeatedDeferredHitCount && legacyA.mRepeatedDeferredHitCount == fastA.mRepeatedDeferredHitCount && legacyA.mRepeatedDeferredHitCount == fastB.mRepeatedDeferredHitCount;
+			benchmarkLog("[V254 Repeated Text Primary Atlas Mask A/B] FormalBenchmark=False | Order=Legacy-Fast-Fast-Legacy" +
+				" | Mutation=" + legacyMutation.ToString("F4") + "->" + fastMutation.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyMutation, fastMutation).ToString("F1") + "%" +
+				" | Canvas=" + legacyCanvas.ToString("F4") + "->" + fastCanvas.ToString("F4") + "ms/Improve=" + getImprovementPercent(legacyCanvas, fastCanvas).ToString("F1") + "%" +
+				" | RepeatedHits=" + fastA.mRepeatedDeferredHitCount + "/CountValid=" + countValid +
+				" | VertexHash=" + (hashesValid ? (hashMatch ? "Match" : "Mismatch") : "Invalid") + "/0x" + fastA.mVertexHash.ToString("X16") + "/LogicalVertices=" + fastA.mLogicalVertexCount +
+				" | Valid=" + (countValid && hashMatch && fastA.mRepeatedDeferredHitCount > 0));
+		}
+		finally
+		{
+			FastText.setPrimaryAtlasAsciiMaskFastCheckEnabled(previousEnabled);
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
+
+	protected double runV223IconGeometryFamilySample(int diagnosticStep, bool sizeEnabled, bool spriteEnabled, bool positionEnabled)
+	{
+		resetFastBaseline();
+		mFastCanvas.flushFrameNow();
+		mMutationStep = diagnosticStep;
+		int count = Mathf.Min(mStressRefreshCount, mItemCount);
+		int start = getRangeStart(mMutationStep * 31, count);
+		float size = (mMutationStep & 1) == 0 ? 60.0f : 48.0f;
+		float offset = (mMutationStep & 1) == 0 ? 4.0f : -4.0f;
+		Vector2 sizeValue = new(size, size);
+		long startTick = Stopwatch.GetTimestamp();
+		for (int i = start; i < start + count; ++i)
+		{
+			FastImage icon = mFastItems[i].mIcon;
+			if (sizeEnabled)
+			{
+				icon.setSize(sizeValue);
+			}
+			if (spriteEnabled)
+			{
+				icon.setSprite(getInventoryIconSprite(i + mMutationStep));
+			}
+			if (positionEnabled)
+			{
+				icon.setLocalPosition(new Vector3(offset, 4.0f + ((i & 1) == 0 ? 2.0f : -2.0f), 0.0f));
+			}
+		}
+		return (Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
+	}
+	protected void runV223IconGeometryMutationBreakdownDiagnostic()
+	{
+		int previousMutationStep = mMutationStep;
+		try
+		{
+			double size0 = runV223IconGeometryFamilySample(51, true, false, false);
+			double size1 = runV223IconGeometryFamilySample(53, true, false, false);
+			double size2 = runV223IconGeometryFamilySample(55, true, false, false);
+			double sprite0 = runV223IconGeometryFamilySample(51, false, true, false);
+			double sprite1 = runV223IconGeometryFamilySample(53, false, true, false);
+			double sprite2 = runV223IconGeometryFamilySample(55, false, true, false);
+			double position0 = runV223IconGeometryFamilySample(51, false, false, true);
+			double position1 = runV223IconGeometryFamilySample(53, false, false, true);
+			double position2 = runV223IconGeometryFamilySample(55, false, false, true);
+			double sizeSprite0 = runV223IconGeometryFamilySample(51, true, true, false);
+			double sizeSprite1 = runV223IconGeometryFamilySample(53, true, true, false);
+			double sizeSprite2 = runV223IconGeometryFamilySample(55, true, true, false);
+			double sizePosition0 = runV223IconGeometryFamilySample(51, true, false, true);
+			double sizePosition1 = runV223IconGeometryFamilySample(53, true, false, true);
+			double sizePosition2 = runV223IconGeometryFamilySample(55, true, false, true);
+			double spritePosition0 = runV223IconGeometryFamilySample(51, false, true, true);
+			double spritePosition1 = runV223IconGeometryFamilySample(53, false, true, true);
+			double spritePosition2 = runV223IconGeometryFamilySample(55, false, true, true);
+			double all0 = runV223IconGeometryFamilySample(51, true, true, true);
+			double all1 = runV223IconGeometryFamilySample(53, true, true, true);
+			double all2 = runV223IconGeometryFamilySample(55, true, true, true);
+			double size = getV219Median3(size0, size1, size2);
+			double sprite = getV219Median3(sprite0, sprite1, sprite2);
+			double position = getV219Median3(position0, position1, position2);
+			double sizeSprite = getV219Median3(sizeSprite0, sizeSprite1, sizeSprite2);
+			double sizePosition = getV219Median3(sizePosition0, sizePosition1, sizePosition2);
+			double spritePosition = getV219Median3(spritePosition0, spritePosition1, spritePosition2);
+			double all = getV219Median3(all0, all1, all2);
+			double independentSum = size + sprite + position;
+			benchmarkLog("[V254 Icon Geometry Mutation Breakdown] Size=" + size.ToString("F4") + "ms | Sprite=" + sprite.ToString("F4") + "ms | Position=" + position.ToString("F4") + "ms | SizeSprite=" + sizeSprite.ToString("F4") + "ms | SizePosition=" + sizePosition.ToString("F4") + "ms | SpritePosition=" + spritePosition.ToString("F4") + "ms | All=" + all.ToString("F4") + "ms | IndependentSum=" + independentSum.ToString("F4") + "ms | AllInteraction=" + (all - independentSum).ToString("F4") + "ms | Items=" + Mathf.Min(mStressRefreshCount, mItemCount) + " | Samples=3 | FlushExcluded=True | DiagnosticOnly=True | FormalCasesUnchanged=True");
+		}
+		finally
+		{
+			mMutationStep = previousMutationStep;
+			resetFastBaseline();
+			mFastCanvas.flushFrameNow();
+		}
+	}
 	protected IEnumerator recoverFastUIAfterAllBenchmark()
 	{
 		// 等待独立V54 Canvas及其Object.Destroy排队对象彻底销毁，再恢复正式Inventory。
@@ -1701,15 +3223,47 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		bool fontSourceValid = finalFont != null && finalMaterial != null && finalMaterial.shader != null && finalAtlas != null && validationText.getRenderTexture() == finalAtlas;
 		benchmarkLog("[V125 Final Text Restore] CompactMode:" + mFastCanvas.getCompactIndexMode() +
 			" | CurrentIndices:" + renderer.getCurrentIndexCount() + " | TMPLayout:" + tmpLayoutValid +
-			" | TMPVertex:" + tmpDataValid + " | BatchCount:" + renderer.getBatchCount() +
+			" | TMPVertex:" + tmpDataValid + " | BatchCount:" + renderer.getLogicalBatchCount() + " | SubmitDrawRuns:" + renderer.getBatchCount() +
 			" | Font:" + (finalFont != null ? finalFont.name : "null") + " | Material:" + (finalMaterial != null ? finalMaterial.name : "null") +
 			" | Shader:" + (finalMaterial != null && finalMaterial.shader != null ? finalMaterial.shader.name : "null") +
 			" | Atlas:" + (finalAtlas != null ? finalAtlas.name : "null") + " | FontSourceValid:" + fontSourceValid +
 			" | Valid:" + (!mFastCanvas.getCompactIndexMode() && tmpLayoutValid && tmpDataValid && fontSourceValid));
-		yield return FastUICreationLifecycleBenchmark.run(benchmarkLog, transform, mTextureA, mFont);
-		yield return FastUIItemCloneBenchmark.run(benchmarkLog, transform, mTextureA, mTextureB, mFont, mImageMaterial);
-		FastUICanvasLookupBenchmark.run(benchmarkLog, mFastCanvas);
-		FastUITextStorageLayoutBenchmark.run(benchmarkLog, mFont);
+		Material finalRenderMaterial = validationText != null ? validationText.getRenderMaterial(mFastCanvas.getDefaultMaterial()) : null;
+		benchmarkLog("[FastUI Text GPU FastPath] SourceShader:" + (finalMaterial != null && finalMaterial.shader != null ? finalMaterial.shader.name : "null") +
+			" | RenderShader:" + (finalRenderMaterial != null && finalRenderMaterial.shader != null ? finalRenderMaterial.shader.name : "null") +
+			" | FastPath:" + FastUITextRenderMaterialCache.isCompatibilityMaterial(finalRenderMaterial) +
+			" | CachedMaterials:" + FastUITextRenderMaterialCache.getCachedMaterialCount());
+		bool reducedIntensity = isReducedIntensityProfile();
+		float extendedStageStart = Time.realtimeSinceStartup;
+		if (!isReadmeFullProfile())
+		{
+			benchmarkLog("[V256 Stage Progress] Stage=CreationLifecycle | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			yield return FastUICreationLifecycleBenchmark.run(benchmarkLog, transform, mTextureA, mFont);
+			benchmarkLog("[V256 Stage Duration] Stage=CreationLifecycle | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+		}
+		else
+		{
+			benchmarkLog("[V256 README Internal Microbenchmarks] CreationLifecycle=False | Reason=OneFrameCreate+Prefab+CloneAlreadyCoverPublicCreationComparison");
+		}
+		extendedStageStart = Time.realtimeSinceStartup;
+		benchmarkLog("[V254 Stage Progress] Stage=ItemClone | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+		yield return FastUIItemCloneBenchmark.run(benchmarkLog, transform, mTextureA, mTextureB, mFont, mImageMaterial, reducedIntensity);
+		benchmarkLog("[V254 Stage Duration] Stage=ItemClone | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+		if (mBenchmarkProfile == BenchmarkExecutionProfile.FullRegression)
+		{
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V256 Stage Progress] Stage=CanvasLookup | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			FastUICanvasLookupBenchmark.run(benchmarkLog, mFastCanvas, false);
+			benchmarkLog("[V256 Stage Duration] Stage=CanvasLookup | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V256 Stage Progress] Stage=Storage | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			FastUITextStorageLayoutBenchmark.run(benchmarkLog, mFont, false);
+			benchmarkLog("[V256 Stage Duration] Stage=Storage | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+		}
+		else if (isReadmeFullProfile())
+		{
+			benchmarkLog("[V256 README Internal Microbenchmarks] CanvasLookup=False | TextStorage=False | Reason=NotFastGUIVsUGUIComparison");
+		}
 		int oldFastSortingOrder = mFastCanvas.getSortingOrder();
 		int oldUGUISortingOrder = mUGUICanvas != null ? mUGUICanvas.sortingOrder : 0;
 		resetBothToBaseline();
@@ -1720,11 +3274,17 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		benchmarkLog("[Extended Benchmark Display] InventoryVisible=True | ProbeSorting=BehindInventory | ResponsiveIndexBoundary=True");
 		try
 		{
-			benchmarkLog(FastUIImageComparisonBenchmark.run(mFastCanvas, getInventoryIconSprite(0), getInventoryIconSprite(1)));
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=SpriteImage | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			benchmarkLog(FastUIImageComparisonBenchmark.run(mFastCanvas, getInventoryIconSprite(0), getInventoryIconSprite(1), reducedIntensity));
 			// Sprite/Image专项会销毁临时Canvas和Sprite，先让Unity完成延迟销毁，再进入更大规模的Weakness Probe。
 			yield return new WaitForEndOfFrame();
 			yield return null;
-			yield return StartCoroutine(FastUIWeaknessComparisonBenchmark.runCoroutine(mFastCanvas, mFont, benchmarkLog));
+			benchmarkLog("[V254 Stage Duration] Stage=SpriteImage | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=Weakness | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			yield return StartCoroutine(FastUIWeaknessComparisonBenchmark.runCoroutine(mFastCanvas, mFont, benchmarkLog, reducedIntensity));
+			benchmarkLog("[V254 Stage Duration] Stage=Weakness | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
 		}
 		finally
 		{
@@ -1734,10 +3294,60 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			mFastCanvas.flushFrameNow();
 			Canvas.ForceUpdateCanvases();
 		}
+		if (shouldRunInternalOptimizationDiagnostics())
+		{
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=StressMutationBreakdown | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV219StressMutationBreakdownDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=StressMutationBreakdown | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=IconGeometryMutationBreakdown | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV223IconGeometryMutationBreakdownDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=IconGeometryMutationBreakdown | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=StressDirtyVertexTextBreakdown | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV223StressDirtyVertexTextBreakdownDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=StressDirtyVertexTextBreakdown | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=SimpleLayoutMetricsCacheAB | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV223SimpleLayoutMetricsCacheABDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=SimpleLayoutMetricsCacheAB | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=SimpleLayoutPrimaryAtlasMaskEligibilityAB | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV249SimpleLayoutPrimaryAtlasMaskABDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=SimpleLayoutPrimaryAtlasMaskEligibilityAB | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=SimpleLayoutDeferredPersistentGlyphClearAB | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV249SimpleLayoutDeferredGlyphClearABDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=SimpleLayoutDeferredPersistentGlyphClearAB | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=PositionTranslationMatrixCarryAB | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV225PositionTranslationMatrixCarryABDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=PositionTranslationMatrixCarryAB | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=RepeatedTextPrimaryAtlasMaskAB | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV226RepeatedTextPrimaryAtlasMaskABDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=RepeatedTextPrimaryAtlasMaskAB | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+			extendedStageStart = Time.realtimeSinceStartup;
+			benchmarkLog("[V254 Stage Progress] Stage=DirtyPriorityDiagnostic | Phase=Begin | Elapsed=" + (Time.realtimeSinceStartup - mBenchmarkSuiteStartTime).ToString("F2") + "s");
+			runV197DirtyPriorityDiagnostic();
+			benchmarkLog("[V254 Stage Duration] Stage=DirtyPriorityDiagnostic | Duration=" + (Time.realtimeSinceStartup - extendedStageStart).ToString("F2") + "s");
+		}
+		else
+		{
+			benchmarkLog("[V256 Internal Diagnostics] Skipped=True | Profile=" + mBenchmarkProfile + " | Reason=READMEComparisonUsesProductionAlgorithmsOnly");
+		}
+		float totalDuration = Time.realtimeSinceStartup - mBenchmarkSuiteStartTime;
+		float targetDuration = mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression ? 220.0f : (isReadmeFullProfile() ? 600.0f : 0.0f);
+		bool durationWithinTarget = targetDuration <= 0.0f || totalDuration <= targetDuration;
+		benchmarkLog("[V256 Benchmark Duration] Profile=" + mBenchmarkProfile + " | Total=" + totalDuration.ToString("F2") +
+			"s | Target=" + (targetDuration > 0.0f ? targetDuration.ToString("F2") + "s" : "Unlimited") + " | WithinTarget=" + durationWithinTarget);
+		benchmarkLog("[README Benchmark Complete] Profile=" + mBenchmarkProfile + " | TotalSeconds=" + totalDuration.ToString("F2") + " | CPUCases=" + TEST_CASES.Length + " | RenderDiagnosis=" + mRunRenderDiagnosis + " | InternalDiagnostics=" + shouldRunInternalOptimizationDiagnostics());
+		flushBenchmarkAnalysisLog();
 		benchmarkLog("================ FASTGUI BENCHMARK ALL TESTS COMPLETE =================");
 		benchmarkLog("[Benchmark Complete Display] Mode=CompactOverlay | InventoryVisible=True | FullScreenBlack=False");
 		createBenchmarkCompleteScreen();
-		flushBenchmarkAnalysisLog();
+		restoreBenchmarkLogStackTrace();
 	}
 	protected void abortBenchmark(string reason)
 	{
@@ -1750,9 +3360,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mPhase = BenchmarkPhase.Complete;
 		stopRenderRecorders();
 		benchmarkLogError("[V125 Benchmark Abort] Reason=" + reason);
-		appendBenchmarkAnalysisLine("================ FASTGUI BENCHMARK ABORTED =================");
+		benchmarkLogError("================ FASTGUI BENCHMARK ABORTED =================");
 		createBenchmarkAbortScreen(reason);
-		flushBenchmarkAnalysisLog();
+		restoreBenchmarkLogStackTrace();
 	}
 	protected void createBenchmarkAbortScreen(string reason)
 	{
@@ -1788,7 +3398,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		abortText.color = Color.white;
 		abortText.raycastTarget = false;
 		string chineseAbort = "BENCHMARK ABORTED\n\n测试已终止\n" + reason + "\n\n可以关闭程序";
-		string englishAbort = "BENCHMARK ABORTED\n\nBenchmark stopped.\nSee FastGUI_Benchmark.txt for details.\n\nYou can close this window.";
+		string englishAbort = "BENCHMARK ABORTED\n\nBenchmark stopped.\nSee Android Studio logcat for details.\n\nYou can close this window.";
 		applyBenchmarkOverlayText(abortText, chineseAbort, englishAbort, "Abort");
 	}
 	protected void createBenchmarkCompleteScreen()
@@ -1900,6 +3510,382 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			uv2[vertexStart + 1] == new Vector2(0.0f, 1.0f) && uv2[vertexStart + 2] == new Vector2(1.0f, 1.0f) &&
 			uv2[vertexStart + 3] == new Vector2(1.0f, 0.0f);
 	}
+	protected IEnumerator runGPUMeasurementEmptyBaseline(bool start)
+	{
+		int oldWarmupFrames = mRenderWarmupFrames;
+		int oldSampleFrames = mRenderSampleFrames;
+		int oldGPUPrimeFrames = mGPUPrimeFrames;
+		int baselineMinWarmup = isFullIntensityProfile() ? 2 : 1;
+		int baselineMinSamples = isFullIntensityProfile() ? 30 : 12;
+		int baselineMinPrime = isFullIntensityProfile() ? 2 : 1;
+		mRenderWarmupFrames = Mathf.Max(mGPUMeasurementBaselineWarmupFrames, baselineMinWarmup);
+		mRenderSampleFrames = Mathf.Max(mGPUMeasurementBaselineSampleFrames, baselineMinSamples);
+		mGPUPrimeFrames = Mathf.Max(mGPUMeasurementBaselinePrimeFrames, baselineMinPrime);
+		resetBothToBaseline();
+		mFastRoot.SetActive(false);
+		mUGUIRoot.SetActive(false);
+		Canvas.ForceUpdateCanvases();
+		for (int i = 0; i < mRenderWarmupFrames; ++i)
+		{
+			yield return new WaitForEndOfFrame();
+		}
+		for (int i = 0; i < mGPUPrimeFrames; ++i)
+		{
+			FrameTimingManager.CaptureFrameTimings();
+			yield return new WaitForEndOfFrame();
+		}
+		RenderSampleResult result = default;
+		double[] wallFrameSamples = mLogEndToEndFrameTime ? new double[mRenderSampleFrames] : null;
+		int wallFrameSampleCount = 0;
+		long previousFrameEndTick = Stopwatch.GetTimestamp();
+		for (int i = 0; i < mRenderSampleFrames; ++i)
+		{
+			FrameTimingManager.CaptureFrameTimings();
+			yield return new WaitForEndOfFrame();
+			long frameEndTick = Stopwatch.GetTimestamp();
+			double currentWallMS = (frameEndTick - previousFrameEndTick) * TICK_TO_MS;
+			if (wallFrameSamples != null)
+			{
+				double wallMS = currentWallMS;
+				if (wallMS > 0.0 && wallFrameSampleCount < wallFrameSamples.Length)
+				{
+					wallFrameSamples[wallFrameSampleCount++] = wallMS;
+					result.mWallFrameMS += wallMS;
+				}
+			}
+			previousFrameEndTick = frameEndTick;
+			accumulateRenderSample(ref result, BenchmarkTarget.UGUI, currentWallMS);
+		}
+		if (wallFrameSamples != null)
+		{
+			finalizeWallFrameSamples(ref result, wallFrameSamples, wallFrameSampleCount);
+		}
+		if (start)
+		{
+			mGPUMeasurementBaselineStart = result;
+			mGPUMeasurementBaselineStartValid = result.getGPUFrameAverage() >= 0.0;
+		}
+		else
+		{
+			mGPUMeasurementBaselineEnd = result;
+			mGPUMeasurementBaselineEndValid = result.getGPUFrameAverage() >= 0.0;
+		}
+		benchmarkLog("[FastUI GPU Measurement Baseline] Stage=" + (start ? "Start" : "End") +
+			" | DrawCalls=" + result.getDrawCallsAverage().ToString("F1") +
+			" | SetPass=" + result.getSetPassAverage().ToString("F1") +
+			" | Triangles=" + result.getTrianglesAverage().ToString("F1") +
+			" | Vertices=" + result.getVerticesAverage().ToString("F1") +
+			" | GPU=" + formatOptionalMS(result.getGPUFrameAverage()) +
+			" | CPU=" + formatOptionalMS(result.getCPUFrameAverage()) +
+			" | Main=" + formatOptionalMS(result.getCPUMainThreadFrameAverage()) +
+			" | Render=" + formatOptionalMS(result.getCPURenderThreadFrameAverage()) +
+			" | WallMedian=" + formatOptionalMS(result.getWallFrameMedian()) +
+			" | Frames=" + result.mGPUTimingFrames + " | InvalidCPUFrames=" + result.mCPUInvalidTimingFrames + " | InvalidGPUFrames=" + result.mGPUInvalidTimingFrames);
+		mRenderWarmupFrames = oldWarmupFrames;
+		mRenderSampleFrames = oldSampleFrames;
+		mGPUPrimeFrames = oldGPUPrimeFrames;
+	}
+	protected void reportGPUMeasurementCalibration()
+	{
+		double startGPU = mGPUMeasurementBaselineStartValid ? mGPUMeasurementBaselineStart.getGPUFrameAverage() : -1.0;
+		double endGPU = mGPUMeasurementBaselineEndValid ? mGPUMeasurementBaselineEnd.getGPUFrameAverage() : -1.0;
+		double baselineGPU = averageAvailable(startGPU, endGPU);
+		if (baselineGPU < 0.0)
+		{
+			benchmarkLog("[FastUI GPU Measurement Calibration] Baseline=Unavailable | CaseCount=" + mRenderGPUCalibrationRecords.Count);
+			return;
+		}
+		double baselineDrift = startGPU >= 0.0 && endGPU >= 0.0 ? Math.Abs(endGPU - startGPU) : 0.0;
+		double tolerance = Math.Max(mGPUMeasurementFloorToleranceMS, baselineGPU * Math.Max(mGPUMeasurementFloorTolerancePercent, 0.0f) * 0.01);
+		tolerance = Math.Max(tolerance, baselineDrift * 0.5);
+		benchmarkLog("================ FastUI GPU Measurement Calibration =================\n" +
+			"EmptyGPU Start/End/Baseline:" + formatOptionalMS(startGPU) + "/" + formatOptionalMS(endGPU) + "/" + formatOptionalMS(baselineGPU) +
+			" | Drift:" + baselineDrift.ToString("F3") + "ms | FloorTolerance:" + tolerance.ToString("F3") +
+			"ms | Rule:ExcessAboveEmpty=max(RawGPU-EmptyBaseline,0), FloorBound=RawGPU<=Baseline+Tolerance");
+		for (int i = 0; i < mRenderGPUCalibrationRecords.Count; ++i)
+		{
+			RenderGPUCalibrationRecord record = mRenderGPUCalibrationRecords[i];
+			if (!record.mComplete || record.mFastGPU < 0.0 || record.mUGUIGPU < 0.0)
+			{
+				benchmarkLog("[FastUI GPU Calibrated] Case=" + record.mCaseName + " | Raw F/U:Unavailable | Baseline=" + formatOptionalMS(baselineGPU));
+				continue;
+			}
+			double fastExcess = Math.Max(record.mFastGPU - baselineGPU, 0.0);
+			double uguiExcess = Math.Max(record.mUGUIGPU - baselineGPU, 0.0);
+			bool fastFloorBound = record.mFastGPU <= baselineGPU + tolerance;
+			bool uguiFloorBound = record.mUGUIGPU <= baselineGPU + tolerance;
+			string sensitivity = fastFloorBound && uguiFloorBound ? "FloorBound" : "LoadSensitive";
+			benchmarkLog("[FastUI GPU Calibrated] Case=" + record.mCaseName +
+				" | Raw F/U:" + formatOptionalMS(record.mFastGPU) + "/" + formatOptionalMS(record.mUGUIGPU) +
+				" | EmptyBaseline=" + formatOptionalMS(baselineGPU) +
+				" | ExcessAboveEmpty F/U:" + fastExcess.ToString("F3") + "ms/" + uguiExcess.ToString("F3") + "ms" +
+				" | FloorBound F/U:" + fastFloorBound + "/" + uguiFloorBound +
+				" | Sensitivity=" + sensitivity);
+		}
+		benchmarkLog("================ FastUI GPU Measurement Calibration Complete =================");
+	}
+	protected IEnumerator runV244CompactClipInteriorHoleAB()
+	{
+		if (mFastCanvas == null || mFastCanvas.getMeshRenderer() == null)
+		{
+			yield break;
+		}
+		bool previousCompact = mFastCanvas.getCompactIndexMode();
+		bool previousInteriorHoles = mFastCanvas.getLimitedClipInteriorHoleSplitEnabled();
+		benchmarkLog("================ V244 Compact Clip Interior Hole A/B =================\n" +
+			"DiagnosticOnly=True | Purpose=RenderWeakness | ProductionUnchanged=True | Order=Holes-TrimOnly-TrimOnly-Holes | Contexts=Static+Scroll | SetupFrames=2 | SampleFrames=" +
+			(isFullIntensityProfile() ? 4 : 2));
+		mFastCanvas.setCompactIndexMode(true);
+		yield return new WaitForEndOfFrame();
+		yield return null;
+		ClipHolePolicySample[] staticSamples = new ClipHolePolicySample[4];
+		bool[] policy = { true, false, false, true };
+		for (int i = 0; i < 4; ++i)
+		{
+			yield return measureV244ClipHolePolicySample(null, policy[i]);
+			staticSamples[i] = mV244LastClipHolePolicySample;
+		}
+		reportV244ClipHolePolicyAB("Static", staticSamples);
+		ClipHolePolicySample[] scrollSamples = new ClipHolePolicySample[4];
+		for (int i = 0; i < 4; ++i)
+		{
+			yield return measureV244ClipHolePolicySample(InventoryCase.ContentScroll, policy[i]);
+			scrollSamples[i] = mV244LastClipHolePolicySample;
+		}
+		reportV244ClipHolePolicyAB("Scroll", scrollSamples);
+		mFastCanvas.setLimitedClipInteriorHoleSplitEnabled(previousInteriorHoles);
+		mFastCanvas.setCompactIndexMode(previousCompact);
+		resetBothToBaseline();
+		yield return new WaitForEndOfFrame();
+		yield return null;
+		benchmarkLog("================ V244 Compact Clip Interior Hole A/B Complete =================");
+	}
+	protected IEnumerator measureV244ClipHolePolicySample(InventoryCase? mutationCase, bool interiorHoles)
+	{
+		prepareRenderValidationTarget(BenchmarkTarget.FastUI);
+		mFastCanvas.setCompactIndexMode(true);
+		mFastCanvas.setLimitedClipInteriorHoleSplitEnabled(interiorHoles);
+		mMutationStep = 0;
+		for (int i = 0; i < 2; ++i)
+		{
+			executeRenderMutation(mutationCase, BenchmarkTarget.FastUI);
+			yield return new WaitForEndOfFrame();
+		}
+		int sampleFrames = isFullIntensityProfile() ? 4 : 2;
+		RenderSampleResult result = default;
+		double[] wallSamples = new double[sampleFrames];
+		int wallCount = 0;
+		long previousFrameEndTick = Stopwatch.GetTimestamp();
+		for (int i = 0; i < sampleFrames; ++i)
+		{
+			executeRenderMutation(mutationCase, BenchmarkTarget.FastUI);
+			if (mFrameTimingEnabled)
+			{
+				FrameTimingManager.CaptureFrameTimings();
+			}
+			yield return new WaitForEndOfFrame();
+			long frameEndTick = Stopwatch.GetTimestamp();
+			double wallMS = (frameEndTick - previousFrameEndTick) * TICK_TO_MS;
+			previousFrameEndTick = frameEndTick;
+			if (wallMS > 0.0)
+			{
+				wallSamples[wallCount++] = wallMS;
+				result.mWallFrameMS += wallMS;
+			}
+			accumulateRenderSample(ref result, BenchmarkTarget.FastUI, wallMS);
+		}
+		finalizeWallFrameSamples(ref result, wallSamples, wallCount);
+		FastUIMeshRenderer renderer = mFastCanvas.getMeshRenderer();
+		mV244LastClipHolePolicySample = new ClipHolePolicySample
+		{
+			mRender = result,
+			mSubmitDrawRuns = renderer != null ? renderer.getBatchCount() : 0,
+			mExtraDrawRuns = mFastCanvas.getLimitedClipExtraDrawRunCount(),
+			mSavedIndices = mFastCanvas.getLimitedClipSavedIndexCount(),
+		};
+	}
+	protected void reportV244ClipHolePolicyAB(string context, ClipHolePolicySample[] samples)
+	{
+		if (samples == null || samples.Length < 4)
+		{
+			return;
+		}
+		RenderSampleResult holesA = samples[0].mRender;
+		RenderSampleResult trimA = samples[1].mRender;
+		RenderSampleResult trimB = samples[2].mRender;
+		RenderSampleResult holesB = samples[3].mRender;
+		double holesDraw = averageAvailable(holesA.getDrawCallsAverage(), holesB.getDrawCallsAverage());
+		double trimDraw = averageAvailable(trimA.getDrawCallsAverage(), trimB.getDrawCallsAverage());
+		double holesSetPass = averageAvailable(holesA.getSetPassAverage(), holesB.getSetPassAverage());
+		double trimSetPass = averageAvailable(trimA.getSetPassAverage(), trimB.getSetPassAverage());
+		double holesTriangles = averageAvailable(holesA.getTrianglesAverage(), holesB.getTrianglesAverage());
+		double trimTriangles = averageAvailable(trimA.getTrianglesAverage(), trimB.getTrianglesAverage());
+		double holesVertices = averageAvailable(holesA.getVerticesAverage(), holesB.getVerticesAverage());
+		double trimVertices = averageAvailable(trimA.getVerticesAverage(), trimB.getVerticesAverage());
+		double holesVB = averageAvailable(holesA.getVertexUploadBytesAverage(), holesB.getVertexUploadBytesAverage());
+		double trimVB = averageAvailable(trimA.getVertexUploadBytesAverage(), trimB.getVertexUploadBytesAverage());
+		double holesIB = averageAvailable(holesA.getIndexUploadBytesAverage(), holesB.getIndexUploadBytesAverage());
+		double trimIB = averageAvailable(trimA.getIndexUploadBytesAverage(), trimB.getIndexUploadBytesAverage());
+		double holesWall = averageAvailable(holesA.getWallFrameMedian(), holesB.getWallFrameMedian());
+		double trimWall = averageAvailable(trimA.getWallFrameMedian(), trimB.getWallFrameMedian());
+		double holesMain = averageAvailable(holesA.getCPUMainThreadFrameAverage(), holesB.getCPUMainThreadFrameAverage());
+		double trimMain = averageAvailable(trimA.getCPUMainThreadFrameAverage(), trimB.getCPUMainThreadFrameAverage());
+		double holesRender = averageAvailable(holesA.getCPURenderThreadFrameAverage(), holesB.getCPURenderThreadFrameAverage());
+		double trimRender = averageAvailable(trimA.getCPURenderThreadFrameAverage(), trimB.getCPURenderThreadFrameAverage());
+		double holesGPU = averageAvailable(holesA.getGPUFrameAverage(), holesB.getGPUFrameAverage());
+		double trimGPU = averageAvailable(trimA.getGPUFrameAverage(), trimB.getGPUFrameAverage());
+		double wallImprove = holesWall > 0.000001 && trimWall >= 0.0 ? (holesWall - trimWall) * 100.0 / holesWall : 0.0;
+		double renderImprove = holesRender > 0.000001 && trimRender >= 0.0 ? (holesRender - trimRender) * 100.0 / holesRender : 0.0;
+		int holesExtra = Mathf.RoundToInt((samples[0].mExtraDrawRuns + samples[3].mExtraDrawRuns) * 0.5f);
+		int trimExtra = Mathf.RoundToInt((samples[1].mExtraDrawRuns + samples[2].mExtraDrawRuns) * 0.5f);
+		int holesSaved = Mathf.RoundToInt((samples[0].mSavedIndices + samples[3].mSavedIndices) * 0.5f);
+		bool valid = holesDraw > 0.0 && trimDraw > 0.0 && holesTriangles > 0.0 && trimTriangles > 0.0;
+		benchmarkLog("[V254 Compact Clip Interior Hole A/B] Context=" + context + " | FormalBenchmark=False | Order=Holes-TrimOnly-TrimOnly-Holes" +
+			" | DrawCalls=" + holesDraw.ToString("F2") + "->" + trimDraw.ToString("F2") +
+			" | SetPass=" + holesSetPass.ToString("F2") + "->" + trimSetPass.ToString("F2") +
+			" | Triangles=" + holesTriangles.ToString("F1") + "->" + trimTriangles.ToString("F1") +
+			" | Vertices=" + holesVertices.ToString("F1") + "->" + trimVertices.ToString("F1") +
+			" | Wall=" + formatOptionalMS(holesWall) + "->" + formatOptionalMS(trimWall) + "/Improve=" + wallImprove.ToString("F1") + "%" +
+			" | Main=" + formatOptionalMS(holesMain) + "->" + formatOptionalMS(trimMain) +
+			" | Render=" + formatOptionalMS(holesRender) + "->" + formatOptionalMS(trimRender) + "/Improve=" + renderImprove.ToString("F1") + "%" +
+			" | GPU=" + formatOptionalMS(holesGPU) + "->" + formatOptionalMS(trimGPU) +
+			" | VBUpload=" + holesVB.ToString("F0") + "->" + trimVB.ToString("F0") + "B" +
+			" | IBUpload=" + holesIB.ToString("F0") + "->" + trimIB.ToString("F0") + "B" +
+			" | ExtraRuns=" + holesExtra + "->" + trimExtra + " | HoleSavedIndices=" + holesSaved +
+			" | SubmitRuns=" + samples[0].mSubmitDrawRuns + "/" + samples[1].mSubmitDrawRuns + "/" + samples[2].mSubmitDrawRuns + "/" + samples[3].mSubmitDrawRuns +
+			" | Valid=" + valid);
+	}
+	protected IEnumerator runV249MaterialFragmentationCompactIndexAB()
+	{
+		if (mFastCanvas == null || mFastCanvas.getMeshRenderer() == null)
+		{
+			yield break;
+		}
+		bool previousCompact = mFastCanvas.getCompactIndexMode();
+		bool previousInteriorHoles = mFastCanvas.getLimitedClipInteriorHoleSplitEnabled();
+		benchmarkLog("================ V249 Material Fragmentation CompactIndex A/B =================\n" +
+			"DiagnosticOnly=True | MobilePriority=LowSubmittedGeometry | ProductionUnchanged=True | Order=Stable-Compact-Compact-Stable | Mutation=IconMaterialRefresh | InteriorHoles=Enabled | SetupFrames=4 | SampleFrames=" +
+			(isFullIntensityProfile() ? 4 : 2));
+		MaterialCompactPolicySample[] samples = new MaterialCompactPolicySample[4];
+		bool[] compactModes = { false, true, true, false };
+		for (int i = 0; i < compactModes.Length; ++i)
+		{
+			yield return measureV249MaterialCompactPolicySample(compactModes[i]);
+			samples[i] = mV249LastMaterialCompactPolicySample;
+		}
+		reportV249MaterialCompactPolicyAB(samples);
+		mFastCanvas.setLimitedClipInteriorHoleSplitEnabled(previousInteriorHoles);
+		mFastCanvas.setCompactIndexMode(previousCompact);
+		resetBothToBaseline();
+		yield return new WaitForEndOfFrame();
+		yield return null;
+		benchmarkLog("================ V249 Material Fragmentation CompactIndex A/B Complete =================");
+	}
+	protected IEnumerator measureV249MaterialCompactPolicySample(bool compact)
+	{
+		prepareRenderValidationTarget(BenchmarkTarget.FastUI);
+		mFastCanvas.setLimitedClipInteriorHoleSplitEnabled(true);
+		mFastCanvas.setCompactIndexMode(compact);
+		mMutationStep = 0;
+		for (int i = 0; i < 4; ++i)
+		{
+			executeRenderMutation(InventoryCase.IconMaterialRefresh, BenchmarkTarget.FastUI);
+			yield return new WaitForEndOfFrame();
+		}
+		int sampleFrames = isFullIntensityProfile() ? 4 : 2;
+		RenderSampleResult result = default;
+		double[] wallSamples = new double[sampleFrames];
+		int wallCount = 0;
+		long previousFrameEndTick = Stopwatch.GetTimestamp();
+		for (int i = 0; i < sampleFrames; ++i)
+		{
+			executeRenderMutation(InventoryCase.IconMaterialRefresh, BenchmarkTarget.FastUI);
+			if (mFrameTimingEnabled)
+			{
+				FrameTimingManager.CaptureFrameTimings();
+			}
+			yield return new WaitForEndOfFrame();
+			long frameEndTick = Stopwatch.GetTimestamp();
+			double wallMS = (frameEndTick - previousFrameEndTick) * TICK_TO_MS;
+			previousFrameEndTick = frameEndTick;
+			if (wallMS > 0.0)
+			{
+				wallSamples[wallCount++] = wallMS;
+				result.mWallFrameMS += wallMS;
+			}
+			accumulateRenderSample(ref result, BenchmarkTarget.FastUI, wallMS);
+		}
+		finalizeWallFrameSamples(ref result, wallSamples, wallCount);
+		FastUIMeshRenderer renderer = mFastCanvas.getMeshRenderer();
+		mV249LastMaterialCompactPolicySample = new MaterialCompactPolicySample
+		{
+			mRender = result,
+			mSubmitDrawRuns = renderer != null ? renderer.getBatchCount() : 0,
+			mLogicalBatchCount = renderer != null ? renderer.getLogicalBatchCount() : 0,
+			mCurrentIndexCount = renderer != null ? renderer.getCurrentIndexCount() : 0,
+			mLiveGeometryIndexCount = renderer != null ? renderer.getLiveGeometryIndexCount() : 0,
+			mExtraDrawRuns = mFastCanvas.getLimitedClipExtraDrawRunCount(),
+			mSavedIndices = mFastCanvas.getLimitedClipSavedIndexCount(),
+		};
+	}
+	protected void reportV249MaterialCompactPolicyAB(MaterialCompactPolicySample[] samples)
+	{
+		if (samples == null || samples.Length < 4)
+		{
+			return;
+		}
+		RenderSampleResult stableA = samples[0].mRender;
+		RenderSampleResult compactA = samples[1].mRender;
+		RenderSampleResult compactB = samples[2].mRender;
+		RenderSampleResult stableB = samples[3].mRender;
+		double stableDraw = averageAvailable(stableA.getDrawCallsAverage(), stableB.getDrawCallsAverage());
+		double compactDraw = averageAvailable(compactA.getDrawCallsAverage(), compactB.getDrawCallsAverage());
+		double stableSetPass = averageAvailable(stableA.getSetPassAverage(), stableB.getSetPassAverage());
+		double compactSetPass = averageAvailable(compactA.getSetPassAverage(), compactB.getSetPassAverage());
+		double stableTriangles = averageAvailable(stableA.getTrianglesAverage(), stableB.getTrianglesAverage());
+		double compactTriangles = averageAvailable(compactA.getTrianglesAverage(), compactB.getTrianglesAverage());
+		double stableVertices = averageAvailable(stableA.getVerticesAverage(), stableB.getVerticesAverage());
+		double compactVertices = averageAvailable(compactA.getVerticesAverage(), compactB.getVerticesAverage());
+		double stableVB = averageAvailable(stableA.getVertexUploadBytesAverage(), stableB.getVertexUploadBytesAverage());
+		double compactVB = averageAvailable(compactA.getVertexUploadBytesAverage(), compactB.getVertexUploadBytesAverage());
+		double stableIB = averageAvailable(stableA.getIndexUploadBytesAverage(), stableB.getIndexUploadBytesAverage());
+		double compactIB = averageAvailable(compactA.getIndexUploadBytesAverage(), compactB.getIndexUploadBytesAverage());
+		double stableWall = averageAvailable(stableA.getWallFrameMedian(), stableB.getWallFrameMedian());
+		double compactWall = averageAvailable(compactA.getWallFrameMedian(), compactB.getWallFrameMedian());
+		double stableMain = averageAvailable(stableA.getCPUMainThreadFrameAverage(), stableB.getCPUMainThreadFrameAverage());
+		double compactMain = averageAvailable(compactA.getCPUMainThreadFrameAverage(), compactB.getCPUMainThreadFrameAverage());
+		double stableRender = averageAvailable(stableA.getCPURenderThreadFrameAverage(), stableB.getCPURenderThreadFrameAverage());
+		double compactRender = averageAvailable(compactA.getCPURenderThreadFrameAverage(), compactB.getCPURenderThreadFrameAverage());
+		double stableGPU = averageAvailable(stableA.getGPUFrameAverage(), stableB.getGPUFrameAverage());
+		double compactGPU = averageAvailable(compactA.getGPUFrameAverage(), compactB.getGPUFrameAverage());
+		double triangleReduction = stableTriangles > 0.000001 ? (stableTriangles - compactTriangles) * 100.0 / stableTriangles : 0.0;
+		double vertexReduction = stableVertices > 0.000001 ? (stableVertices - compactVertices) * 100.0 / stableVertices : 0.0;
+		double wallDelta = stableWall > 0.000001 && compactWall >= 0.0 ? (compactWall - stableWall) * 100.0 / stableWall : 0.0;
+		int stableIndex = Mathf.RoundToInt((samples[0].mCurrentIndexCount + samples[3].mCurrentIndexCount) * 0.5f);
+		int compactIndex = Mathf.RoundToInt((samples[1].mCurrentIndexCount + samples[2].mCurrentIndexCount) * 0.5f);
+		int stableSubmit = Mathf.RoundToInt((samples[0].mSubmitDrawRuns + samples[3].mSubmitDrawRuns) * 0.5f);
+		int compactSubmit = Mathf.RoundToInt((samples[1].mSubmitDrawRuns + samples[2].mSubmitDrawRuns) * 0.5f);
+		int stableBatch = Mathf.RoundToInt((samples[0].mLogicalBatchCount + samples[3].mLogicalBatchCount) * 0.5f);
+		int compactBatch = Mathf.RoundToInt((samples[1].mLogicalBatchCount + samples[2].mLogicalBatchCount) * 0.5f);
+		int stableLive = Mathf.RoundToInt((samples[0].mLiveGeometryIndexCount + samples[3].mLiveGeometryIndexCount) * 0.5f);
+		int compactLive = Mathf.RoundToInt((samples[1].mLiveGeometryIndexCount + samples[2].mLiveGeometryIndexCount) * 0.5f);
+		bool valid = stableVertices > 0.0 && compactVertices > 0.0 && stableTriangles > 0.0 && compactTriangles > 0.0;
+		benchmarkLog("[V254 Material Fragmentation CompactIndex A/B] FormalBenchmark=False | Order=Stable-Compact-Compact-Stable" +
+			" | DrawCalls=" + stableDraw.ToString("F2") + "->" + compactDraw.ToString("F2") +
+			" | SetPass=" + stableSetPass.ToString("F2") + "->" + compactSetPass.ToString("F2") +
+			" | Triangles=" + stableTriangles.ToString("F1") + "->" + compactTriangles.ToString("F1") + "/Reduce=" + triangleReduction.ToString("F1") + "%" +
+			" | Vertices=" + stableVertices.ToString("F1") + "->" + compactVertices.ToString("F1") + "/Reduce=" + vertexReduction.ToString("F1") + "%" +
+			" | Wall=" + formatOptionalMS(stableWall) + "->" + formatOptionalMS(compactWall) + "/CompactDelta=" + wallDelta.ToString("F1") + "%" +
+			" | Main=" + formatOptionalMS(stableMain) + "->" + formatOptionalMS(compactMain) +
+			" | Render=" + formatOptionalMS(stableRender) + "->" + formatOptionalMS(compactRender) +
+			" | GPU=" + formatOptionalMS(stableGPU) + "->" + formatOptionalMS(compactGPU) +
+			" | VBUpload=" + stableVB.ToString("F0") + "->" + compactVB.ToString("F0") + "B" +
+			" | IBUpload=" + stableIB.ToString("F0") + "->" + compactIB.ToString("F0") + "B" +
+			" | CurrentIndices=" + stableIndex + "->" + compactIndex + " | LiveGeometryIndices=" + stableLive + "->" + compactLive +
+			" | LogicalBatch=" + stableBatch + "->" + compactBatch + " | SubmitRuns=" + stableSubmit + "->" + compactSubmit +
+			" | HoleSavedIndices=" + samples[0].mSavedIndices + "/" + samples[1].mSavedIndices + "/" + samples[2].mSavedIndices + "/" + samples[3].mSavedIndices +
+			" | Valid=" + valid);
+	}
 	protected IEnumerator runCompactIndexCalibration()
 	{
 		resetBothToBaseline();
@@ -1954,37 +3940,59 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected IEnumerator runRenderCase(string caseName, InventoryCase? mutationCase)
 	{
 		RenderSampleResult[] results = new RenderSampleResult[4];
-		for (int segment = 0; segment < SANDWICH_ORDER.Length; ++segment)
+		BenchmarkTarget[] sandwichOrder = getActiveSandwichOrder();
+		for (int segment = 0; segment < sandwichOrder.Length; ++segment)
 		{
-			BenchmarkTarget target = SANDWICH_ORDER[segment];
+			BenchmarkTarget target = sandwichOrder[segment];
 			prepareRenderValidationTarget(target);
-			if (!logRenderCheckpoint("RenderV2", caseName, segment + 1, SANDWICH_ORDER.Length, "Begin", target))
+			if (!logRenderCheckpoint("RenderV2", caseName, segment + 1, sandwichOrder.Length, "Begin", target))
 			{
 				yield break;
 			}
 			mMutationStep = 0;
+			int warmupFrames = 0;
+			bool warmupCapped = false;
+			long warmupStartTick = System.Diagnostics.Stopwatch.GetTimestamp();
 			for (int i = 0; i < mRenderWarmupFrames; ++i)
 			{
 				executeRenderMutation(mutationCase, target);
 				yield return new WaitForEndOfFrame();
+				++warmupFrames;
+				if (reachedFastRegressionFrameBudget(warmupStartTick, warmupFrames, FAST_REGRESSION_RENDER_WARMUP_BUDGET_MS, 1))
+				{
+					warmupCapped = warmupFrames < mRenderWarmupFrames;
+					break;
+				}
 			}
-			if (!logRenderCheckpoint("RenderV2", caseName, segment + 1, SANDWICH_ORDER.Length, "WarmupComplete", target))
+			if (!logRenderCheckpoint("RenderV2", caseName, segment + 1, sandwichOrder.Length, "WarmupComplete", target))
 			{
 				yield break;
 			}
-			if (mFrameTimingEnabled)
+			int primeFrames = 0;
+			bool primeCapped = false;
+			bool runGPUPrime = mFrameTimingEnabled && (isFullIntensityProfile() || mGPUFrameTimingAvailable);
+			if (runGPUPrime)
 			{
+				long primeStartTick = System.Diagnostics.Stopwatch.GetTimestamp();
 				for (int i = 0; i < mGPUPrimeFrames; ++i)
 				{
 					executeRenderMutation(mutationCase, target);
 					FrameTimingManager.CaptureFrameTimings();
 					yield return new WaitForEndOfFrame();
+					++primeFrames;
+					if (reachedFastRegressionFrameBudget(primeStartTick, primeFrames, FAST_REGRESSION_RENDER_PRIME_BUDGET_MS, 1))
+					{
+						primeCapped = primeFrames < mGPUPrimeFrames;
+						break;
+					}
 				}
 			}
 			RenderSampleResult result = default;
 			double[] wallFrameSamples = mLogEndToEndFrameTime ? new double[mRenderSampleFrames] : null;
 			int wallFrameSampleCount = 0;
 			long previousFrameEndTick = Stopwatch.GetTimestamp();
+			long sampleStartTick = previousFrameEndTick;
+			bool sampleCapped = false;
 			for (int i = 0; i < mRenderSampleFrames; ++i)
 			{
 				executeRenderMutation(mutationCase, target);
@@ -1994,9 +4002,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 				}
 				yield return new WaitForEndOfFrame();
 				long frameEndTick = Stopwatch.GetTimestamp();
+				double currentWallMS = (frameEndTick - previousFrameEndTick) * TICK_TO_MS;
 				if (wallFrameSamples != null)
 				{
-					double wallMS = (frameEndTick - previousFrameEndTick) * TICK_TO_MS;
+					double wallMS = currentWallMS;
 					if (wallMS > 0.0 && wallFrameSampleCount < wallFrameSamples.Length)
 					{
 						wallFrameSamples[wallFrameSampleCount++] = wallMS;
@@ -2004,17 +4013,34 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 					}
 				}
 				previousFrameEndTick = frameEndTick;
-				accumulateRenderSample(ref result, target);
+				accumulateRenderSample(ref result, target, currentWallMS);
+				if (reachedFastRegressionFrameBudget(sampleStartTick, result.mFrames, FAST_REGRESSION_RENDER_SAMPLE_BUDGET_MS, FAST_REGRESSION_MIN_RENDER_SAMPLE_FRAMES))
+				{
+					sampleCapped = result.mFrames < mRenderSampleFrames;
+					break;
+				}
 			}
 			if (wallFrameSamples != null)
 			{
 				finalizeWallFrameSamples(ref result, wallFrameSamples, wallFrameSampleCount);
 			}
 			results[segment] = result;
-			if (!logRenderCheckpoint("RenderV2", caseName, segment + 1, SANDWICH_ORDER.Length, "SampleComplete", target))
+			if (warmupCapped || primeCapped || sampleCapped)
+			{
+				benchmarkLog("[FastUI Render Budget] Case=" + caseName + " | Segment=" + (segment + 1) + "/" + sandwichOrder.Length +
+					" | Target=" + target + " | Warmup=" + warmupFrames + "/" + mRenderWarmupFrames +
+					" | Prime=" + primeFrames + "/" + (runGPUPrime ? mGPUPrimeFrames : 0) +
+					" | Sample=" + result.mFrames + "/" + mRenderSampleFrames + " | TimeCapped=True");
+			}
+			if (!logRenderCheckpoint("RenderV2", caseName, segment + 1, sandwichOrder.Length, "SampleComplete", target))
 			{
 				yield break;
 			}
+		}
+		if (mBenchmarkProfile == BenchmarkExecutionProfile.FastRegression)
+		{
+			results[2] = results[1];
+			results[3] = results[0];
 		}
 		reportRenderCase(caseName, results[0], results[1], results[2], results[3]);
 	}
@@ -2034,12 +4060,14 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected bool logRenderCheckpoint(string group, string caseName, int segment, int segmentCount, string phase, BenchmarkTarget target)
 	{
 		FastUIMeshRenderer renderer = mFastCanvas != null ? mFastCanvas.getMeshRenderer() : null;
-		int logicalBatch = renderer != null ? renderer.getBatchCount() : 0;
+		int logicalBatch = renderer != null ? renderer.getLogicalBatchCount() : 0;
+		int submitDrawRuns = renderer != null ? renderer.getBatchCount() : 0;
 		int activeSubMeshes = renderer != null ? renderer.getActiveSubMeshCount() : 0;
 		int meshSubMeshes = renderer != null ? renderer.getMeshSubMeshCount() : 0;
 		int materialSlots = renderer != null ? renderer.getAppliedMaterialSlotCount() : 0;
 		int capacity = renderer != null ? renderer.getSubMeshCapacity() : 0;
-		int expected = Mathf.Max(logicalBatch, 1);
+		bool clipSubmitCull = renderer != null && renderer.getClipSubmitRangeCullingEnabled();
+		int expected = Mathf.Max(submitDrawRuns, 1);
 		bool slotValid = renderer != null && activeSubMeshes == expected && meshSubMeshes == expected && materialSlots == expected;
 		long drawCalls = mDrawCallsRecorder.Valid ? mDrawCallsRecorder.LastValue : -1;
 		bool drawCallValid = target != BenchmarkTarget.FastUI || phase == "Begin" || drawCalls < 0 ||
@@ -2047,9 +4075,9 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		if (mLogRenderCheckpoints || !slotValid || !drawCallValid)
 		{
 			benchmarkLog("[FastUI Render Checkpoint] Group=" + group + " | Case=" + caseName + " | Segment=" + segment + "/" + segmentCount +
-				" | Phase=" + phase + " | Target=" + target + " | LogicalBatch=" + logicalBatch +
+				" | Phase=" + phase + " | Target=" + target + " | LogicalBatch=" + logicalBatch + " | SubmitDrawRuns=" + submitDrawRuns +
 				" | ActiveSubMesh=" + activeSubMeshes + " | MeshSubMesh=" + meshSubMeshes +
-				" | MaterialSlots=" + materialSlots + " | Capacity=" + capacity +
+				" | MaterialSlots=" + materialSlots + " | Capacity=" + capacity + " | ClipSubmitCull=" + clipSubmitCull +
 				" | DrawCalls=" + drawCalls + " | SlotValid=" + slotValid + " | DrawCallValid=" + drawCallValid +
 				" | Elapsed=" + (Time.realtimeSinceStartup - mInitializationStartTime).ToString("F2") + "s");
 			flushBenchmarkAnalysisCheckpoint();
@@ -2377,7 +4405,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 				" | First=" + getFastElementPath(first) + " | Last=" + getFastElementPath(last));
 		}
 		benchmarkLog("[FastUI Batch Diagnosis] " + caseName +
-			" | BatchRuns=" + batchRunCount + " | DrawRuns=" + drawRunCount + " | FastBatch=" + renderer.getBatchCount() +
+			" | BatchRuns=" + batchRunCount + " | DrawRuns=" + drawRunCount + " | FastBatch=" + renderer.getLogicalBatchCount() + " | SubmitDrawRuns=" + renderer.getBatchCount() +
 			" | SOA=" + soaRunCount + " | Normal=" + normalRunCount + " | Stencil=" + stencilRunCount + " | Mixed=" + mixedRunCount +
 			" | UniqueMaterials=" + materialIDs.Count + " | UniqueShaders=" + shaderIDs.Count + " | UniqueTextures=" + textureIDs.Count +
 			" | UniquePipelineStates=" + pipelineStates.Count + " | MaterialBreak=" + materialBreakCount + " | TextureBreak=" + textureBreakCount +
@@ -2600,7 +4628,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		mIndexUploadBytesRecorder.Dispose();
 		mRenderRecordersStarted = false;
 	}
-	protected void accumulateRenderSample(ref RenderSampleResult result, BenchmarkTarget target)
+	protected void accumulateRenderSample(ref RenderSampleResult result, BenchmarkTarget target, double wallMS)
 	{
 		++result.mFrames;
 		if (mDrawCallsRecorder.Valid)
@@ -2687,18 +4715,27 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		FrameTiming frameTiming = mFrameTimings[0];
 		double cpuMS = frameTiming.cpuFrameTime;
-		if (cpuMS > 0.0)
+		if (isPlausibleCPUFrameTime(cpuMS, wallMS))
 		{
 			result.mCPUFrameMS += cpuMS;
 			result.mCPUMainThreadFrameMS += Math.Max(frameTiming.cpuMainThreadFrameTime, 0.0);
 			result.mCPURenderThreadFrameMS += Math.Max(frameTiming.cpuRenderThreadFrameTime, 0.0);
 			++result.mCPUFrameTimingFrames;
 		}
+		else if (cpuMS > 0.0)
+		{
+			++result.mCPUInvalidTimingFrames;
+		}
 		double gpuMS = frameTiming.gpuFrameTime;
-		if (gpuMS > 0.0)
+		if (isPlausibleGPUFrameTime(gpuMS, cpuMS))
 		{
 			result.mGPUFrameMS += gpuMS;
 			++result.mGPUTimingFrames;
+			mGPUFrameTimingAvailable = true;
+		}
+		else if (gpuMS > 0.0)
+		{
+			++result.mGPUInvalidTimingFrames;
 		}
 	}
 	protected void accumulateFastVertexStream(ref FastVertexStreamSampleResult result, int dirtyRanges, int mergedRanges, int mergedVertices,
@@ -2761,8 +4798,25 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			" | GPU F/U:" + formatOptionalMS(fastGPU) + "/" + formatOptionalMS(uguiGPU) +
 			" | GPU U/F:" + formatOptionalRatio(gpuRatio) +
 			" | GPUFrames F/U:" + fastGPUFrames + "/" + uguiGPUFrames +
+			" | CPUInvalid F/U:" + (fastA.mCPUInvalidTimingFrames + fastB.mCPUInvalidTimingFrames) + "/" + (uguiA.mCPUInvalidTimingFrames + uguiB.mCPUInvalidTimingFrames) +
+			" | GPUInvalid F/U:" + (fastA.mGPUInvalidTimingFrames + fastB.mGPUInvalidTimingFrames) + "/" + (uguiA.mGPUInvalidTimingFrames + uguiB.mGPUInvalidTimingFrames) +
 			" | GPUSpread F/U:" + formatOptionalPercent(fastGPUSpread) + "/" + formatOptionalPercent(uguiGPUSpread) +
 			" | GPUStable:" + (gpuComplete ? gpuStable.ToString() : "Unavailable"));
+		double fastWall = averageAvailable(fastA.getWallFrameMedian(), fastB.getWallFrameMedian());
+		double uguiWall = averageAvailable(uguiA.getWallFrameMedian(), uguiB.getWallFrameMedian());
+		double fastWallP95 = averageAvailable(fastA.getWallFrameP95(), fastB.getWallFrameP95());
+		double uguiWallP95 = averageAvailable(uguiA.getWallFrameP95(), uguiB.getWallFrameP95());
+		benchmarkLog("[README Render] Case=" + caseName + " | DrawCallsF/U=" + fastDraw.ToString("F1") + "/" + uguiDraw.ToString("F1") + " | SetPassF/U=" + fastSetPass.ToString("F1") + "/" + uguiSetPass.ToString("F1") + " | TrianglesF/U=" + fastTriangles.ToString("F1") + "/" + uguiTriangles.ToString("F1") + " | VerticesF/U=" + fastVertices.ToString("F1") + "/" + uguiVertices.ToString("F1") + " | VBUploadF/U=" + fastVB.ToString("F0") + "/" + uguiVB.ToString("F0") + "B | IBUploadF/U=" + fastIB.ToString("F0") + "/" + uguiIB.ToString("F0") + "B | WallMedianF/U=" + formatOptionalMS(fastWall) + "/" + formatOptionalMS(uguiWall) + " | WallP95F/U=" + formatOptionalMS(fastWallP95) + "/" + formatOptionalMS(uguiWallP95) + " | GPUF/U=" + formatOptionalMS(fastGPU) + "/" + formatOptionalMS(uguiGPU) + " | GPUU/F=" + formatOptionalRatio(gpuRatio) + " | GPUStable=" + (gpuComplete ? gpuStable.ToString() : "Unavailable"));
+		if (mFrameTimingEnabled)
+		{
+			mRenderGPUCalibrationRecords.Add(new RenderGPUCalibrationRecord
+			{
+				mCaseName = caseName,
+				mFastGPU = fastGPU,
+				mUGUIGPU = uguiGPU,
+				mComplete = gpuComplete,
+			});
+		}
 		if (mLogEndToEndFrameTime)
 		{
 			reportEndToEndFrameCase(caseName, fastA, uguiA, uguiB, fastB);
@@ -2916,14 +4970,15 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			benchmarkLog("[FastUI vs UGUI Inventory V1] SuggestedSOABatch:Enabled=False | Valid=True");
 			return true;
 		}
-		int batchCount = mFastCanvas.getBatchCount();
+		int logicalBatchCount = mFastCanvas.getLogicalBatchCount();
+		int submitDrawRunCount = mFastCanvas.getBatchCount();
 		int expectedBatchCount = mFastEnableAdjacentSOAMerge ? 11 : 13;
-		bool valid = batchCount == expectedBatchCount;
-		benchmarkLog("[FastUI vs UGUI Inventory V1] SuggestedSOABatch:Enabled=True | AdjacentMerge=" + mFastEnableAdjacentSOAMerge + " | FastBatch=" + batchCount +
-			" | Expected=" + expectedBatchCount + " | Atlas=SingleTextureMultiSprite | Valid=" + valid);
+		bool valid = logicalBatchCount == expectedBatchCount;
+		benchmarkLog("[FastUI vs UGUI Inventory V1] SuggestedSOABatch:Enabled=True | AdjacentMerge=" + mFastEnableAdjacentSOAMerge + " | FastBatch=" + logicalBatchCount +
+			" | SubmitDrawRuns=" + submitDrawRunCount + " | Expected=" + expectedBatchCount + " | Atlas=SingleTextureMultiSprite | Valid=" + valid);
 		if (!valid)
 		{
-			benchmarkLogError("[FastUI vs UGUI Inventory V1] 正常MultiSprite背包应用SOA后的Batch数量不符合预期,Expected=" + expectedBatchCount + ",Actual=" + batchCount);
+			benchmarkLogError("[FastUI vs UGUI Inventory V1] 正常MultiSprite背包应用SOA后的逻辑Batch数量不符合预期,Expected=" + expectedBatchCount + ",Actual=" + logicalBatchCount + ",SubmitDrawRuns=" + submitDrawRunCount);
 		}
 		return valid;
 	}
@@ -3546,6 +5601,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 		}
 		mFastRoot.SetActive(true);
 		mFastCanvas.setVisible(true);
+		if (mFastViewportClip != null)
+		{
+			mFastViewportClip.enabled = true;
+		}
 		if (mFastViewportRect != null)
 		{
 			Vector3 oldPosition = mFastViewportRect.localPosition;
@@ -3584,7 +5643,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mQualityFrame.setColor(getQualityColor(i));
 			item.mBindIcon.setVisible((i & 7) == 0);
 			item.mLockIcon.setVisible((i & 15) == 0);
+			item.mBackground.setVisible(true);
+			item.mIcon.setVisible(true);
+			item.mQualityFrame.setVisible(true);
 			item.mSelected.setVisible(false);
+			item.mCountText.setVisible(true);
+			item.mLevelText.setVisible(true);
 			item.mCountText.setColor(Color.white);
 			item.mCountText.setFontSize(15.0f);
 			item.mCountText.setText(mNumberStrings[(i * 7) % mNumberStrings.Length]);
@@ -3602,6 +5666,10 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			return;
 		}
 		mUGUIRoot.SetActive(true);
+		if (mUGUIViewportMask != null)
+		{
+			mUGUIViewportMask.enabled = true;
+		}
 		if (mUGUIViewportRect != null)
 		{
 			mUGUIViewportRect.localPosition = new Vector3(-150.0f, -40.0f, 0.0f);
@@ -3626,7 +5694,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			item.mQualityFrame.color = getQualityColor(i);
 			item.mBindIcon.enabled = (i & 7) == 0;
 			item.mLockIcon.enabled = (i & 15) == 0;
+			item.mBackground.enabled = true;
+			item.mIcon.enabled = true;
+			item.mQualityFrame.enabled = true;
 			item.mSelected.enabled = false;
+			item.mCountText.enabled = true;
+			item.mLevelText.enabled = true;
 			item.mCountText.color = Color.white;
 			item.mCountText.fontSize = 15.0f;
 			item.mCountText.text = mNumberStrings[(i * 7) % mNumberStrings.Length];
@@ -4704,6 +6777,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		FastUIMeshRenderer renderer = mFastCanvas != null ? mFastCanvas.getMeshRenderer() : null;
 		bool unsafeBackend = renderer != null && isAllRuntimeStructUnsafe(renderer);
+		benchmarkLog("[README Scene] Items=" + mItemCount + " | Columns=" + mColumnCount + " | FastRects=" + mFastRectCount + " | FastRenderElements=" + mFastRenderElementCount + " | FastImages=" + mFastImageCount + " | FastTexts=" + mFastTextCount + " | UGUIRects=" + mUGUIRectCount + " | UGUIGraphics=" + mUGUIGraphicCount + " | UGUIImages=" + mUGUIImageCount + " | UGUITMP=" + mUGUITextCount + " | HierarchyDepthF/U=" + mFastHierarchyDepth + "/" + mUGUIHierarchyDepth + " | VisualElementsPerItem=8 | TextPerItem=2");
 		benchmarkLog("================ FastUI vs UGUI Real-World Inventory Benchmark V1 =================\n" +
 			"Runtime:" + Application.unityVersion + " | Platform:" + Application.platform + " | Editor:" + Application.isEditor + " | VSync:" + QualitySettings.vSyncCount +
 			" | TargetFPS:" + Application.targetFrameRate + " | ScriptingBackend:" + getScriptingBackendName() + " | DevelopmentBuild:" + Debug.isDebugBuild +
@@ -4786,7 +6860,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	protected void OnDestroy()
 	{
 		stopRenderRecorders();
-		flushBenchmarkAnalysisLog();
+		restoreBenchmarkLogStackTrace();
 		if (mBenchmarkCompleteRoot != null)
 		{
 			Destroy(mBenchmarkCompleteRoot);

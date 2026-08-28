@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Diagnostics;
 using TMPro;
@@ -8,6 +8,7 @@ public static class FastUICreationLifecycleBenchmark
 {
 	private const int RAW_COUNT = 4000;
 	private const int TEXT_COUNT = 1000;
+	private const int RECT_SETUP_DIAGNOSTIC_COUNT = 2000;
 	private static readonly double TICK_TO_MS = 1000.0 / Stopwatch.Frequency;
 	private static double mRawCanvasActivateMS;
 	private static double mTextCanvasActivateMS;
@@ -26,6 +27,7 @@ public static class FastUICreationLifecycleBenchmark
 		yield return measureTextActiveAdd(log, host);
 		yield return measureTextSplit(log, host, font, true);
 		yield return measureTextSplit(log, host, font, false);
+		yield return measureRectTransformSetupBreakdown(log, host);
 		log("[V125 CreationLifecycle] Complete");
 	}
 	private static IEnumerator measureRawActiveAdd(Action<object> log, Transform host)
@@ -204,6 +206,72 @@ public static class FastUICreationLifecycleBenchmark
 			double bindRegisterDelta = mTextCanvasActivateMS - activateMS;
 			log("[V125 CreationLifecycle Text CanvasBindEstimate] CanvasActivate=" + mTextCanvasActivateMS.ToString("F4") + "ms | NoCanvasActivate=" + activateMS.ToString("F4") + "ms | Delta=" + bindRegisterDelta.ToString("F4") + "ms | PerElement=" + perElementUS(bindRegisterDelta, TEXT_COUNT).ToString("F3") + "us");
 		}
+		UnityEngine.Object.Destroy(root);
+		yield return null;
+	}
+	private static IEnumerator measureRectTransformSetupBreakdown(Action<object> log, Transform host)
+	{
+		GameObject root = createRoot("V250_RectTransformSetupBreakdown", host, false, out _);
+		RectTransform rootRect = (RectTransform)root.transform;
+		GameObject[] objects = new GameObject[RECT_SETUP_DIAGNOSTIC_COUNT];
+		RectTransform[] rects = new RectTransform[RECT_SETUP_DIAGNOSTIC_COUNT];
+		long start = Stopwatch.GetTimestamp();
+		for (int i = 0; i < RECT_SETUP_DIAGNOSTIC_COUNT; ++i)
+		{
+			GameObject gameObject = new("Rect", typeof(RectTransform));
+			objects[i] = gameObject;
+			rects[i] = (RectTransform)gameObject.transform;
+		}
+		double constructMS = elapsedMS(start);
+		start = Stopwatch.GetTimestamp();
+		for (int i = 0; i < RECT_SETUP_DIAGNOSTIC_COUNT; ++i)
+		{
+			objects[i].SetActive(false);
+		}
+		double deactivateMS = elapsedMS(start);
+		start = Stopwatch.GetTimestamp();
+		for (int i = 0; i < RECT_SETUP_DIAGNOSTIC_COUNT; ++i)
+		{
+			rects[i].SetParent(rootRect, false);
+		}
+		double setParentMS = elapsedMS(start);
+		Vector2 center = new(0.5f, 0.5f);
+		start = Stopwatch.GetTimestamp();
+		for (int i = 0; i < RECT_SETUP_DIAGNOSTIC_COUNT; ++i)
+		{
+			RectTransform rect = rects[i];
+			rect.anchorMin = center;
+			rect.anchorMax = center;
+			rect.pivot = center;
+		}
+		double anchorPivotMS = elapsedMS(start);
+		Vector2 size = new(64.0f, 64.0f);
+		start = Stopwatch.GetTimestamp();
+		for (int i = 0; i < RECT_SETUP_DIAGNOSTIC_COUNT; ++i)
+		{
+			RectTransform rect = rects[i];
+			rect.sizeDelta = size;
+			rect.localPosition = Vector3.zero;
+		}
+		double sizePositionMS = elapsedMS(start);
+		start = Stopwatch.GetTimestamp();
+		for (int i = 0; i < RECT_SETUP_DIAGNOSTIC_COUNT; ++i)
+		{
+			RectTransform rect = rects[i];
+			rect.localScale = Vector3.one;
+			rect.localRotation = Quaternion.identity;
+		}
+		double scaleRotationMS = elapsedMS(start);
+		double setupMS = setParentMS + anchorPivotMS + sizePositionMS + scaleRotationMS;
+		log("[V252 Create Weakness RectTransform Setup Breakdown] DiagnosticOnly=True | Count=" + RECT_SETUP_DIAGNOSTIC_COUNT +
+			" | Construct=" + constructMS.ToString("F4") + "ms(" + perElementUS(constructMS, RECT_SETUP_DIAGNOSTIC_COUNT).ToString("F3") + "us)" +
+			" | Deactivate=" + deactivateMS.ToString("F4") + "ms" +
+			" | SetParent=" + setParentMS.ToString("F4") + "ms(" + perElementUS(setParentMS, RECT_SETUP_DIAGNOSTIC_COUNT).ToString("F3") + "us)" +
+			" | AnchorPivot=" + anchorPivotMS.ToString("F4") + "ms(" + perElementUS(anchorPivotMS, RECT_SETUP_DIAGNOSTIC_COUNT).ToString("F3") + "us)" +
+			" | SizePosition=" + sizePositionMS.ToString("F4") + "ms(" + perElementUS(sizePositionMS, RECT_SETUP_DIAGNOSTIC_COUNT).ToString("F3") + "us)" +
+			" | ScaleRotation=" + scaleRotationMS.ToString("F4") + "ms(" + perElementUS(scaleRotationMS, RECT_SETUP_DIAGNOSTIC_COUNT).ToString("F3") + "us)" +
+			" | SetupTotal=" + setupMS.ToString("F4") + "ms(" + perElementUS(setupMS, RECT_SETUP_DIAGNOSTIC_COUNT).ToString("F3") + "us)" +
+			" | ParentContext=InactiveElementsSameHost | ProductionAlgorithm=Unchanged");
 		UnityEngine.Object.Destroy(root);
 		yield return null;
 	}

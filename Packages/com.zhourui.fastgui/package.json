@@ -1,8 +1,8 @@
 {
   "name": "com.zhourui.fastgui",
   "displayName": "FastGUI",
-  "version": "1.3.0",
-  "description": "High-performance Unity game UI renderer with centralized incremental rendering, EasyECS SoA hot paths, Direct GPU buffers, automatic UInt16/UInt32 indices, TMP text, masking, SOA projection and explicit static visual virtualization.",
+  "version": "1.4.0",
+  "description": "High-performance Unity game UI renderer with centralized incremental rendering, EasyECS SoA hot paths, TMP text, masking, direct GPU buffer updates, and a UGUI-like editor workflow.",
   "keywords": [
     "unity",
     "ui",
@@ -25,7 +25,7 @@
   "samples": [
     {
       "displayName": "Benchmark",
-      "description": "FastGUI runtime benchmark and historical production regression sample.",
+      "description": "FastGUI runtime and FastGUI vs UGUI publication benchmark sample.",
       "path": "Samples~/Benchmark"
     }
   ]

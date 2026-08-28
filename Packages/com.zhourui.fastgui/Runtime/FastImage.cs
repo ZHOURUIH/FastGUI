@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastUI的Sprite图片组件。
 // Simple/Sliced/Tiled/Filled全部通过真实Position/UV几何实现，不要求FastUI专用Shader。
@@ -41,7 +41,16 @@ public class FastImage : FastUIRenderElement
 	public bool getFillClockwise() { return mFillClockwise; }
 	public int getFillOrigin() { return mFillOrigin; }
 	public float getPixelsPerUnitMultiplier() { return mPixelsPerUnitMultiplier; }
-	public override Texture getRenderTexture() { return mSprite != null && mSprite.texture != null ? mSprite.texture : Texture2D.whiteTexture; }
+	public override Texture getRenderTexture()
+	{
+		Texture texture = mCachedSpriteTexture;
+		if (texture == null && mSprite != null)
+		{
+			texture = mSprite.texture;
+			mCachedSpriteTexture = texture;
+		}
+		return texture != null ? texture : Texture2D.whiteTexture;
+	}
 	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.Image; }
 	public override bool tryGetSimpleUVRect(out Rect uvRect)
 	{
@@ -72,13 +81,48 @@ public class FastImage : FastUIRenderElement
 		bottomRight = transformGeometryPoint(canvasWorldToLocal, mLocalBottomRight);
 		return true;
 	}
+	public override bool tryGetRuntimeSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, bool useCachedLocalState, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		if (!useCachedLocalState)
+		{
+			return tryGetSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+		}
+		if (mType != FastUIImageType.Simple || mPreserveAspect)
+		{
+			bottomLeft = default;
+			topLeft = default;
+			topRight = default;
+			bottomRight = default;
+			return false;
+		}
+		ensureInit();
+		calculateRuntimeCachedSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+		return true;
+	}
+	public bool tryRebuildRuntimeSlicedGeometryDirect(FastUIMeshRenderer renderer, int slot, Matrix4x4 canvasWorldToLocal, Color32 color, out FastUIGeometryUpdateResult result)
+	{
+		result = default;
+		if (renderer == null || slot < 0 || mType != FastUIImageType.Sliced)
+		{
+			return false;
+		}
+		ensureInit();
+		if (!FastUIImageUtility.tryGetSlicedGrid(mCachedRect, mSprite, mPixelsPerUnitMultiplier, out Vector4 x, out Vector4 y, out Vector4 u, out Vector4 v))
+		{
+			return false;
+		}
+		bool translationOnly = tryGetGeometryTranslation(out Vector3 translation);
+		Matrix4x4 geometryMatrix = translationOnly ? default : getGeometryLocalToCanvasMatrix(canvasWorldToLocal, true);
+		result = renderer.rebuildSlicedImageSlot(slot, x, y, u, v, mFillCenter, translationOnly, translation, geometryMatrix, color);
+		return true;
+	}
 	public void setSprite(Sprite sprite)
 	{
 		if (mSprite == sprite)
 		{
 			return;
 		}
-		Texture oldTexture = mSprite != null ? mSprite.texture : null;
+		Texture oldTexture = mCachedSpriteTexture;
 		mSprite = sprite;
 		Texture newTexture = mSprite != null ? mSprite.texture : null;
 		mCachedSpriteTexture = newTexture;
@@ -97,6 +141,7 @@ public class FastImage : FastUIRenderElement
 			return;
 		}
 		mType = type;
+		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
 		markVertexDirty(FastUIDirtyFlags.Geometry);
 	}
 	public void setPreserveAspect(bool preserveAspect)
@@ -106,6 +151,7 @@ public class FastImage : FastUIRenderElement
 			return;
 		}
 		mPreserveAspect = preserveAspect;
+		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
 		if (usesPreserveAspectGeometry(mType))
 		{
 			markVertexDirty(FastUIDirtyFlags.Geometry);
@@ -257,6 +303,7 @@ public class FastImage : FastUIRenderElement
 			mCachedSpriteTexture = texture;
 			notifyBatchChanged();
 		}
+		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
 		base.OnDidApplyAnimationProperties();
 	}
 	private bool usesPreserveAspectGeometry(FastUIImageType type)

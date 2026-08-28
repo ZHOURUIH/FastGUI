@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -9,8 +9,11 @@ using UnityEngine.UI;
 // 主生产回归保留 RawImage 历史基线；这里独立验证普通小图、九宫格和 Filled Image，避免把 RawImage 微测试误当成业务推荐用法。
 public static class FastUIImageComparisonBenchmark
 {
+	private static void checkpoint(string phase) { Debug.Log("[V252 SpriteImage Checkpoint] Phase=" + phase); }
 	private const int WARMUP_COUNT = 4;
 	private const int SAMPLE_COUNT = 16;
+	private static int mWarmupCount = WARMUP_COUNT;
+	private static int mSampleCount = SAMPLE_COUNT;
 	private const int SIMPLE_COUNT = 2048;
 	private const int COMPLEX_COUNT = 512;
 	private const int PROBE_SORTING_ORDER = -30000;
@@ -34,15 +37,17 @@ public static class FastUIImageComparisonBenchmark
 	}
 	public static string run(FastCanvas sourceCanvas)
 	{
-		return runCore(sourceCanvas, null, null, true);
+		return runCore(sourceCanvas, null, null, true, false);
 	}
 	// 正式Inventory Benchmark传入生成好的MultiSprite子Sprite，确保专项测试也使用与真实背包相同的资源模型。
-	public static string run(FastCanvas sourceCanvas, Sprite spriteA, Sprite spriteB)
+	public static string run(FastCanvas sourceCanvas, Sprite spriteA, Sprite spriteB, bool fastRegression = false)
 	{
-		return runCore(sourceCanvas, spriteA, spriteB, false);
+		return runCore(sourceCanvas, spriteA, spriteB, false, fastRegression);
 	}
-	private static string runCore(FastCanvas sourceCanvas, Sprite sourceSpriteA, Sprite sourceSpriteB, bool createRuntimeAtlas)
+	private static string runCore(FastCanvas sourceCanvas, Sprite sourceSpriteA, Sprite sourceSpriteB, bool createRuntimeAtlas, bool fastRegression)
 	{
+		mWarmupCount = fastRegression ? 1 : WARMUP_COUNT;
+		mSampleCount = fastRegression ? 2 : SAMPLE_COUNT;
 		StringBuilder builder = new();
 		builder.AppendLine("================ FastImage vs UGUI Image Sprite Benchmark ==============================================");
 		builder.AppendLine(createRuntimeAtlas ?
@@ -81,11 +86,22 @@ public static class FastUIImageComparisonBenchmark
 				return builder.ToString();
 			}
 			builder.AppendLine("[SpriteImage Setup] Atlas=" + spriteA.texture.name + " | SpriteA=" + spriteA.name + " | SpriteB=" + spriteB.name + " | SameTexture=True | Source=" + (createRuntimeAtlas ? "RuntimeFallback" : "InventoryMultiSprite"));
+			checkpoint("SetupComplete");
+			checkpoint("SimpleFastPath.Begin");
 			appendSimpleFastPathValidation(builder, material, spriteA, spriteB);
+			checkpoint("SimpleFastPath.End");
+			checkpoint("SimpleSpriteSwap.Begin");
 			runSimpleSpriteSwap(results, material, spriteA, spriteB);
+			checkpoint("SimpleSpriteSwap.End");
+			checkpoint("SimpleSize.Begin");
 			runSimpleSize(results, material, spriteA);
+			checkpoint("SimpleSize.End");
+			checkpoint("SlicedSize.Begin");
 			runSlicedSize(results, material, spriteA);
+			checkpoint("SlicedSize.End");
+			checkpoint("FilledAmount.Begin");
 			runFilledAmount(results, material, spriteA);
+			checkpoint("FilledAmount.End");
 			for (int i = 0; i < results.Count; ++i)
 			{
 				appendResult(builder, results[i]);
@@ -193,6 +209,7 @@ public static class FastUIImageComparisonBenchmark
 	}
 	private static PairScene createPairScene(int count, Material material, Sprite sprite, FastUIImageType type)
 	{
+		checkpoint("CreatePairScene.Begin/" + type + "/" + count);
 		PairScene scene = new();
 		scene.mFastRoot = new GameObject("FastImageBenchmark_FastGUI", typeof(RectTransform));
 		scene.mFastCanvas = scene.mFastRoot.AddComponent<FastCanvas>();
@@ -236,6 +253,7 @@ public static class FastUIImageComparisonBenchmark
 		}
 		scene.mFastCanvas.flushFrameNow();
 		Canvas.ForceUpdateCanvases();
+		checkpoint("CreatePairScene.Ready/" + type + "/" + count);
 		return scene;
 	}
 	private static void mutateFastSprite(PairScene scene, int count, Sprite sprite)
@@ -310,10 +328,10 @@ public static class FastUIImageComparisonBenchmark
 	}
 	private static double measure(Action<int> action)
 	{
-		for (int i = 0; i < WARMUP_COUNT; ++i) action(i);
+		for (int i = 0; i < mWarmupCount; ++i) action(i);
 		long start = System.Diagnostics.Stopwatch.GetTimestamp();
-		for (int i = 0; i < SAMPLE_COUNT; ++i) action(i + WARMUP_COUNT);
-		return (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / SAMPLE_COUNT;
+		for (int i = 0; i < mSampleCount; ++i) action(i + mWarmupCount);
+		return (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / mSampleCount;
 	}
 	private static CompareResult makeResult(string name, double fast, double ugui, int batchCount, string detail)
 	{

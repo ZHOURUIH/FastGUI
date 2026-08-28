@@ -150,7 +150,6 @@ public class FastCanvasEditor : Editor
 [CanEditMultipleObjects]
 public class FastRawImageEditor : FastUIRenderElementEditorBase
 {
-	private bool mShowOptimization;
 	public override void OnInspectorGUI()
 	{
 		beginInspector("FastRawImage", "直接显示 Texture 的图片组件。适合大图、RenderTexture、下载图片或其他不需要 Sprite 功能的纹理；普通小图标优先使用 FastImage。");
@@ -165,25 +164,6 @@ public class FastRawImageEditor : FastUIRenderElementEditorBase
 		{
 			EditorGUILayout.HelpBox("未指定 Texture 时会显示白色，可配合 Color 作为纯色块使用。", MessageType.Info);
 		}
-		mShowOptimization = EditorGUILayout.Foldout(mShowOptimization, "静态装饰优化", true);
-		if (mShowOptimization)
-		{
-			EditorGUILayout.HelpBox("只有纯装饰图片才适合该优化：运行时不修改图片、颜色、位置、尺寸或显隐，业务代码也不需要单独访问这个节点。优化会在 Prefab 生成阶段把多个静态图片合并，减少运行时节点数量。", MessageType.Info);
-			if (targets.Length == 1 && target is FastRawImage image && image.GetComponent<FastUIVirtualizeStaticRawImage>() == null)
-			{
-				if (image.transform.childCount != 0)
-				{
-					EditorGUILayout.HelpBox("当前图片还有子节点，不能作为静态装饰叶节点合并。", MessageType.Warning);
-				}
-				using (new EditorGUI.DisabledScope(image.transform.childCount != 0))
-				{
-					if (GUILayout.Button("标记为静态装饰节点"))
-					{
-						Undo.AddComponent<FastUIVirtualizeStaticRawImage>(image.gameObject);
-					}
-				}
-			}
-		}
 	}
 }
 
@@ -191,76 +171,158 @@ public class FastRawImageEditor : FastUIRenderElementEditorBase
 [CanEditMultipleObjects]
 public class FastImageEditor : FastUIRenderElementEditorBase
 {
-	private static readonly string[] IMAGE_TYPE_NAMES = { "普通 (Simple)", "九宫格 (Sliced)", "平铺 (Tiled)", "填充 (Filled)" };
-	private static readonly string[] FILL_METHOD_NAMES = { "水平", "垂直", "90° 扇形", "180° 扇形", "360° 环形" };
-	private static readonly string[] ORIGIN_HORIZONTAL = { "左", "右" };
-	private static readonly string[] ORIGIN_VERTICAL = { "下", "上" };
-	private static readonly string[] ORIGIN_RADIAL90 = { "左下", "左上", "右上", "右下" };
-	private static readonly string[] ORIGIN_RADIAL180 = { "下", "左", "上", "右" };
-	private static readonly string[] ORIGIN_RADIAL360 = { "下", "右", "上", "左" };
+	private static readonly string[] IMAGE_TYPE_NAMES = { "Simple", "Sliced", "Tiled", "Filled" };
+	private static readonly string[] FILL_METHOD_NAMES = { "Horizontal", "Vertical", "Radial 90", "Radial 180", "Radial 360" };
+	private static readonly string[] ORIGIN_HORIZONTAL = { "Left", "Right" };
+	private static readonly string[] ORIGIN_VERTICAL = { "Bottom", "Top" };
+	private static readonly string[] ORIGIN_RADIAL90 = { "Bottom Left", "Top Left", "Top Right", "Bottom Right" };
+	private static readonly string[] ORIGIN_RADIAL180 = { "Bottom", "Left", "Top", "Right" };
+	private static readonly string[] ORIGIN_RADIAL360 = { "Bottom", "Right", "Top", "Left" };
+	private bool mShowFastGUI;
 	public override void OnInspectorGUI()
 	{
-		beginInspector("FastImage", "用于普通 UI 图片的 Sprite 组件。图标、按钮、边框、九宫格和进度填充优先使用 FastImage。");
+		serializedObject.Update();
+		drawScript();
 		EditorGUI.BeginChangeCheck();
-		FastGUIInspectorUtility.drawGraphicCommon(serializedObject);
-		FastGUIInspectorUtility.drawSection("Sprite 图片");
-		SerializedProperty sprite = FastGUIInspectorUtility.drawProperty(serializedObject, "mSprite", "Sprite", "普通小图、图标和 UI 切片建议使用 Sprite，而不是直接使用 Texture");
-		SerializedProperty type = FastGUIInspectorUtility.drawEnumPopup(serializedObject, "mType", "图片类型", IMAGE_TYPE_NAMES, "普通=单张 Sprite；九宫格=保留边框拉伸；平铺=重复中间区域；填充=进度条/技能冷却等");
+		SerializedProperty sprite = FastGUIInspectorUtility.drawProperty(serializedObject, "mSprite", "Source Image");
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mColor", "Color");
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mMaterial", "Material");
+		SerializedProperty type = FastGUIInspectorUtility.drawEnumPopup(serializedObject, "mType", "Image Type", IMAGE_TYPE_NAMES);
 		if (type != null && !type.hasMultipleDifferentValues)
 		{
 			FastUIImageType imageType = (FastUIImageType)type.enumValueIndex;
-			if (imageType == FastUIImageType.Simple)
-			{
-				FastGUIInspectorUtility.drawProperty(serializedObject, "mPreserveAspect", "保持宽高比");
-			}
-			else if (imageType == FastUIImageType.Sliced || imageType == FastUIImageType.Tiled)
-			{
-				FastGUIInspectorUtility.drawProperty(serializedObject, "mFillCenter", "填充中心区域");
-				FastGUIInspectorUtility.drawProperty(serializedObject, "mPixelsPerUnitMultiplier", "像素单位倍率", "调整 Sprite Border / Tiled 的显示尺寸，通常保持 1");
-			}
-			else if (imageType == FastUIImageType.Filled)
-			{
-				FastGUIInspectorUtility.drawProperty(serializedObject, "mPreserveAspect", "保持宽高比");
-				SerializedProperty fillMethod = FastGUIInspectorUtility.drawEnumPopup(serializedObject, "mFillMethod", "填充方式", FILL_METHOD_NAMES);
-				FastGUIInspectorUtility.drawProperty(serializedObject, "mFillAmount", "填充比例");
-				FastGUIInspectorUtility.drawProperty(serializedObject, "mFillClockwise", "顺时针");
-				if (fillMethod != null && !fillMethod.hasMultipleDifferentValues)
-				{
-					FastUIImageFillMethod method = (FastUIImageFillMethod)fillMethod.enumValueIndex;
-					string[] originNames = getFillOriginNames(method);
-					SerializedProperty fillOrigin = serializedObject.FindProperty("mFillOrigin");
-					if (fillOrigin != null)
-					{
-						EditorGUI.showMixedValue = fillOrigin.hasMultipleDifferentValues;
-						int value = Mathf.Clamp(fillOrigin.intValue, 0, originNames.Length - 1);
-						int next = EditorGUILayout.Popup("填充起点", value, originNames);
-						if (!fillOrigin.hasMultipleDifferentValues || next != value)
-						{
-							fillOrigin.intValue = next;
-						}
-						EditorGUI.showMixedValue = false;
-					}
-				}
-			}
+			drawTypeProperties(imageType);
 		}
 		bool changed = EditorGUI.EndChangeCheck();
-		endInspector(changed);
-		if (sprite != null && !sprite.hasMultipleDifferentValues && sprite.objectReferenceValue == null)
+		serializedObject.ApplyModifiedProperties();
+		if (changed)
 		{
-			EditorGUILayout.HelpBox("未指定 Sprite 时会显示白色，可配合 Color 作为纯色块使用。", MessageType.Info);
+			FastGUIInspectorUtility.notifyGraphicInspectorChanged(targets);
 		}
-		if (GUILayout.Button("使用 Sprite 原始尺寸"))
+		drawNativeSizeButton(sprite);
+		drawWarnings(sprite, type);
+		drawFastGUIOptions();
+	}
+	private void drawScript()
+	{
+		SerializedProperty script = serializedObject.FindProperty("m_Script");
+		if (script == null)
 		{
-			for (int i = 0; i < targets.Length; ++i)
+			return;
+		}
+		using (new EditorGUI.DisabledScope(true))
+		{
+			EditorGUILayout.PropertyField(script);
+		}
+	}
+	private void drawTypeProperties(FastUIImageType imageType)
+	{
+		if (imageType == FastUIImageType.Simple)
+		{
+			FastGUIInspectorUtility.drawProperty(serializedObject, "mPreserveAspect", "Preserve Aspect");
+			return;
+		}
+		if (imageType == FastUIImageType.Sliced || imageType == FastUIImageType.Tiled)
+		{
+			FastGUIInspectorUtility.drawProperty(serializedObject, "mFillCenter", "Fill Center");
+			FastGUIInspectorUtility.drawProperty(serializedObject, "mPixelsPerUnitMultiplier", "Pixels Per Unit Multiplier");
+			return;
+		}
+		if (imageType != FastUIImageType.Filled)
+		{
+			return;
+		}
+		SerializedProperty fillMethod = FastGUIInspectorUtility.drawEnumPopup(serializedObject, "mFillMethod", "Fill Method", FILL_METHOD_NAMES);
+		if (fillMethod != null && !fillMethod.hasMultipleDifferentValues)
+		{
+			drawFillOrigin((FastUIImageFillMethod)fillMethod.enumValueIndex);
+		}
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mFillAmount", "Fill Amount");
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mFillClockwise", "Clockwise");
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mPreserveAspect", "Preserve Aspect");
+	}
+	private void drawFillOrigin(FastUIImageFillMethod method)
+	{
+		string[] originNames = getFillOriginNames(method);
+		SerializedProperty fillOrigin = serializedObject.FindProperty("mFillOrigin");
+		if (fillOrigin == null)
+		{
+			return;
+		}
+		EditorGUI.showMixedValue = fillOrigin.hasMultipleDifferentValues;
+		EditorGUI.BeginChangeCheck();
+		int value = Mathf.Clamp(fillOrigin.intValue, 0, originNames.Length - 1);
+		int next = EditorGUILayout.Popup("Fill Origin", value, originNames);
+		if (EditorGUI.EndChangeCheck())
+		{
+			fillOrigin.intValue = next;
+		}
+		EditorGUI.showMixedValue = false;
+	}
+	private void drawNativeSizeButton(SerializedProperty sprite)
+	{
+		bool disabled = sprite == null || (!sprite.hasMultipleDifferentValues && sprite.objectReferenceValue == null);
+		using (new EditorGUI.DisabledScope(disabled))
+		{
+			using (new EditorGUILayout.HorizontalScope())
 			{
-				if (targets[i] is FastImage image)
+				GUILayout.FlexibleSpace();
+				if (GUILayout.Button("Set Native Size", GUILayout.Width(120.0f)))
 				{
-					Undo.RecordObject(image.getRectTransform(), "FastImage Native Size");
-					image.setNativeSize();
-					EditorUtility.SetDirty(image.getRectTransform());
+					for (int i = 0; i < targets.Length; ++i)
+					{
+						if (targets[i] is FastImage image)
+						{
+							Undo.RecordObject(image.getRectTransform(), "Set Native Size");
+							image.setNativeSize();
+							EditorUtility.SetDirty(image.getRectTransform());
+							PrefabUtility.RecordPrefabInstancePropertyModifications(image.getRectTransform());
+						}
+					}
+					SceneView.RepaintAll();
 				}
 			}
 		}
+	}
+	private void drawWarnings(SerializedProperty sprite, SerializedProperty type)
+	{
+		if (targets.Length == 1 && target is FastImage image && image.GetComponentInParent<FastCanvas>(true) == null)
+		{
+			EditorGUILayout.HelpBox("This FastImage is not under a FastCanvas and will not be rendered.", MessageType.Warning);
+		}
+		if (sprite == null || type == null || sprite.hasMultipleDifferentValues || type.hasMultipleDifferentValues)
+		{
+			return;
+		}
+		if (sprite.objectReferenceValue is Sprite sourceSprite && (FastUIImageType)type.enumValueIndex == FastUIImageType.Sliced && sourceSprite.border == Vector4.zero)
+		{
+			EditorGUILayout.HelpBox("Sliced requires Border values on the Sprite. Set the border in Sprite Editor or use Simple.", MessageType.Warning);
+		}
+	}
+	private void drawFastGUIOptions()
+	{
+		mShowFastGUI = EditorGUILayout.Foldout(mShowFastGUI, "FastGUI", true);
+		if (!mShowFastGUI)
+		{
+			return;
+		}
+		EditorGUI.indentLevel++;
+		serializedObject.Update();
+		EditorGUI.BeginChangeCheck();
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mVisible", "Visible", "Controls FastGUI rendering only. It does not disable the GameObject.");
+		FastGUIInspectorUtility.drawProperty(serializedObject, "mCull", "Cull", "Forces this element to skip rendering. Normally leave this disabled.");
+		bool changed = EditorGUI.EndChangeCheck();
+		serializedObject.ApplyModifiedProperties();
+		if (changed)
+		{
+			FastGUIInspectorUtility.notifyGraphicInspectorChanged(targets);
+		}
+		FastGUIInspectorUtility.drawCanvasBinding(target as Component);
+		if (targets.Length == 1 && FastGUIInspectorUtility.drawFoldout(ref mShowRuntime, "Runtime (Read Only)"))
+		{
+			FastGUIInspectorUtility.drawGraphicRuntimeStatus(target as FastUIRenderElement);
+		}
+		EditorGUI.indentLevel--;
 	}
 	private static string[] getFillOriginNames(FastUIImageFillMethod method)
 	{

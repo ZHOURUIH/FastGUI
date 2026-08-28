@@ -1,4 +1,54 @@
-﻿// 单帧FastUI性能统计数据。
+﻿// V183 Text Prepare Breakdown。只在显式Dirty诊断时采样，生产路径不依赖这些字段。
+public struct FastUITextPrepareBreakdown
+{
+	public int mAttemptCount;
+	public int mLayoutRebuildCount;
+	public int mLayoutReuseCount;
+	public int mSimpleLayoutCount;
+	public int mGenericLayoutCount;
+	public double mLocalStateCPUTimeMS;
+	public double mLayoutCPUTimeMS;
+	public double mLayoutResetCPUTimeMS;
+	public double mSimpleEligibilityCPUTimeMS;
+	public double mSimpleMetricsCPUTimeMS;
+	public double mGlyphCacheAcquireCPUTimeMS;
+	public double mGlyphColumnResolveCPUTimeMS;
+	public double mGlyphBuildCPUTimeMS;
+	public double mLayoutFinalizeCPUTimeMS;
+	public double mGenericLayoutCPUTimeMS;
+	public double mMetadataSyncCPUTimeMS;
+	public double mPersistentRangeCPUTimeMS;
+	public double mSlotPrepareCPUTimeMS;
+	public double mAlignmentCPUTimeMS;
+	public double mMatrixCPUTimeMS;
+	public double mWorkAppendCPUTimeMS;
+	public void add(FastUITextPrepareBreakdown other)
+	{
+		mAttemptCount += other.mAttemptCount;
+		mLayoutRebuildCount += other.mLayoutRebuildCount;
+		mLayoutReuseCount += other.mLayoutReuseCount;
+		mSimpleLayoutCount += other.mSimpleLayoutCount;
+		mGenericLayoutCount += other.mGenericLayoutCount;
+		mLocalStateCPUTimeMS += other.mLocalStateCPUTimeMS;
+		mLayoutCPUTimeMS += other.mLayoutCPUTimeMS;
+		mLayoutResetCPUTimeMS += other.mLayoutResetCPUTimeMS;
+		mSimpleEligibilityCPUTimeMS += other.mSimpleEligibilityCPUTimeMS;
+		mSimpleMetricsCPUTimeMS += other.mSimpleMetricsCPUTimeMS;
+		mGlyphCacheAcquireCPUTimeMS += other.mGlyphCacheAcquireCPUTimeMS;
+		mGlyphColumnResolveCPUTimeMS += other.mGlyphColumnResolveCPUTimeMS;
+		mGlyphBuildCPUTimeMS += other.mGlyphBuildCPUTimeMS;
+		mLayoutFinalizeCPUTimeMS += other.mLayoutFinalizeCPUTimeMS;
+		mGenericLayoutCPUTimeMS += other.mGenericLayoutCPUTimeMS;
+		mMetadataSyncCPUTimeMS += other.mMetadataSyncCPUTimeMS;
+		mPersistentRangeCPUTimeMS += other.mPersistentRangeCPUTimeMS;
+		mSlotPrepareCPUTimeMS += other.mSlotPrepareCPUTimeMS;
+		mAlignmentCPUTimeMS += other.mAlignmentCPUTimeMS;
+		mMatrixCPUTimeMS += other.mMatrixCPUTimeMS;
+		mWorkAppendCPUTimeMS += other.mWorkAppendCPUTimeMS;
+	}
+}
+
+// 单帧FastUI性能统计数据。
 // 字段只用于Benchmark和诊断，不参与渲染正确性判断。
 
 public struct FastUIFrameStats
@@ -11,9 +61,78 @@ public struct FastUIFrameStats
 	public double mDrawStructureStageCPUTimeMS;
 	public double mInitialStoragePrewarmCPUTimeMS;
 	public int mInitialVertexStorageCapacity;
+	public int mInitialVertexStorageBaseEstimate;
+	public int mInitialVertexStorageTextExtraEstimate;
+	public int mInitialVertexStorageTextHintCount;
 	public int mInitialPersistentGlyphReserveCapacity;
 	public int mInitialTextBatchWorkReserveCapacity;
 	public double mBuildVertexCPUTimeMS;
+	// V178 Dirty Stage Breakdown。只统计Dirty消费内部成本，不改变任何渲染路径。
+	public double mDirtyGeometryCPUTimeMS;
+	public double mDirtySimpleTextDirectGeometryCPUTimeMS;
+	public double mDirtySimpleQuadGeometryCPUTimeMS;
+	public double mDirtyGenericGeometryCPUTimeMS;
+	public double mDirtyColorOnlyCPUTimeMS;
+	public double mDirtyUVOnlyCPUTimeMS;
+	public double mDirtyPositionDeltaCPUTimeMS;
+	public double mDirtyRangeFinalizeCPUTimeMS;
+	// V182 Initial SimpleQuad Batch。Partition统计独立于几何Batch计时，用于验证16000->Remaining工作集裁剪本身的成本。
+	public double mInitialSimpleQuadPartitionCPUTimeMS;
+	public int mInitialSimpleQuadPartitionScanCount;
+	public int mInitialSimpleQuadRemainingDirtyCount;
+	public double mInitialSimpleQuadBatchCPUTimeMS;
+	public int mInitialSimpleQuadBatchFrameCount;
+	public int mInitialSimpleQuadBatchCandidateCount;
+	public int mInitialSimpleQuadBatchElementCount;
+	public int mInitialSimpleQuadBatchVertexCount;
+	public int mInitialSimpleQuadBatchFallbackCount;
+	// V197 Runtime SimpleQuad Batch。与Initial Batch分开统计，避免历史冷启动口径失真。
+	public double mRuntimeSimpleQuadPartitionCPUTimeMS;
+	public int mRuntimeSimpleQuadPartitionScanCount;
+	public int mRuntimeSimpleQuadRemainingDirtyCount;
+	public double mRuntimeSimpleQuadBatchCPUTimeMS;
+	public int mRuntimeSimpleQuadBatchFrameCount;
+	public int mRuntimeSimpleQuadBatchCandidateCount;
+	public int mRuntimeSimpleQuadBatchElementCount;
+	public int mRuntimeSimpleQuadBatchVertexCount;
+	public int mRuntimeSimpleQuadBatchFallbackCount;
+	// V241 Runtime SimpleQuad Hot Path Breakdown。仅DirtyStageBreakdown开启时采样，不改变正式生产路径。
+	public double mRuntimeSimpleQuadElementResolveCPUTimeMS;
+	public double mRuntimeSimpleQuadTransformSyncCPUTimeMS;
+	public double mRuntimeSimpleQuadGeometryCalcCPUTimeMS;
+	public double mRuntimeSimpleQuadPositionWriteCPUTimeMS;
+	public double mRuntimeSimpleQuadDirtyRangeCPUTimeMS;
+	public double mRuntimeSimpleQuadStateFinalizeCPUTimeMS;
+	// V251 Runtime SimpleQuad Geometry Mode Breakdown。仅DirtyStageBreakdown开启时统计，用于区分DirectIdentity/DirectAffine/Matrix。
+	public double mRuntimeSimpleQuadGeometryDirectIdentityCPUTimeMS;
+	public double mRuntimeSimpleQuadGeometryDirectAffineCPUTimeMS;
+	public double mRuntimeSimpleQuadGeometryMatrixCPUTimeMS;
+	public int mRuntimeSimpleQuadGeometryDirectIdentityCount;
+	public int mRuntimeSimpleQuadGeometryDirectAffineCount;
+	public int mRuntimeSimpleQuadGeometryMatrixCount;
+	// V185 Initial SimpleText Range Batch。首次Text Stable Glyph Vertex Range按连续Arena一次分配，避免逐Text allocate/ensureCPU。
+	public double mInitialSimpleTextRangeBatchCPUTimeMS;
+	public int mInitialSimpleTextRangeBatchFrameCount;
+	public int mInitialSimpleTextRangeBatchScanCount;
+	public int mInitialSimpleTextRangeBatchCandidateCount;
+	public int mInitialSimpleTextRangeBatchElementCount;
+	public int mInitialSimpleTextRangeBatchVertexCapacity;
+	public int mInitialSimpleTextRangeBatchFallbackCount;
+	// V186 Text Range Batch内部阶段。用于确认冷启动成本究竟来自Candidate扫描、Arena、Vertex Storage、Text Slot State还是Range写入。
+	public double mInitialSimpleTextRangeBatchCandidateScanCPUTimeMS;
+	public double mInitialSimpleTextRangeBatchValidateCPUTimeMS;
+	public double mInitialSimpleTextRangeBatchArenaCPUTimeMS;
+	public double mInitialSimpleTextRangeBatchVertexEnsureCPUTimeMS;
+	public double mInitialSimpleTextRangeBatchStateEnsureCPUTimeMS;
+	public double mInitialSimpleTextRangeBatchAssignCPUTimeMS;
+	public int mInitialDirtyElementCount;
+	public int mRuntimeDirtyElementCount;
+	public int mInitialDirtyTextBatchElementCount;
+	public int mRuntimeDirtyTextBatchElementCount;
+	public int mInitialDirtyGeometryElementCount;
+	public int mRuntimeDirtyGeometryElementCount;
+	public int mSimpleTextDirectGeometryElementCount;
+	public int mGenericGeometryElementCount;
 	public double mUploadCPUTimeMS;
 	public double mPositionUploadCPUTimeMS;
 	public double mColorUploadCPUTimeMS;
@@ -31,8 +150,41 @@ public struct FastUIFrameStats
 	public double mBatchMaterialApplyCPUTimeMS;
 	public double mBatchTextureApplyCPUTimeMS;
 	public double mBatchFusedDirectCPUTimeMS;
+	// V191 Full DrawStructure阶段分解。只记录Full rebuild，用于定位DrawStage中未被Index/Batch/SOA统计覆盖的成本。
+	public double mFullDrawTotalCPUTimeMS;
+	public double mFullDrawBatchStateCPUTimeMS;
+	public double mFullDrawSOACallCPUTimeMS;
+	public double mFullDrawMeshCPUTimeMS;
+	public double mFullDrawCleanupCPUTimeMS;
+	public double mFullDrawMeshPrepareCPUTimeMS;
+	public double mFullDrawSetOrderCPUTimeMS;
+	public double mFullDrawIndexPrepareCPUTimeMS;
+	public int mFullDrawCompactIndexModeCount;
+	public double mFullDrawMeshFinalizeCPUTimeMS;
 	public double mDynamicBatchCPUTimeMS;
 	public double mTransformRangeRebuildCPUTimeMS;
+	public double mTransformRangeClearCPUTimeMS;
+	public double mTransformRangeReserveCPUTimeMS;
+	public double mTransformRangeBuildCPUTimeMS;
+	public double mTransformRangeFinalCloseCPUTimeMS;
+	public double mTransformRangeApplyCPUTimeMS;
+	public int mTransformRangeResolveParentStepCount;
+	public int mTransformRangeOpenDepthCompareCount;
+	public int mTransformRangeNodeAddCount;
+	public int mTransformRangeCloseNodeCount;
+	public int mTransformRangeElementMapCount;
+	public int mTransformRangeMaxOpenDepth;
+	public int mTransformRangeNodeReserveTarget;
+	public int mTransformRangeNodeListCapacity;
+	public int mTransformRangeNodeMapCapacity;
+	public int mTransformRangeHierarchyCapacityHintCount;
+	public double mTransformRangeDetailResolveCPUTimeMS;
+	public double mTransformRangeDetailCloseCPUTimeMS;
+	public double mTransformRangeDetailPathAddCPUTimeMS;
+	public double mTransformRangeDetailNodeMapAddCPUTimeMS;
+	public double mTransformRangeDetailNodeECSAddCPUTimeMS;
+	public double mTransformRangeDetailOpenStackAddCPUTimeMS;
+	public double mTransformRangeDetailElementMapCPUTimeMS;
 	public double mVisibilityBuildCPUTimeMS;
 	public double mVisibilityStateApplyCPUTimeMS;
 	public double mReorderedIndexBatchCPUTimeMS;
@@ -48,6 +200,7 @@ public struct FastUIFrameStats
 	public int mDeferredStructureMutationSkipCount;
 	public double mDeferredStructureFlushCPUTimeMS;
 	public double mDeferredHierarchyCollectCPUTimeMS;
+	public int mDeferredHierarchyRegistryReuseCount;
 	public double mDeferredRenderOrderCPUTimeMS;
 	public double mDeferredRuntimeSyncCPUTimeMS;
 	public double mDeferredTransformRangeCPUTimeMS;
@@ -56,6 +209,14 @@ public struct FastUIFrameStats
 	public int mDeferredSOAUpgradeFrameCount;
 	public double mHierarchyResumeCPUTimeMS;
 	public double mClipStructureCPUTimeMS;
+	public double mClipCullCPUTimeMS;
+	public int mClipCullFullScanElementCount;
+	public int mClipCullIncrementalElementCount;
+	public int mClipCullCachedClipBoundsElementCount;
+	public int mClipTranslationElementCount;
+	public int mClipTranslationRangeCount;
+	public int mClipSubmitCullToggleCount;
+	public int mClipSubmitCullDeferredFrameCount;
 	public double mSOABuildCPUTimeMS;
 	public double mSOALaneRefreshCPUTimeMS;
 	public int mHierarchyResumeScanCount;
@@ -87,6 +248,9 @@ public struct FastUIFrameStats
 	public int mTransformPositionBatchMergedCount;
 	public int mTransformPositionBatchRangeCount;
 	public int mTransformPositionBatchElementCount;
+	public int mTransformPositionBatchContiguousSlotFastCount;
+	public int mTransformPositionBatchLegacyScanCount;
+	public int mTransformPositionBatchSlotMapFastCount;
 	public double mTransformPositionBatchCPUTimeMS;
 	public int mPositionFastPathElementCount;
 	public int mPositionFastPathVertexCount;
@@ -105,15 +269,22 @@ public struct FastUIFrameStats
 	public int mSimpleQuadGeometryFastPathElementCount;
 	public int mSimpleTextECSFastPathElementCount;
 	public int mSimpleTextECSFastPathGlyphCount;
+	public int mSimpleNumberUVOnlyElementCount;
+	public int mSimpleNumberUVOnlyGlyphCount;
 	public int mSimpleTextBatchFrameCount;
 	public int mSimpleTextBatchQueuedCount;
 	public int mSimpleTextBatchRejectedCount;
 	public int mSimpleTextBatchWorkCount;
 	public int mSimpleTextBatchGlyphCount;
+	public int mSimpleTextBatchAxisAlignedWorkCount;
+	public int mSimpleTextBatchAxisAlignedGlyphCount;
 	public int mSimpleTextPersistentCacheReuseCount;
 	public int mSimpleTextPersistentCacheGrowCount;
 	public int mSimpleTextPersistentGlyphStorageCount;
 	public double mSimpleTextBatchPrepareCPUTimeMS;
+	// V183 Text Prepare真实调用链诊断。StateResolve位于FastCanvas，其余由FastText累计。
+	public double mSimpleTextPrepareStateResolveCPUTimeMS;
+	public FastUITextPrepareBreakdown mSimpleTextPrepareBreakdown;
 	public double mSimpleTextBatchApplyCPUTimeMS;
 	public int mColorDirtyElementCount;
 	public int mUVDirtyElementCount;

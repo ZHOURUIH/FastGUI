@@ -8,7 +8,7 @@ public static class FastUICanvasLookupBenchmark
 	private const int INNER_REPEAT = 8;
 	private static readonly double TICK_TO_MS = 1000.0 / Stopwatch.Frequency;
 	private static long mSink;
-	public static void run(Action<string> log, FastCanvas canvas)
+	public static void run(Action<string> log, FastCanvas canvas, bool fastRegression = false)
 	{
 		log ??= _ => { };
 		if (canvas == null)
@@ -44,11 +44,12 @@ public static class FastUICanvasLookupBenchmark
 		}
 		Transform canvasTransform = canvas.transform;
 		warmup(searchStarts, count, canvas, canvasTransform);
-		double nativeMS = medianMeasure(() => scanNative(searchStarts, count, canvas));
-		double manualTryGetMS = medianMeasure(() => scanManualTryGet(searchStarts, count, canvas));
-		double isChildOfMS = medianMeasure(() => scanSingleCanvasIsChildOf(searchStarts, count, canvasTransform));
-		double manualParentMS = medianMeasure(() => scanSingleCanvasManualParent(searchStarts, count, canvasTransform));
-		log("[V125 CanvasLookup Benchmark] Graphics=" + count + " | Repeat=" + INNER_REPEAT + " | Samples=" + SAMPLE_COUNT +
+		int sampleCount = fastRegression ? 2 : SAMPLE_COUNT;
+		double nativeMS = medianMeasure(() => scanNative(searchStarts, count, canvas), sampleCount);
+		double manualTryGetMS = medianMeasure(() => scanManualTryGet(searchStarts, count, canvas), sampleCount);
+		double isChildOfMS = medianMeasure(() => scanSingleCanvasIsChildOf(searchStarts, count, canvasTransform), sampleCount);
+		double manualParentMS = medianMeasure(() => scanSingleCanvasManualParent(searchStarts, count, canvasTransform), sampleCount);
+		log("[V125 CanvasLookup Benchmark] Graphics=" + count + " | Repeat=" + INNER_REPEAT + " | Samples=" + sampleCount +
 			" | NativeGetComponentInParent=" + nativeMS.ToString("F4") + "ms" +
 			" | ManualTryGetParentChain=" + manualTryGetMS.ToString("F4") + "ms" +
 			" | SingleCanvasIsChildOf=" + isChildOfMS.ToString("F4") + "ms" +
@@ -62,10 +63,10 @@ public static class FastUICanvasLookupBenchmark
 		scanSingleCanvasIsChildOf(searchStarts, count, canvasTransform);
 		scanSingleCanvasManualParent(searchStarts, count, canvasTransform);
 	}
-	private static double medianMeasure(Action action)
+	private static double medianMeasure(Action action, int sampleCount)
 	{
-		double[] samples = new double[SAMPLE_COUNT];
-		for (int sample = 0; sample < SAMPLE_COUNT; ++sample)
+		double[] samples = new double[sampleCount];
+		for (int sample = 0; sample < sampleCount; ++sample)
 		{
 			long start = Stopwatch.GetTimestamp();
 			for (int repeat = 0; repeat < INNER_REPEAT; ++repeat)
@@ -75,7 +76,7 @@ public static class FastUICanvasLookupBenchmark
 			samples[sample] = (Stopwatch.GetTimestamp() - start) * TICK_TO_MS;
 		}
 		Array.Sort(samples);
-		return samples[SAMPLE_COUNT >> 1];
+		return samples[sampleCount >> 1];
 	}
 	private static void scanNative(Transform[] searchStarts, int count, FastCanvas expected)
 	{

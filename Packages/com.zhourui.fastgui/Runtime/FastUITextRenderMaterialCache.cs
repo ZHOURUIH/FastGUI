@@ -1,12 +1,12 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
 
-// FastText最终GPU渲染统一使用标准UV0 Float2，不再依赖TMP专用Float4/TexCoord1 Vertex Layout。
-// 每个源Material+Atlas Texture只创建一个共享Runtime Material，直接把_MainTex写进Material本身，
-// 从而避免文字正确性依赖SubMesh MaterialPropertyBlock是否被Unity在其他状态切换中保留。
+// FastText纯SDF文字的GPU轻量Material缓存。
+// 仅对没有Outline/Underlay/Glow等额外效果的标准TMP SDF材质启用FastUI/TMP SDF；
+// 其他材质保持原Shader，确保自定义文字效果和已有项目行为不被性能快路径改变。
 public static class FastUITextRenderMaterialCache
 {
-	private struct Key
+	private struct Key : System.IEquatable<Key>
 	{
 		public int mSourceID;
 		public int mTextureID;
@@ -22,10 +22,8 @@ public static class FastUITextRenderMaterialCache
 				return mSourceID * 397 ^ mTextureID;
 			}
 		}
-		public override bool Equals(object obj)
-		{
-			return obj is Key other && mSourceID == other.mSourceID && mTextureID == other.mTextureID;
-		}
+		public bool Equals(Key other) { return mSourceID == other.mSourceID && mTextureID == other.mTextureID; }
+		public override bool Equals(object obj) { return obj is Key other && Equals(other); }
 	}
 	private sealed class Entry
 	{
@@ -33,35 +31,71 @@ public static class FastUITextRenderMaterialCache
 		public Texture mTexture;
 		public Material mRuntime;
 	}
+	private const float EFFECT_EPSILON = 0.000001f;
 	private static readonly Dictionary<Key, Entry> mEntries = new();
+	private static readonly HashSet<int> mUnsupportedSourceIDs = new();
+	private static readonly List<Key> mRemoveKeys = new();
 	private static readonly int MAIN_TEX_ID = Shader.PropertyToID("_MainTex");
 	private static readonly int FACE_COLOR_ID = Shader.PropertyToID("_FaceColor");
 	private static readonly int FACE_DILATE_ID = Shader.PropertyToID("_FaceDilate");
-	private static readonly int OUTLINE_COLOR_ID = Shader.PropertyToID("_OutlineColor");
 	private static readonly int OUTLINE_WIDTH_ID = Shader.PropertyToID("_OutlineWidth");
 	private static readonly int OUTLINE_SOFTNESS_ID = Shader.PropertyToID("_OutlineSoftness");
+	private static readonly int WEIGHT_NORMAL_ID = Shader.PropertyToID("_WeightNormal");
+	private static readonly int FACE_TEX_ID = Shader.PropertyToID("_FaceTex");
+	private static readonly int OUTLINE_TEX_ID = Shader.PropertyToID("_OutlineTex");
 	private static Shader mShader;
 	private static bool mShaderErrorLogged;
+	private static Material mLastSource;
+	private static Texture mLastTexture;
+	private static Material mLastRuntime;
 	public static Material get(Material source, Texture texture)
 	{
 		if (source == null)
 		{
 			return null;
 		}
+		if (ReferenceEquals(source, mLastSource) && ReferenceEquals(texture, mLastTexture) && mLastRuntime != null)
+		{
+			return mLastRuntime;
+		}
+		if (isCompatibilityMaterial(source))
+		{
+			mLastSource = source;
+			mLastTexture = texture;
+			mLastRuntime = source;
+			return source;
+		}
 		texture ??= source.mainTexture;
+		if (ReferenceEquals(source, mLastSource) && ReferenceEquals(texture, mLastTexture) && mLastRuntime != null)
+		{
+			return mLastRuntime;
+		}
 		Key key = new(source, texture);
 		if (mEntries.TryGetValue(key, out Entry entry) && entry.mSource == source && entry.mTexture == texture && entry.mRuntime != null)
 		{
+			mLastSource = source;
+			mLastTexture = texture;
+			mLastRuntime = entry.mRuntime;
 			return entry.mRuntime;
+		}
+		if (!canUseFastPath(source))
+		{
+			mLastSource = source;
+			mLastTexture = texture;
+			mLastRuntime = source;
+			return source;
 		}
 		Shader shader = getShader();
 		if (shader == null)
 		{
+			mLastSource = source;
+			mLastTexture = texture;
+			mLastRuntime = source;
 			return source;
 		}
 		Material runtime = new Material(shader)
 		{
-			name = source.name + " [FastUI Text UV0]",
+			name = source.name + " [FastUI Text GPU]",
 			hideFlags = HideFlags.HideAndDontSave,
 		};
 		copyProperties(source, texture, runtime);
@@ -71,30 +105,92 @@ public static class FastUITextRenderMaterialCache
 			mTexture = texture,
 			mRuntime = runtime,
 		};
+		mLastSource = source;
+		mLastTexture = texture;
+		mLastRuntime = runtime;
 		return runtime;
 	}
 	public static void refresh(Material source)
 	{
+		if (ReferenceEquals(source, mLastSource))
+		{
+			mLastSource = null;
+			mLastTexture = null;
+			mLastRuntime = null;
+		}
 		if (source == null || mEntries.Count == 0)
 		{
 			return;
 		}
+		bool supported = canUseFastPath(source, true);
+		mRemoveKeys.Clear();
 		foreach (KeyValuePair<Key, Entry> pair in mEntries)
 		{
 			Entry entry = pair.Value;
-			if (entry.mSource != source || entry.mRuntime == null)
+			if (entry.mSource != source)
 			{
+				continue;
+			}
+			if (!supported || entry.mRuntime == null)
+			{
+				mRemoveKeys.Add(pair.Key);
+				destroyMaterial(entry.mRuntime);
 				continue;
 			}
 			copyProperties(source, entry.mTexture, entry.mRuntime);
 			FastUIMaskMaterialCache.refresh(entry.mRuntime);
 		}
+		for (int i = 0; i < mRemoveKeys.Count; ++i)
+		{
+			mEntries.Remove(mRemoveKeys[i]);
+		}
+		mRemoveKeys.Clear();
 	}
 	public static bool isCompatibilityMaterial(Material material)
 	{
 		return material != null && material.shader != null && material.shader.name == "FastUI/TMP SDF";
 	}
 	public static int getCachedMaterialCount() { return mEntries.Count; }
+	private static bool canUseFastPath(Material source, bool forceRefresh = false)
+	{
+		if (source == null || source.shader == null)
+		{
+			return false;
+		}
+		int sourceID = source.GetInstanceID();
+		if (!forceRefresh && mUnsupportedSourceIDs.Contains(sourceID))
+		{
+			return false;
+		}
+		string shaderName = source.shader.name;
+		if (shaderName != "TextMeshPro/Distance Field" && shaderName != "TextMeshPro/Mobile/Distance Field")
+		{
+			mUnsupportedSourceIDs.Add(sourceID);
+			return false;
+		}
+		string[] keywords = source.shaderKeywords;
+		if (keywords != null && keywords.Length > 0)
+		{
+			mUnsupportedSourceIDs.Add(sourceID);
+			return false;
+		}
+		if (hasNonZeroFloat(source, OUTLINE_WIDTH_ID) || hasNonZeroFloat(source, OUTLINE_SOFTNESS_ID) || hasNonZeroFloat(source, FACE_DILATE_ID) ||
+			hasNonZeroFloat(source, WEIGHT_NORMAL_ID) || hasTexture(source, FACE_TEX_ID) || hasTexture(source, OUTLINE_TEX_ID))
+		{
+			mUnsupportedSourceIDs.Add(sourceID);
+			return false;
+		}
+		mUnsupportedSourceIDs.Remove(sourceID);
+		return true;
+	}
+	private static bool hasNonZeroFloat(Material material, int id)
+	{
+		return material.HasProperty(id) && Mathf.Abs(material.GetFloat(id)) > EFFECT_EPSILON;
+	}
+	private static bool hasTexture(Material material, int id)
+	{
+		return material.HasProperty(id) && material.GetTexture(id) != null;
+	}
 	private static Shader getShader()
 	{
 		if (mShader != null)
@@ -124,23 +220,27 @@ public static class FastUITextRenderMaterialCache
 			target.SetTexture(MAIN_TEX_ID, texture != null ? texture : source.mainTexture);
 		}
 		copyColor(source, target, FACE_COLOR_ID);
-		copyFloat(source, target, FACE_DILATE_ID);
-		copyColor(source, target, OUTLINE_COLOR_ID);
-		copyFloat(source, target, OUTLINE_WIDTH_ID);
-		copyFloat(source, target, OUTLINE_SOFTNESS_ID);
-	}
-	private static void copyFloat(Material source, Material target, int id)
-	{
-		if (source.HasProperty(id) && target.HasProperty(id))
-		{
-			target.SetFloat(id, source.GetFloat(id));
-		}
 	}
 	private static void copyColor(Material source, Material target, int id)
 	{
 		if (source.HasProperty(id) && target.HasProperty(id))
 		{
 			target.SetColor(id, source.GetColor(id));
+		}
+	}
+	private static void destroyMaterial(Material material)
+	{
+		if (material == null)
+		{
+			return;
+		}
+		if (Application.isPlaying)
+		{
+			Object.Destroy(material);
+		}
+		else
+		{
+			Object.DestroyImmediate(material);
 		}
 	}
 }

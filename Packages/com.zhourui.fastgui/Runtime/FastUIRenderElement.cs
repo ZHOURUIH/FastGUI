@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using UnityEngine;
 
 // SOA只比较显式兼容ID，不依赖具体C#继承类型。
@@ -36,6 +36,9 @@ public enum FastUIDirtyFlags : byte
 [RequireComponent(typeof(RectTransform))]
 public abstract class FastUIRenderElement : MonoBehaviour
 {
+	protected static bool sCurrentRectDeltaSetSizeEnabled = true;
+	public static void setCurrentRectDeltaSetSizeEnabled(bool enabled) { sCurrentRectDeltaSetSizeEnabled = enabled; }
+	public static bool isCurrentRectDeltaSetSizeEnabled() { return sCurrentRectDeltaSetSizeEnabled; }
 	[SerializeField, HideInInspector] private FastUIVirtualRawImageGroup mVirtualizedOrderOwner;
 	public FastUIVirtualRawImageGroup getVirtualizedOrderOwner() { return mVirtualizedOrderOwner; }
 	public void setVirtualizedOrderOwner(FastUIVirtualRawImageGroup owner) { mVirtualizedOrderOwner = owner; }
@@ -67,6 +70,13 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	protected Quaternion mCachedLocalRotation;
 	protected Vector3 mCachedLocalScale;
 	protected Rect mCachedRect;
+	protected Matrix4x4 mCachedGeometryLocalToCanvasMatrix;
+	protected bool mCachedGeometryLocalToCanvasMatrixValid;
+	protected int mCachedGeometryLocalToCanvasMatrixVersion;
+	protected int mCachedGeometryPositionTranslationSerial;
+	protected static long sGeometryMatrixPositionTranslationCarryHitCount;
+	public static void resetGeometryMatrixPositionTranslationCarryStats() { sGeometryMatrixPositionTranslationCarryHitCount = 0; }
+	public static long getGeometryMatrixPositionTranslationCarryHitCount() { return sGeometryMatrixPositionTranslationCarryHitCount; }
 	protected FastMask mAttachedMask;
 	protected FastUIMaskState mMaskState;
 	protected Material mMaskRuntimeMaterial;
@@ -218,10 +228,26 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	{
 		bottomLeft = default; topLeft = default; topRight = default; bottomRight = default; return false;
 	}
+	public virtual bool tryGetRuntimeSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, bool useCachedLocalState, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		return tryGetSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+	}
+	// Runtime SimpleQuad Batch已经用Candidate Metadata验证了具体类型与Simple Quad语义时，直接复用同一份缓存几何计算。
+	// 该入口不改变数学计算和顶点顺序，只移除FastImage/FastRawImage override中的重复资格检查与初始化检查。
+	public void calculateRuntimeSimpleQuadCachedPositionGeometryDirect(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		calculateRuntimeCachedSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+	}
+	// V251诊断用：0=CanvasDirectIdentity, 1=CanvasDirectAffine, 2=Matrix。正式路径不调用。
+	public int getRuntimeSimpleQuadCachedGeometryMode()
+	{
+		if (!mDirectChildOfCanvas) return 2;
+		return mCachedLocalRotation == Quaternion.identity && mCachedLocalScale == Vector3.one ? 0 : 1;
+	}
 	public virtual bool requiresTMPVertexLayout() { return false; }
 	public bool hasActiveClip() { return mHasActiveClip; }
 	public bool isClipCullOutside() { return mClipCullOutside; }
-	public void setClipCullOutside(bool outside) { mClipCullOutside = outside; }
+	public virtual void setClipCullOutside(bool outside) { mClipCullOutside = outside; }
 	public FastUIMaskState getMaskState() { return mMaskState; }
 	public bool hasActiveMask() { return mMaskState.mMode != FastUIMaskMaterialMode.None; }
 	public FastMask getAttachedMask() { return mAttachedMask; }
@@ -344,6 +370,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		}
 		mRectTransform.localPosition = position;
 		mCachedLocalPosition = position;
+		mCachedGeometryLocalToCanvasMatrixValid = false;
 		if (mCanvas != null)
 		{
 			mCanvas.notifyElementPositionDeltaFast(this, mVertexSlot, mCanvasRenderCount, position - oldPosition);
@@ -360,6 +387,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mRectTransform.anchoredPosition = position;
 		Vector3 newLocalPosition = mRectTransform.localPosition;
 		mCachedLocalPosition = newLocalPosition;
+		mCachedGeometryLocalToCanvasMatrixValid = false;
 		if (mCanvas != null)
 		{
 			mCanvas.notifyElementPositionDeltaFast(this, mVertexSlot, mCanvasRenderCount, newLocalPosition - oldLocalPosition);
@@ -375,6 +403,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		Matrix4x4 oldLocalToWorld = mRectTransform.localToWorldMatrix;
 		mRectTransform.localScale = scale;
 		mCachedLocalScale = scale;
+		mCachedGeometryLocalToCanvasMatrixValid = false;
 		mCanvas?.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
 	}
 	public void setLocalRotation(Quaternion rotation)
@@ -387,6 +416,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		Matrix4x4 oldLocalToWorld = mRectTransform.localToWorldMatrix;
 		mRectTransform.localRotation = rotation;
 		mCachedLocalRotation = rotation;
+		mCachedGeometryLocalToCanvasMatrixValid = false;
 		mCanvas?.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
 	}
 	public void setPivot(Vector2 pivot)
@@ -412,21 +442,34 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	public void setSize(Vector2 size)
 	{
 		ensureInit();
-		if (mRectTransform.rect.size == size)
+		Rect currentRect = mRectTransform.rect;
+		if (currentRect.size == size)
 		{
 			return;
 		}
-		Vector2 parentSize = Vector2.zero;
-		if (mRectTransform.parent is RectTransform parentRect)
+		Vector2 targetSizeDelta;
+		if (sCurrentRectDeltaSetSizeEnabled)
 		{
-			parentSize = parentRect.rect.size;
+			// V208: RectTransform满足 rect.size = parentAnchorSpan + sizeDelta。
+			// 已知当前rect.size与当前sizeDelta后，可直接用尺寸差推导目标sizeDelta，
+			// 避免每次setSize重新读取parent.rect与anchorMin/anchorMax并重复计算anchor span。
+			targetSizeDelta = mRectTransform.sizeDelta + (size - currentRect.size);
 		}
-		Vector2 anchorRange = mRectTransform.anchorMax - mRectTransform.anchorMin;
-		Vector2 anchorSize = new(parentSize.x * anchorRange.x, parentSize.y * anchorRange.y);
+		else
+		{
+			Vector2 parentSize = Vector2.zero;
+			if (mRectTransform.parent is RectTransform parentRect)
+			{
+				parentSize = parentRect.rect.size;
+			}
+			Vector2 anchorRange = mRectTransform.anchorMax - mRectTransform.anchorMin;
+			Vector2 anchorSize = new(parentSize.x * anchorRange.x, parentSize.y * anchorRange.y);
+			targetSizeDelta = size - anchorSize;
+		}
 		mSuppressRectTransformDimensionsCallback = true;
 		try
 		{
-			mRectTransform.sizeDelta = size - anchorSize;
+			mRectTransform.sizeDelta = targetSizeDelta;
 		}
 		finally
 		{
@@ -524,6 +567,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	public void notifyRenderMaterialPropertiesChanged()
 	{
 		Material sourceMaterial = mMaterial != null ? mMaterial : mCanvas?.getDefaultMaterial();
+		FastUITextRenderMaterialCache.refresh(sourceMaterial);
 		FastUIMaskMaterialCache.refresh(sourceMaterial);
 		releaseMaskRuntimeMaterial();
 		notifyBatchChanged();
@@ -541,7 +585,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		syncLocalTransformCache();
 		refreshDirectChildMode();
 	}
-	public void refreshPositionCacheFromExternalChange() { mCachedLocalPosition = mRectTransform.localPosition; }
+	public void refreshPositionCacheFromExternalChange() { mCachedLocalPosition = mRectTransform.localPosition; mCachedGeometryLocalToCanvasMatrixValid = false; }
 	public void refreshTransformCacheFromExternalChange() { syncLocalTransformCache(); }
 	protected Vector3 getRenderOriginOffset() { return mCanvas != null ? mCanvas.getRenderOriginOffset() : Vector3.zero; }
 	protected Vector3 transformGeometryPoint(Matrix4x4 canvasWorldToLocal, Vector3 localPoint)
@@ -567,18 +611,97 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		translation = Vector3.zero;
 		return false;
 	}
-	protected Matrix4x4 getGeometryLocalToCanvasMatrix(Matrix4x4 canvasWorldToLocal)
+	protected Matrix4x4 getGeometryLocalToCanvasMatrix(Matrix4x4 canvasWorldToLocal) { return getGeometryLocalToCanvasMatrix(canvasWorldToLocal, false); }
+	protected Matrix4x4 getGeometryLocalToCanvasMatrix(Matrix4x4 geometryWorldToLocal, bool useCachedMatrix)
 	{
+		Vector3 renderOrigin = getRenderOriginOffset();
 		if (mDirectChildOfCanvas)
 		{
-			return Matrix4x4.TRS(mCachedLocalPosition - getRenderOriginOffset(), mCachedLocalRotation, mCachedLocalScale);
+			return Matrix4x4.TRS(mCachedLocalPosition - renderOrigin, mCachedLocalRotation, mCachedLocalScale);
 		}
-		return canvasWorldToLocal * mRectTransform.localToWorldMatrix;
+		int canvasMatrixCacheVersion = mCanvas != null ? mCanvas.getGeometryMatrixCacheVersion() : 0;
+		bool cacheValid = mCachedGeometryLocalToCanvasMatrixValid && mCachedGeometryLocalToCanvasMatrixVersion == canvasMatrixCacheVersion;
+		if (!useCachedMatrix || !cacheValid)
+		{
+			Matrix4x4 canvasWorldToLocal = geometryWorldToLocal;
+			canvasWorldToLocal.m03 += renderOrigin.x;
+			canvasWorldToLocal.m13 += renderOrigin.y;
+			canvasWorldToLocal.m23 += renderOrigin.z;
+			mCachedGeometryLocalToCanvasMatrix = canvasWorldToLocal * mRectTransform.localToWorldMatrix;
+			mCachedGeometryLocalToCanvasMatrixValid = true;
+			mCachedGeometryLocalToCanvasMatrixVersion = canvasMatrixCacheVersion;
+			mCachedGeometryPositionTranslationSerial = mCanvas != null ? mCanvas.getGeometryMatrixPositionTranslationSerial() : 0;
+		}
+		else if (mCanvas != null)
+		{
+			int translationSerial = mCanvas.applyGeometryMatrixPositionTranslations(mRenderOrderIndex, mCachedGeometryPositionTranslationSerial,
+				ref mCachedGeometryLocalToCanvasMatrix, out bool translated);
+			mCachedGeometryPositionTranslationSerial = translationSerial;
+			if (translated)
+			{
+				++sGeometryMatrixPositionTranslationCarryHitCount;
+			}
+		}
+		Matrix4x4 matrix = mCachedGeometryLocalToCanvasMatrix;
+		matrix.m03 -= renderOrigin.x;
+		matrix.m13 -= renderOrigin.y;
+		matrix.m23 -= renderOrigin.z;
+		return matrix;
 	}
+	public void invalidateCachedGeometryLocalToCanvasMatrix() { mCachedGeometryLocalToCanvasMatrixValid = false; }
 	protected Vector3 transformLocalPoint(Vector3 point)
 	{
 		Vector3 scaled = new(point.x * mCachedLocalScale.x, point.y * mCachedLocalScale.y, point.z * mCachedLocalScale.z);
 		return mCachedLocalPosition + mCachedLocalRotation * scaled - getRenderOriginOffset();
+	}
+	protected void calculateCachedSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		if (mDirectChildOfCanvas)
+		{
+			if (mCachedLocalRotation == Quaternion.identity && mCachedLocalScale == Vector3.one)
+			{
+				Vector3 offset = mCachedLocalPosition - getRenderOriginOffset();
+				bottomLeft = mLocalBottomLeft + offset;
+				topLeft = mLocalTopLeft + offset;
+				topRight = mLocalTopRight + offset;
+				bottomRight = mLocalBottomRight + offset;
+				return;
+			}
+			bottomLeft = transformLocalPoint(mLocalBottomLeft);
+			topLeft = transformLocalPoint(mLocalTopLeft);
+			topRight = transformLocalPoint(mLocalTopRight);
+			bottomRight = transformLocalPoint(mLocalBottomRight);
+			return;
+		}
+		Matrix4x4 matrix = getGeometryLocalToCanvasMatrix(canvasWorldToLocal, true);
+		bottomLeft = matrix.MultiplyPoint3x4(mLocalBottomLeft);
+		topLeft = matrix.MultiplyPoint3x4(mLocalTopLeft);
+		topRight = matrix.MultiplyPoint3x4(mLocalTopRight);
+		bottomRight = matrix.MultiplyPoint3x4(mLocalBottomRight);
+	}
+	// V252：Runtime SimpleQuad的Matrix路径利用“局部几何恒为z=0矩形”这一既有语义。
+	// 只变换左下角，再用Matrix的X/Y basis推导其余三角；不新增缓存、不改变顶点顺序或提交几何。
+	protected void calculateRuntimeCachedSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	{
+		if (mDirectChildOfCanvas || mCanvas == null || !mCanvas.isRuntimeSimpleQuadRectBasisMatrixGeometryEnabled())
+		{
+			calculateCachedSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
+			return;
+		}
+		Matrix4x4 matrix = getGeometryLocalToCanvasMatrix(canvasWorldToLocal, true);
+		float xMin = mLocalBottomLeft.x;
+		float yMin = mLocalBottomLeft.y;
+		float width = mLocalBottomRight.x - xMin;
+		float height = mLocalTopLeft.y - yMin;
+		bottomLeft = new Vector3(
+			matrix.m00 * xMin + matrix.m01 * yMin + matrix.m03,
+			matrix.m10 * xMin + matrix.m11 * yMin + matrix.m13,
+			matrix.m20 * xMin + matrix.m21 * yMin + matrix.m23);
+		Vector3 xAxis = new(matrix.m00 * width, matrix.m10 * width, matrix.m20 * width);
+		Vector3 yAxis = new(matrix.m01 * height, matrix.m11 * height, matrix.m21 * height);
+		bottomRight = bottomLeft + xAxis;
+		topLeft = bottomLeft + yAxis;
+		topRight = bottomRight + yAxis;
 	}
 	protected virtual void refreshLocalGeometryCache()
 	{
@@ -594,6 +717,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mCachedLocalPosition = mRectTransform.localPosition;
 		mCachedLocalRotation = mRectTransform.localRotation;
 		mCachedLocalScale = mRectTransform.localScale;
+		mCachedGeometryLocalToCanvasMatrixValid = false;
 	}
 	// Rect尺寸变化时，如果当前节点没有可渲染后代，只需更新自身Geometry。
 	// 带可渲染子树的节点仍使用完整Geometry通知，使Anchor/Pivot影响继续正确传播到后代。
@@ -747,7 +871,11 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		Transform parent = mRectTransform != null ? mRectTransform.parent : transform.parent;
 		return parent != null ? parent.GetComponentInParent<FastCanvas>(true) : null;
 	}
-	protected void refreshDirectChildMode() { mDirectChildOfCanvas = mCanvas != null && mRectTransform != null && mRectTransform.parent == mCanvas.transform; }
+	protected void refreshDirectChildMode()
+	{
+		mCachedGeometryLocalToCanvasMatrixValid = false;
+		mDirectChildOfCanvas = mCanvas != null && mRectTransform != null && mRectTransform.parent == mCanvas.transform;
+	}
 	protected void releaseMaskRuntimeMaterial()
 	{
 		if (mMaskRuntimeMaterial != null && mMaskRuntimeSourceMaterial != null)

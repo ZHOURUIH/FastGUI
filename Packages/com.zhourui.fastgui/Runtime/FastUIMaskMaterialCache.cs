@@ -3,7 +3,7 @@ using UnityEngine;
 
 public static class FastUIMaskMaterialCache
 {
-	private struct Key
+	private struct Key : System.IEquatable<Key>
 	{
 		public int mSourceID;
 		public FastUIMaskState mState;
@@ -19,10 +19,8 @@ public static class FastUIMaskMaterialCache
 				return mSourceID * 397 ^ mState.GetHashCode();
 			}
 		}
-		public override bool Equals(object obj)
-		{
-			return obj is Key other && mSourceID == other.mSourceID && mState == other.mState;
-		}
+		public bool Equals(Key other) { return mSourceID == other.mSourceID && mState == other.mState; }
+		public override bool Equals(object obj) { return obj is Key other && Equals(other); }
 	}
 	private sealed class Entry
 	{
@@ -34,6 +32,9 @@ public static class FastUIMaskMaterialCache
 	private static readonly HashSet<int> mUnsupportedShaderIDs = new();
 	private static Material mUGUIDefaultMaterial;
 	private static bool mUGUIDefaultMaterialErrorReported;
+	private static Material mLastSource;
+	private static FastUIMaskState mLastState;
+	private static Entry mLastEntry;
 	private static readonly int STENCIL_ID = Shader.PropertyToID("_Stencil");
 	private static readonly int STENCIL_COMP_ID = Shader.PropertyToID("_StencilComp");
 	private static readonly int STENCIL_OP_ID = Shader.PropertyToID("_StencilOp");
@@ -47,10 +48,18 @@ public static class FastUIMaskMaterialCache
 		{
 			return source;
 		}
+		if (ReferenceEquals(source, mLastSource) && state == mLastState && mLastEntry != null && mLastEntry.mMaterial != null)
+		{
+			++mLastEntry.mReferenceCount;
+			return mLastEntry.mMaterial;
+		}
 		Key key = new(source, state);
 		if (mEntries.TryGetValue(key, out Entry entry))
 		{
 			++entry.mReferenceCount;
+			mLastSource = source;
+			mLastState = state;
+			mLastEntry = entry;
 			return entry.mMaterial;
 		}
 		Material material = createMaterial(source, state);
@@ -65,6 +74,9 @@ public static class FastUIMaskMaterialCache
 			mReferenceCount = 1,
 		};
 		mEntries.Add(key, entry);
+		mLastSource = source;
+		mLastState = state;
+		mLastEntry = entry;
 		return material;
 	}
 	public static void release(Material source, FastUIMaskState state, Material runtimeMaterial)
@@ -84,6 +96,12 @@ public static class FastUIMaskMaterialCache
 			return;
 		}
 		mEntries.Remove(key);
+		if (ReferenceEquals(entry, mLastEntry))
+		{
+			mLastSource = null;
+			mLastState = default;
+			mLastEntry = null;
+		}
 		destroyMaterial(entry.mMaterial);
 	}
 	public static void refresh(Material source)

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.Sprites;
 
 // FastImage的纯几何计算工具。
@@ -84,6 +84,25 @@ public static class FastUIImageUtility
 	public static void buildSimple(FastUIGeometryBuilder builder, Rect rect, Sprite sprite)
 	{
 		builder.AddQuad(rect, getOuterUVRect(sprite));
+	}
+	public static bool tryGetSlicedGrid(Rect rect, Sprite sprite, float pixelsPerUnitMultiplier, out Vector4 x, out Vector4 y, out Vector4 u, out Vector4 v)
+	{
+		if (sprite == null || sprite.border == Vector4.zero)
+		{
+			x = default;
+			y = default;
+			u = default;
+			v = default;
+			return false;
+		}
+		Vector4 border = getAdjustedBorder(rect, sprite, pixelsPerUnitMultiplier);
+		Vector4 outer = DataUtility.GetOuterUV(sprite);
+		Vector4 inner = DataUtility.GetInnerUV(sprite);
+		x = new Vector4(rect.xMin, rect.xMin + border.x, rect.xMax - border.z, rect.xMax);
+		y = new Vector4(rect.yMin, rect.yMin + border.y, rect.yMax - border.w, rect.yMax);
+		u = new Vector4(outer.x, inner.x, inner.z, outer.z);
+		v = new Vector4(outer.y, inner.y, inner.w, outer.w);
+		return true;
 	}
 	// 九宫格直接生成真实8/9个Quad。Border先换算到Canvas单位，再按目标Rect尺寸进行比例压缩，避免左右或上下Border互相穿过。
 	public static void buildSliced(FastUIGeometryBuilder builder, Rect rect, Sprite sprite, bool fillCenter, float pixelsPerUnitMultiplier)
