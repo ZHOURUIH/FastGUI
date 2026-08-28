@@ -331,6 +331,12 @@ public class FastCanvas : MonoBehaviour
 	}
 	protected void runFrameUpdate()
 	{
+		// Unity对象销毁、Editor DomainUnload，或销毁回调中的重入Flush都可能发生在ECS容器释放之后。
+		// 此时不能再进入正常Frame流水线，也不能为了Flush重新创建内部Renderer/ECS资源。
+		if (mDestroying || !mInitialized || !mECSCollectionsInitialized || mMeshRenderer == null || mDirtyVertexSlots == null)
+		{
+			return;
+		}
 		using (LATE_UPDATE_MARKER.Auto())
 		{
 			long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1247,6 +1253,9 @@ public class FastCanvas : MonoBehaviour
 #if UNITY_EDITOR
 	protected void onDomainUnload(object sender, EventArgs e)
 	{
+		// DomainUnload期间Editor仍可能有已排队的Preview/LateUpdate/Flush回调。
+		// 先进入销毁态，再释放ECS，避免释放后再次进入Frame流水线。
+		mDestroying = true;
 		disposeLeafPositionDeltaECS();
 		disposeECSCollections();
 	}
@@ -2963,7 +2972,8 @@ public class FastCanvas : MonoBehaviour
 	// 统一消费Dirty Slot。Position FastPath、PackedQueue和普通Stream更新都从这里分流。
 	protected void processDirtyElements(ref FastUIFrameStats stats)
 	{
-		if (mDirtyVertexSlots.Count <= 0)
+		// 防御销毁/DomainUnload阶段的重入。正常Frame路径在runFrameUpdate入口已经保证该容器有效。
+		if (mDirtyVertexSlots == null || mDirtyVertexSlots.Count <= 0)
 		{
 			return;
 		}
@@ -4618,6 +4628,11 @@ public class FastCanvas : MonoBehaviour
 	// Canvas初始化只执行一次，同时创建内部RenderRoot、Renderer和各独立状态System。
 	protected void ensureInit()
 	{
+		// 销毁阶段禁止重入初始化。某些业务OnDisable/OnDestroy回调可能间接调用flushFrameNow。
+		if (mDestroying)
+		{
+			return;
+		}
 		// 已初始化后直接返回，避免每个Element注册/状态查询都重复进入ensureECSCollections。
 		if (mInitialized)
 		{
