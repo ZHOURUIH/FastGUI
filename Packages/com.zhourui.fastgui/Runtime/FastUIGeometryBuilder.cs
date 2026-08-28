@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using UnityEngine;
 
 // GeometryRange更新结果。

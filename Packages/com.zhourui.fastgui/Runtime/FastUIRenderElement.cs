@@ -12,7 +12,6 @@ public static class FastUIRenderSOACompatibility
 	public const int InputFieldSelection = 5;
 	public const int ClipStencil = 6;
 	public const int MaskPop = 7;
-	public const int VirtualRawImage = 8;
 }
 
 [Flags]
@@ -36,12 +35,6 @@ public enum FastUIDirtyFlags : byte
 [RequireComponent(typeof(RectTransform))]
 public abstract class FastUIRenderElement : MonoBehaviour
 {
-	protected static bool sCurrentRectDeltaSetSizeEnabled = true;
-	public static void setCurrentRectDeltaSetSizeEnabled(bool enabled) { sCurrentRectDeltaSetSizeEnabled = enabled; }
-	public static bool isCurrentRectDeltaSetSizeEnabled() { return sCurrentRectDeltaSetSizeEnabled; }
-	[SerializeField, HideInInspector] private FastUIVirtualRawImageGroup mVirtualizedOrderOwner;
-	public FastUIVirtualRawImageGroup getVirtualizedOrderOwner() { return mVirtualizedOrderOwner; }
-	public void setVirtualizedOrderOwner(FastUIVirtualRawImageGroup owner) { mVirtualizedOrderOwner = owner; }
 	[SerializeField] protected Material mMaterial;
 	[SerializeField] protected Color mColor = Color.white;
 	[SerializeField] protected bool mCull;
@@ -238,7 +231,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	{
 		calculateRuntimeCachedSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
 	}
-	// V251诊断用：0=CanvasDirectIdentity, 1=CanvasDirectAffine, 2=Matrix。正式路径不调用。
+	// 诊断用：0=CanvasDirectIdentity, 1=CanvasDirectAffine, 2=Matrix。正式路径不调用。
 	public int getRuntimeSimpleQuadCachedGeometryMode()
 	{
 		if (!mDirectChildOfCanvas) return 2;
@@ -447,25 +440,9 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		{
 			return;
 		}
-		Vector2 targetSizeDelta;
-		if (sCurrentRectDeltaSetSizeEnabled)
-		{
-			// V208: RectTransform满足 rect.size = parentAnchorSpan + sizeDelta。
-			// 已知当前rect.size与当前sizeDelta后，可直接用尺寸差推导目标sizeDelta，
-			// 避免每次setSize重新读取parent.rect与anchorMin/anchorMax并重复计算anchor span。
-			targetSizeDelta = mRectTransform.sizeDelta + (size - currentRect.size);
-		}
-		else
-		{
-			Vector2 parentSize = Vector2.zero;
-			if (mRectTransform.parent is RectTransform parentRect)
-			{
-				parentSize = parentRect.rect.size;
-			}
-			Vector2 anchorRange = mRectTransform.anchorMax - mRectTransform.anchorMin;
-			Vector2 anchorSize = new(parentSize.x * anchorRange.x, parentSize.y * anchorRange.y);
-			targetSizeDelta = size - anchorSize;
-		}
+		// RectTransform满足 rect.size = parentAnchorSpan + sizeDelta。
+		// 已知当前rect.size与当前sizeDelta后，直接用尺寸差推导目标sizeDelta。
+		Vector2 targetSizeDelta = mRectTransform.sizeDelta + (size - currentRect.size);
 		mSuppressRectTransformDimensionsCallback = true;
 		try
 		{
@@ -679,11 +656,11 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		topRight = matrix.MultiplyPoint3x4(mLocalTopRight);
 		bottomRight = matrix.MultiplyPoint3x4(mLocalBottomRight);
 	}
-	// V252：Runtime SimpleQuad的Matrix路径利用“局部几何恒为z=0矩形”这一既有语义。
+	// ：Runtime SimpleQuad的Matrix路径利用“局部几何恒为z=0矩形”这一既有语义。
 	// 只变换左下角，再用Matrix的X/Y basis推导其余三角；不新增缓存、不改变顶点顺序或提交几何。
 	protected void calculateRuntimeCachedSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
 	{
-		if (mDirectChildOfCanvas || mCanvas == null || !mCanvas.isRuntimeSimpleQuadRectBasisMatrixGeometryEnabled())
+		if (mDirectChildOfCanvas || mCanvas == null)
 		{
 			calculateCachedSimpleQuadPositionGeometry(canvasWorldToLocal, out bottomLeft, out topLeft, out topRight, out bottomRight);
 			return;

@@ -1,4 +1,4 @@
-﻿using TMPro;
+using TMPro;
 using UnityEditor;
 using UnityEngine;
 
@@ -114,10 +114,9 @@ public class FastCanvasEditor : Editor
 		if (renderer != null)
 		{
 			FastGUIInspectorUtility.drawReadOnlyText("顶点上传方式", renderer.getVertexUploadBackend().ToString());
-			FastGUIInspectorUtility.drawReadOnlyText("索引上传方式", renderer.getIndexUploadBackend().ToString());
+			FastGUIInspectorUtility.drawReadOnlyText("索引上传方式", "MeshCPUCopy");
 			FastGUIInspectorUtility.drawReadOnlyText("GPU 索引格式", renderer.getGPUIndexFormat() + " / " + renderer.getGPUIndexStride() + "B");
 			FastGUIInspectorUtility.drawReadOnlyInt("GPU 顶点范围", renderer.getVertexSpan());
-			FastGUIInspectorUtility.drawReadOnlyText("索引上传详情（高级）", renderer.getDirectGPUIndexStatus());
 		}
 	}
 	private void drawCanvasActions(FastCanvas canvas)
@@ -690,84 +689,6 @@ public class FastInputFieldEditor : Editor
 	}
 }
 
-[CustomEditor(typeof(FastUIVirtualizeStaticRawImage))]
-[CanEditMultipleObjects]
-public class FastUIVirtualizeStaticRawImageEditor : Editor
-{
-	public override void OnInspectorGUI()
-	{
-		FastGUIInspectorUtility.drawHeader("静态装饰节点优化", "用于纯装饰 FastRawImage。生成优化 Prefab 后，这个独立节点会被合并，从而减少运行时 GameObject / RectTransform 数量。");
-		if (targets.Length == 1 && target is FastUIVirtualizeStaticRawImage marker)
-		{
-			FastRawImage rawImage = marker.GetComponent<FastRawImage>();
-			if (rawImage == null)
-			{
-				EditorGUILayout.HelpBox("该优化标记必须和 FastRawImage 放在同一个 GameObject 上。", MessageType.Error);
-			}
-			if (marker.transform.childCount != 0)
-			{
-				EditorGUILayout.HelpBox("静态装饰优化只支持没有子节点的图片；当前节点下面还有其他节点。", MessageType.Warning);
-			}
-		}
-		EditorGUILayout.HelpBox("只应标记运行时不会改图片、颜色、位置、尺寸、显隐，也不会被业务代码单独访问的纯装饰节点。修改纹理、材质或 Prefab 布局后需要重新生成优化 Prefab。", MessageType.Info);
-		using (new EditorGUILayout.HorizontalScope())
-		{
-			if (GUILayout.Button("生成优化 Prefab"))
-			{
-				EditorApplication.ExecuteMenuItem("GameObject/FastGUI/Bake Prefab Virtualization");
-			}
-			if (GUILayout.Button("移除标记"))
-			{
-				for (int i = 0; i < targets.Length; ++i)
-				{
-					Undo.DestroyObjectImmediate(targets[i]);
-				}
-			}
-		}
-	}
-}
-
-[CustomEditor(typeof(FastUIVirtualizationSource))]
-public class FastUIVirtualizationSourceEditor : Editor
-{
-	public override void OnInspectorGUI()
-	{
-		FastGUIInspectorUtility.drawHeader("静态装饰合并结果", "该组件由 FastGUI 自动维护，用于记录原始 Prefab 与优化后 Prefab 的关系，通常不需要手动修改。");
-		if (target is not FastUIVirtualizationSource source)
-		{
-			return;
-		}
-		FastUIVirtualizationStats stats = source.getStats();
-		using (new EditorGUI.DisabledScope(true))
-		{
-			EditorGUILayout.ObjectField("优化后 Prefab", source.getBakedTemplate(), typeof(GameObject), false);
-			EditorGUILayout.Toggle("优化结果有效", stats.mEnabled);
-			EditorGUILayout.IntField("原始 RectTransform", stats.mSourceRectCount);
-			EditorGUILayout.IntField("优化后 RectTransform", stats.mRuntimeRectCount);
-			EditorGUILayout.IntField("已合并节点", stats.mVirtualizedNodeCount);
-			EditorGUILayout.IntField("合并组", stats.mVirtualGroupCount);
-			EditorGUILayout.IntField("图片四边形", stats.mVirtualQuadCount);
-			EditorGUILayout.IntField("未能合并的标记", stats.mRejectedMarkerCount);
-		}
-		if (!stats.mEnabled)
-		{
-			EditorGUILayout.HelpBox("当前没有可用的优化结果。运行时仍会正常使用原始 Prefab，只是不会获得静态装饰节点合并带来的创建性能收益。", MessageType.Warning);
-		}
-		using (new EditorGUILayout.HorizontalScope())
-		{
-			if (GUILayout.Button("重新生成优化 Prefab"))
-			{
-				EditorApplication.ExecuteMenuItem("GameObject/FastGUI/Bake Prefab Virtualization");
-			}
-			if (GUILayout.Button("清除优化结果"))
-			{
-				EditorApplication.ExecuteMenuItem("Assets/FastGUI/Clear Selected Prefab Virtualization Bake");
-			}
-		}
-	}
-}
-
-
 public abstract class FastGeneratedComponentEditorBase : Editor
 {
 	protected abstract string getDescription();
@@ -807,18 +728,3 @@ public class FastInputFieldSelectionGraphicEditor : FastGeneratedComponentEditor
 	protected override string getDescription() { return "FastInputField 自动生成的选区或光标显示节点。"; }
 }
 
-[CustomEditor(typeof(FastUIVirtualRawImageGroup))]
-public class FastUIVirtualRawImageGroupEditor : FastGeneratedComponentEditorBase
-{
-	protected override string getDescription() { return "静态装饰优化生成的图片合并节点，无需手动操作。"; }
-	public override void OnInspectorGUI()
-	{
-		base.OnInspectorGUI();
-		if (target is FastUIVirtualRawImageGroup group)
-		{
-			FastGUIInspectorUtility.drawReadOnlyInt("合并图片数", group.getQuadCount());
-			FastGUIInspectorUtility.drawReadOnlyInt("保持顺序的元素数", group.getOrderedRenderElementCount());
-			FastGUIInspectorUtility.drawReadOnlyInt("原始绘制顺序", group.getSourceOrder());
-		}
-	}
-}

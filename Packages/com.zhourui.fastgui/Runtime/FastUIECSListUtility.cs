@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 // FastUI只保留EasyECS当前没有提供，或者还需要先做FastUI实测性能门槛的List算法。
 // RemoveRange/InsertRange等结构操作直接使用EasyECS生成API。
 // SortFast暂时保留Direct Column路径；只有在EasyECS内置Sort达到同等性能后才移除。

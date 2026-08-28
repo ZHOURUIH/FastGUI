@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using EasyECS;
 using UnityEngine;
 using UnityEngine.Rendering;

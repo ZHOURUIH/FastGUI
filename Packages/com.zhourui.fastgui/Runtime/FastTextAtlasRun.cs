@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastText只有在同一段文字真实跨Font/Atlas时才创建该节点。
 // 它是Text渲染分段，不是RawImage；只复用Graphic公共生命周期/Mask/Slot能力。

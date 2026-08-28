@@ -1,4 +1,4 @@
-﻿using UnityEngine.Rendering;
+using UnityEngine.Rendering;
 
 // FastUI顶点布局公共定义。
 // 纯Image Canvas继续使用Position/Color/UV三个独立Stream；只有Canvas中存在FastText时才启用TMP扩展UV布局。

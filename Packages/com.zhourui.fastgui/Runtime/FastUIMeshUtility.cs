@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // Mesh相关无状态公共规则。
 // 保存多个渲染子系统共同使用的常量和简单辅助逻辑，避免复制同一规则。

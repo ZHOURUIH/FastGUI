@@ -9,7 +9,6 @@ using UnityEngine.UI;
 // 主生产回归保留 RawImage 历史基线；这里独立验证普通小图、九宫格和 Filled Image，避免把 RawImage 微测试误当成业务推荐用法。
 public static class FastUIImageComparisonBenchmark
 {
-	private static void checkpoint(string phase) { Debug.Log("[V252 SpriteImage Checkpoint] Phase=" + phase); }
 	private const int WARMUP_COUNT = 4;
 	private const int SAMPLE_COUNT = 16;
 	private static int mWarmupCount = WARMUP_COUNT;
@@ -37,17 +36,17 @@ public static class FastUIImageComparisonBenchmark
 	}
 	public static string run(FastCanvas sourceCanvas)
 	{
-		return runCore(sourceCanvas, null, null, true, false);
+		return runCore(sourceCanvas, null, null, true);
 	}
 	// 正式Inventory Benchmark传入生成好的MultiSprite子Sprite，确保专项测试也使用与真实背包相同的资源模型。
-	public static string run(FastCanvas sourceCanvas, Sprite spriteA, Sprite spriteB, bool fastRegression = false)
+	public static string run(FastCanvas sourceCanvas, Sprite spriteA, Sprite spriteB)
 	{
-		return runCore(sourceCanvas, spriteA, spriteB, false, fastRegression);
+		return runCore(sourceCanvas, spriteA, spriteB, false);
 	}
-	private static string runCore(FastCanvas sourceCanvas, Sprite sourceSpriteA, Sprite sourceSpriteB, bool createRuntimeAtlas, bool fastRegression)
+	private static string runCore(FastCanvas sourceCanvas, Sprite sourceSpriteA, Sprite sourceSpriteB, bool createRuntimeAtlas)
 	{
-		mWarmupCount = fastRegression ? 1 : WARMUP_COUNT;
-		mSampleCount = fastRegression ? 2 : SAMPLE_COUNT;
+		mWarmupCount = WARMUP_COUNT;
+		mSampleCount = SAMPLE_COUNT;
 		StringBuilder builder = new();
 		builder.AppendLine("================ FastImage vs UGUI Image Sprite Benchmark ==============================================");
 		builder.AppendLine(createRuntimeAtlas ?
@@ -86,22 +85,10 @@ public static class FastUIImageComparisonBenchmark
 				return builder.ToString();
 			}
 			builder.AppendLine("[SpriteImage Setup] Atlas=" + spriteA.texture.name + " | SpriteA=" + spriteA.name + " | SpriteB=" + spriteB.name + " | SameTexture=True | Source=" + (createRuntimeAtlas ? "RuntimeFallback" : "InventoryMultiSprite"));
-			checkpoint("SetupComplete");
-			checkpoint("SimpleFastPath.Begin");
-			appendSimpleFastPathValidation(builder, material, spriteA, spriteB);
-			checkpoint("SimpleFastPath.End");
-			checkpoint("SimpleSpriteSwap.Begin");
 			runSimpleSpriteSwap(results, material, spriteA, spriteB);
-			checkpoint("SimpleSpriteSwap.End");
-			checkpoint("SimpleSize.Begin");
 			runSimpleSize(results, material, spriteA);
-			checkpoint("SimpleSize.End");
-			checkpoint("SlicedSize.Begin");
 			runSlicedSize(results, material, spriteA);
-			checkpoint("SlicedSize.End");
-			checkpoint("FilledAmount.Begin");
 			runFilledAmount(results, material, spriteA);
-			checkpoint("FilledAmount.End");
 			for (int i = 0; i < results.Count; ++i)
 			{
 				appendResult(builder, results[i]);
@@ -120,28 +107,6 @@ public static class FastUIImageComparisonBenchmark
 			if (ownedMaterial != null) UnityEngine.Object.Destroy(ownedMaterial);
 		}
 		return builder.ToString();
-	}
-	private static void appendSimpleFastPathValidation(StringBuilder builder, Material material, Sprite spriteA, Sprite spriteB)
-	{
-		const int count = 64;
-		PairScene scene = createPairScene(count, material, spriteA, FastUIImageType.Simple);
-		try
-		{
-			for (int i = 0; i < count; ++i) scene.mFastImages[i].setSprite(spriteB);
-			scene.mFastCanvas.flushFrameNow();
-			FastUIFrameStats spriteStats = scene.mFastCanvas.getLastFrameStats();
-			bool spriteUVOnly = spriteStats.mGeometryDirtyElementCount == 0 && spriteStats.mUVDirtyElementCount >= count && spriteStats.mRebuiltPositionCount == 0;
-			for (int i = 0; i < count; ++i) scene.mFastImages[i].setSize(new Vector2(24.0f, 22.0f));
-			scene.mFastCanvas.flushFrameNow();
-			FastUIFrameStats sizeStats = scene.mFastCanvas.getLastFrameStats();
-			bool sizeQuadFastPath = sizeStats.mSimpleQuadGeometryFastPathElementCount >= count;
-			builder.AppendLine("[SpriteImage FastPath Assert] SimpleSpriteUVOnly=" + spriteUVOnly +
-				" | SpriteGeometryDirty=" + spriteStats.mGeometryDirtyElementCount + " | SpriteUVDirty=" + spriteStats.mUVDirtyElementCount +
-				" | SpriteRebuiltPosition=" + spriteStats.mRebuiltPositionCount + " | SpriteRebuiltUV=" + spriteStats.mRebuiltUVCount +
-				" | SimpleSizeQuadFastPath=" + sizeQuadFastPath + " | SizeQuadFastPathElements=" + sizeStats.mSimpleQuadGeometryFastPathElementCount +
-				" | Valid=" + (spriteUVOnly && sizeQuadFastPath));
-		}
-		finally { disposePairScene(scene); }
 	}
 	private static void runSimpleSpriteSwap(List<CompareResult> results, Material material, Sprite spriteA, Sprite spriteB)
 	{
@@ -209,7 +174,6 @@ public static class FastUIImageComparisonBenchmark
 	}
 	private static PairScene createPairScene(int count, Material material, Sprite sprite, FastUIImageType type)
 	{
-		checkpoint("CreatePairScene.Begin/" + type + "/" + count);
 		PairScene scene = new();
 		scene.mFastRoot = new GameObject("FastImageBenchmark_FastGUI", typeof(RectTransform));
 		scene.mFastCanvas = scene.mFastRoot.AddComponent<FastCanvas>();
@@ -253,7 +217,6 @@ public static class FastUIImageComparisonBenchmark
 		}
 		scene.mFastCanvas.flushFrameNow();
 		Canvas.ForceUpdateCanvases();
-		checkpoint("CreatePairScene.Ready/" + type + "/" + count);
 		return scene;
 	}
 	private static void mutateFastSprite(PairScene scene, int count, Sprite sprite)

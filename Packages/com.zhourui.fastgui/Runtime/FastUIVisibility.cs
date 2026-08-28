@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastUI层级可见性控制组件。
 // 用于把一个Transform子树作为Visibility Root交给FastCanvas管理。

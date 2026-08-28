@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // RenderRange相关无状态工具。
 // 负责Range合并、追加和边界处理，不持有Canvas运行时状态。
@@ -20,7 +20,7 @@ public static class FastUIRangeUtility
 		if (ranges.Count > 0)
 		{
 			FastUIRangeDataRef last = ranges[ranges.Count - 1];
-			// V217：addRange不再假设调用顺序单调递增。
+			// ：addRange不再假设调用顺序单调递增。
 			// 半开区间只有真正重叠或相邻时才能与最后一个Range即时合并；
 			// 逆序加入且彼此远离的Range必须分别保留，之后交给SortFast+merge统一处理。
 			if (rangeStart <= last.mEnd && rangeEnd >= last.mStart)

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastGUI层级裁剪组件。
 // 裁剪通过Stencil实现，后代元素保持原始Geometry；父节点滚动/平移继续走PositionDelta FastPath，不再做CPU几何裁剪。

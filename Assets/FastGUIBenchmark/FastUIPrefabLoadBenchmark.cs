@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Diagnostics;
 using TMPro;
@@ -11,9 +11,7 @@ public static class FastUIPrefabLoadBenchmark
 	public const string UGUI_PREFAB_RESOURCE_PATH = "FastGUIBenchmark/UGUI_Large";
 	public const int LARGE_PREFAB_ITEM_COUNT = 500;
 	public const int COLD_LOAD_SAMPLE_COUNT = 3;
-	public const int FAST_REGRESSION_COLD_LOAD_SAMPLE_COUNT = 2;
 	public const int INSTANTIATE_SAMPLE_COUNT = 5;
-	public const int FAST_REGRESSION_INSTANTIATE_SAMPLE_COUNT = 3;
 	private struct InstanceSample
 	{
 		public double mInstantiateMS;
@@ -25,18 +23,15 @@ public static class FastUIPrefabLoadBenchmark
 		public int mFastLiveVertices;
 		public int mFastIndices;
 		public int mFastBatchCount;
-		public int mFastHierarchyReserve;
-		public int mFastHierarchyTextReserve;
-		public double mFastHierarchyReserveMS;
 		public bool mValid;
 	}
-	public static IEnumerator run(Action<string> log, bool fastRegression = false)
+	public static IEnumerator run(Action<string> log)
 	{
 		log ??= _ => { };
-		int coldLoadSampleCount = fastRegression ? FAST_REGRESSION_COLD_LOAD_SAMPLE_COUNT : COLD_LOAD_SAMPLE_COUNT;
-		int instantiateSampleCount = fastRegression ? FAST_REGRESSION_INSTANTIATE_SAMPLE_COUNT : INSTANTIATE_SAMPLE_COUNT;
+		int coldLoadSampleCount = COLD_LOAD_SAMPLE_COUNT;
+		int instantiateSampleCount = INSTANTIATE_SAMPLE_COUNT;
 		log("[Prefab Benchmark] Begin | LargePrefabItems=" + LARGE_PREFAB_ITEM_COUNT +
-			" | ColdLoadSamples=" + coldLoadSampleCount + "/" + COLD_LOAD_SAMPLE_COUNT + " | InstantiateSamples=" + instantiateSampleCount + "/" + INSTANTIATE_SAMPLE_COUNT + " | Profile=" + (fastRegression ? "FastRegressionReducedIntensity" : "FullRegression"));
+			" | ColdLoadSamples=" + coldLoadSampleCount + " | InstantiateSamples=" + instantiateSampleCount);
 		GameObject fastProbe = Resources.Load<GameObject>(FAST_PREFAB_RESOURCE_PATH);
 		GameObject uguiProbe = Resources.Load<GameObject>(UGUI_PREFAB_RESOURCE_PATH);
 		if (fastProbe == null || uguiProbe == null)
@@ -91,7 +86,6 @@ public static class FastUIPrefabLoadBenchmark
 		double[] uguiFlush = new double[instantiateSampleCount];
 		double[] fastTotal = new double[instantiateSampleCount];
 		double[] uguiTotal = new double[instantiateSampleCount];
-		double[] fastReserve = new double[instantiateSampleCount];
 		bool fastValid = true;
 		bool uguiValid = true;
 		InstanceSample fastLast = default;
@@ -114,7 +108,6 @@ public static class FastUIPrefabLoadBenchmark
 			uguiFlush[sample] = uguiLast.mFirstFlushMS;
 			fastTotal[sample] = fastLast.mTotalMS;
 			uguiTotal[sample] = uguiLast.mTotalMS;
-			fastReserve[sample] = fastLast.mFastHierarchyReserveMS;
 			fastValid &= fastLast.mValid;
 			uguiValid &= uguiLast.mValid;
 			yield return null;
@@ -125,7 +118,6 @@ public static class FastUIPrefabLoadBenchmark
 		double uguiFlushMedian = median(uguiFlush);
 		double fastTotalMedian = median(fastTotal);
 		double uguiTotalMedian = median(uguiTotal);
-		double fastReserveMedian = median(fastReserve);
 		log("[Prefab Instantiate] AssetAlreadyLoaded=True | Fast=" + fastInstantiateMedian.ToString("F4") +
 			"ms | UGUI=" + uguiInstantiateMedian.ToString("F4") + "ms | UGUI/Fast=" +
 			ratio(uguiInstantiateMedian, fastInstantiateMedian).ToString("F2") + "x");
@@ -136,9 +128,7 @@ public static class FastUIPrefabLoadBenchmark
 			"ms | UGUI=" + uguiTotalMedian.ToString("F4") + "ms | UGUI/Fast=" +
 			ratio(uguiTotalMedian, fastTotalMedian).ToString("F2") + "x | FastValid=" + fastValid + " | UGUIValid=" + uguiValid +
 			" | FastLiveVertices=" + fastLast.mFastLiveVertices + " | FastIndices=" + fastLast.mFastIndices +
-			" | FastBatches=" + fastLast.mFastBatchCount +
-			" | HierarchyReserve=" + fastLast.mFastHierarchyReserve + "/Text=" + fastLast.mFastHierarchyTextReserve +
-			" | ReserveMS=" + fastReserveMedian.ToString("F4"));
+			" | FastBatches=" + fastLast.mFastBatchCount);
 		log("[Prefab LoadToReady] ColdAssetLoad+WarmInstantiate+FirstFullFlush | Fast=" +
 			(fastColdMedian + fastTotalMedian).ToString("F4") + "ms | UGUI=" +
 			(uguiColdMedian + uguiTotalMedian).ToString("F4") + "ms | UGUI/Fast=" +
@@ -180,9 +170,6 @@ public static class FastUIPrefabLoadBenchmark
 			result.mGraphicCount = instance.GetComponentsInChildren<FastImage>(true).Length;
 			result.mTextCount = instance.GetComponentsInChildren<FastText>(true).Length;
 			FastCanvas canvas = instance.GetComponent<FastCanvas>();
-			result.mFastHierarchyReserve = canvas != null ? canvas.getInitialHierarchyStorageReserveCount() : 0;
-			result.mFastHierarchyTextReserve = canvas != null ? canvas.getInitialHierarchyTextReserveCount() : 0;
-			result.mFastHierarchyReserveMS = canvas != null ? canvas.getInitialHierarchyStorageReserveCPUTimeMS() : 0.0;
 			long flushStart = Stopwatch.GetTimestamp();
 			FastUIFrameStats stats = canvas != null ? canvas.flushFrameNow() : default;
 			result.mFirstFlushMS = (Stopwatch.GetTimestamp() - flushStart) * 1000.0 / Stopwatch.Frequency;

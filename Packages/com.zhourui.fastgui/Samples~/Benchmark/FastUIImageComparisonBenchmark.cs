@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -11,6 +11,8 @@ public static class FastUIImageComparisonBenchmark
 {
 	private const int WARMUP_COUNT = 4;
 	private const int SAMPLE_COUNT = 16;
+	private static int mWarmupCount = WARMUP_COUNT;
+	private static int mSampleCount = SAMPLE_COUNT;
 	private const int SIMPLE_COUNT = 2048;
 	private const int COMPLEX_COUNT = 512;
 	private const int PROBE_SORTING_ORDER = -30000;
@@ -43,6 +45,8 @@ public static class FastUIImageComparisonBenchmark
 	}
 	private static string runCore(FastCanvas sourceCanvas, Sprite sourceSpriteA, Sprite sourceSpriteB, bool createRuntimeAtlas)
 	{
+		mWarmupCount = WARMUP_COUNT;
+		mSampleCount = SAMPLE_COUNT;
 		StringBuilder builder = new();
 		builder.AppendLine("================ FastImage vs UGUI Image Sprite Benchmark ==============================================");
 		builder.AppendLine(createRuntimeAtlas ?
@@ -81,7 +85,6 @@ public static class FastUIImageComparisonBenchmark
 				return builder.ToString();
 			}
 			builder.AppendLine("[SpriteImage Setup] Atlas=" + spriteA.texture.name + " | SpriteA=" + spriteA.name + " | SpriteB=" + spriteB.name + " | SameTexture=True | Source=" + (createRuntimeAtlas ? "RuntimeFallback" : "InventoryMultiSprite"));
-			appendSimpleFastPathValidation(builder, material, spriteA, spriteB);
 			runSimpleSpriteSwap(results, material, spriteA, spriteB);
 			runSimpleSize(results, material, spriteA);
 			runSlicedSize(results, material, spriteA);
@@ -104,28 +107,6 @@ public static class FastUIImageComparisonBenchmark
 			if (ownedMaterial != null) UnityEngine.Object.Destroy(ownedMaterial);
 		}
 		return builder.ToString();
-	}
-	private static void appendSimpleFastPathValidation(StringBuilder builder, Material material, Sprite spriteA, Sprite spriteB)
-	{
-		const int count = 64;
-		PairScene scene = createPairScene(count, material, spriteA, FastUIImageType.Simple);
-		try
-		{
-			for (int i = 0; i < count; ++i) scene.mFastImages[i].setSprite(spriteB);
-			scene.mFastCanvas.flushFrameNow();
-			FastUIFrameStats spriteStats = scene.mFastCanvas.getLastFrameStats();
-			bool spriteUVOnly = spriteStats.mGeometryDirtyElementCount == 0 && spriteStats.mUVDirtyElementCount >= count && spriteStats.mRebuiltPositionCount == 0;
-			for (int i = 0; i < count; ++i) scene.mFastImages[i].setSize(new Vector2(24.0f, 22.0f));
-			scene.mFastCanvas.flushFrameNow();
-			FastUIFrameStats sizeStats = scene.mFastCanvas.getLastFrameStats();
-			bool sizeQuadFastPath = sizeStats.mSimpleQuadGeometryFastPathElementCount >= count;
-			builder.AppendLine("[SpriteImage FastPath Assert] SimpleSpriteUVOnly=" + spriteUVOnly +
-				" | SpriteGeometryDirty=" + spriteStats.mGeometryDirtyElementCount + " | SpriteUVDirty=" + spriteStats.mUVDirtyElementCount +
-				" | SpriteRebuiltPosition=" + spriteStats.mRebuiltPositionCount + " | SpriteRebuiltUV=" + spriteStats.mRebuiltUVCount +
-				" | SimpleSizeQuadFastPath=" + sizeQuadFastPath + " | SizeQuadFastPathElements=" + sizeStats.mSimpleQuadGeometryFastPathElementCount +
-				" | Valid=" + (spriteUVOnly && sizeQuadFastPath));
-		}
-		finally { disposePairScene(scene); }
 	}
 	private static void runSimpleSpriteSwap(List<CompareResult> results, Material material, Sprite spriteA, Sprite spriteB)
 	{
@@ -310,10 +291,10 @@ public static class FastUIImageComparisonBenchmark
 	}
 	private static double measure(Action<int> action)
 	{
-		for (int i = 0; i < WARMUP_COUNT; ++i) action(i);
+		for (int i = 0; i < mWarmupCount; ++i) action(i);
 		long start = System.Diagnostics.Stopwatch.GetTimestamp();
-		for (int i = 0; i < SAMPLE_COUNT; ++i) action(i + WARMUP_COUNT);
-		return (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / SAMPLE_COUNT;
+		for (int i = 0; i < mSampleCount; ++i) action(i + mWarmupCount);
+		return (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / mSampleCount;
 	}
 	private static CompareResult makeResult(string name, double fast, double ugui, int batchCount, string detail)
 	{

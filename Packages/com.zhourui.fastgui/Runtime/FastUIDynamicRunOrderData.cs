@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 // Dynamic RunOrder决策缓存使用的ECS数据结构。
 // 字段保持纯数据形式，便于EasyECS生成Direct Column和Generated Ref访问接口。
 

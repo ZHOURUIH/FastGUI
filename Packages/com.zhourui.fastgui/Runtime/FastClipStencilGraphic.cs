@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastRectMask2D内部Stencil Writer/Pop渲染节点，用户不应手工添加。
 // Geometry只描述Clip自身形状，不参与后代元素Geometry；Writer写Stencil，Pop在子树末尾清除当前层Stencil bit。

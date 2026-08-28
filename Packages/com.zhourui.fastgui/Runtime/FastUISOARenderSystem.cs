@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -184,8 +184,6 @@ public sealed class FastUISOARenderSystem
 		FastUIBatchElementData_ECSList batchElementStates, ref FastUIFrameStats stats)
 	{
 		mBatchElementStates = batchElementStates;
-		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
-		++stats.mSOABuildCount;
 		int renderCount = renderElements != null ? renderElements.Count : 0;
 		prepareIdentityOrder(renderCount);
 		prepareRenderToLaneIndex(renderCount);
@@ -258,7 +256,6 @@ public sealed class FastUISOARenderSystem
 			}
 		}
 		refreshDrawOrderReordered(renderCount);
-		stats.mSOABuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 		writeStats(ref stats);
 	}
 	// BatchKey变化只重排Dirty Lane。Nested SOA在Full Build后已经完全扁平化，因此这里与单层SOA完全相同。
@@ -271,9 +268,6 @@ public sealed class FastUISOARenderSystem
 		{
 			return false;
 		}
-		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
-		++stats.mSOALaneRefreshCount;
-		stats.mSOADirtyLaneCount += mDirtyLanes.Count;
 		bool orderChanged = false;
 		var dirtyLaneColumn = mDirtyLanes.getValueColumn();
 		var laneDirtyFlags = mLaneDirtyFlags.getValueColumn();
@@ -307,7 +301,6 @@ public sealed class FastUISOARenderSystem
 		{
 			mDrawOrderReordered = true;
 		}
-		stats.mSOALaneRefreshCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 		writeStats(ref stats);
 		return orderChanged;
 	}
@@ -1545,7 +1538,6 @@ public sealed class FastUISOARenderSystem
 		int newKeyCount = mLaneMaterials.Count;
 		laneBatchKeyCounts[laneIndex] = newKeyCount;
 		mBatchKeyGroupCount += newKeyCount - oldKeyCount;
-		stats.mSOALaneScannedElementCount += count;
 		return changed;
 	}
 	private bool containsBatchKey(Material material, Texture texture)
@@ -1595,12 +1587,5 @@ public sealed class FastUISOARenderSystem
 	private void writeStats(ref FastUIFrameStats stats)
 	{
 		stats.mSOAGroupCount = mGroups.Count;
-		stats.mSOAConvertedGroupCount = mConvertedGroupCount;
-		stats.mSOAInvalidGroupCount = mInvalidGroupCount;
-		stats.mSOARecordCount = mRecordCount;
-		stats.mSOALaneCount = mLaneCount;
-		stats.mSOAProjectedElementCount = mProjectedElementCount;
-		stats.mSOABatchKeyGroupCount = mBatchKeyGroupCount;
-		stats.mSOADrawOrderReordered = mDrawOrderReordered;
 	}
 }

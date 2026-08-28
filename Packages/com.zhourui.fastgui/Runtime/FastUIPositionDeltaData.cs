@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 using UnityEngine;
 
 // 叶节点PositionDelta PackedQueue使用的ECS数据。

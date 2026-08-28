@@ -1,9 +1,9 @@
-﻿using EasyECS;
+using EasyECS;
 using System.Collections.Generic;
 using UnityEngine;
 
 // FastRectMask2D层级成员系统。
-// V149在Stencil正确性路径之上增加Clip-aware Batch Window：缓存Canvas空间Geometry/Clip AABB，
+// 在Stencil正确性路径之上增加Clip-aware Batch Window：缓存Canvas空间Geometry/Clip AABB，
 // 只标记完全位于有效RectMask交集之外的元素；Batch只裁掉连续外部前后缀，不修改Index Buffer。
 public sealed class FastUIClipSystem
 {
@@ -72,13 +72,13 @@ public sealed class FastUIClipSystem
 		mTranslatedElementCountThisFrame = 0;
 		if (preservePendingWork && mPendingTranslations.Count <= MAX_DEFERRED_TRANSLATION_RANGES && mPendingGeometryRanges.Count <= MAX_DEFERRED_GEOMETRY_RANGES)
 		{
-			// V210：大型平移帧仍然关闭Clip Submit裁剪，避免本帧扫描大量元素；
+			// ：大型平移帧仍然关闭Clip Submit裁剪，避免本帧扫描大量元素；
 			// 但不能丢掉已经收集的Translation/Geometry Range，否则恢复帧只能mCullAllDirty全量重算。
 			// 保留Range后，连续移动期间仍然零Cull；停止移动时只按累计Range修正缓存Bounds并恢复裁剪。
 			// 长时间移动且Range持续碎片化时设置上限，超过后自动回退旧FullScan恢复语义，避免Deferred列表无界增长。
 			return;
 		}
-		// 兼容V209及更早行为，保留为诊断/快速回退路径。
+		// 兼容及更早行为，保留为诊断/快速回退路径。
 		mCullAllDirty = true;
 		mPendingTranslations.Clear();
 		mPendingGeometryRanges.Clear();
@@ -115,7 +115,7 @@ public sealed class FastUIClipSystem
 	}
 	public void markClipBoundsDirty()
 	{
-		// V213：Clip Rect/Padding变化本身不会让Element Geometry失效。
+		// ：Clip Rect/Padding变化本身不会让Element Geometry失效。
 		// 保留已有Element Bounds缓存，刷新时只重算Clip Bounds并用缓存Bounds重新判定Outside；
 		// 若同帧Element Geometry/Translation也变化，继续由Pending Range覆盖对应元素。
 		mClipBoundsDirty = true;
@@ -165,7 +165,7 @@ public sealed class FastUIClipSystem
 			var countColumn = mPendingTranslations.getRenderCountColumn();
 			var deltaColumn = mPendingTranslations.getCanvasDeltaColumn();
 			int rangeCount = end - start;
-			// V210：连续Deferred帧常常反复移动同一大片RenderRange。只累计最终Delta，避免恢复时重复扫描同一Range。
+			// ：连续Deferred帧常常反复移动同一大片RenderRange。只累计最终Delta，避免恢复时重复扫描同一Range。
 			if (startColumn[last] == start && countColumn[last] == rangeCount)
 			{
 				Vector3 mergedDelta = deltaColumn[last] + canvasDelta;
@@ -416,7 +416,7 @@ public sealed class FastUIClipSystem
 		}
 		if (clipBoundsChanged)
 		{
-			// V214：Geometry Range里的元素刚刚已经按“新Geometry + 新ClipBounds”完成Cull，
+			// ：Geometry Range里的元素刚刚已经按“新Geometry + 新ClipBounds”完成Cull，
 			// CachedBounds只处理其余元素，避免Size变化时同一批后代被扫描两次。
 			changed |= refreshCullFromCachedElementBounds(renderElements, owner, fullDrawStructurePending, mPendingGeometryRanges);
 		}
@@ -652,7 +652,7 @@ public sealed class FastUIClipSystem
 		}
 		return true;
 	}
-	// V214：EasyECS Direct Column在Unsafe后端必须先验证所有并行Storage长度。
+	// ：EasyECS Direct Column在Unsafe后端必须先验证所有并行Storage长度。
 	// 任一结构计数不一致都直接回退旧Full路径，避免缓存Cull在生命周期边界读取越界Column。
 	private bool canUseCachedClipBoundsCull(List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges)
 	{
@@ -678,7 +678,7 @@ public sealed class FastUIClipSystem
 		}
 		return true;
 	}
-	// V213：Clip结构没有变化时，HAS_CLIP和Element->Node映射都稳定。
+	// ：Clip结构没有变化时，HAS_CLIP和Element->Node映射都稳定。
 	// 这里只更新每个被裁剪Element对应的新Clip AABB，保留已经缓存好的Element Geometry Bounds有效位。
 	private bool refreshElementClipBoundsFromStableStructure(FastUITransformRangeSystem transformRanges)
 	{
@@ -775,7 +775,7 @@ public sealed class FastUIClipSystem
 			bool oldOutside = (state & CULL_FLAG_OUTSIDE) != 0;
 			if (outside == oldOutside)
 			{
-				// V214：绝大多数Padding变化只改变Clip AABB但不会跨过元素边界。
+				// ：绝大多数Padding变化只改变Clip AABB但不会跨过元素边界。
 				// Flags未变化时不再读取Managed RenderElement/getCanvas/isClipCullOutside。
 				continue;
 			}

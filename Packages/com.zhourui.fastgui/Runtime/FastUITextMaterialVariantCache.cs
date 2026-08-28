@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 // FastUI的Batch本身已经把Material和Texture作为两个独立渲染状态处理。
 // TMP多Atlas页只需要复用原TMP Material，并由FastText/FastTextAtlasRun各自的RenderTexture绑定具体Atlas页。

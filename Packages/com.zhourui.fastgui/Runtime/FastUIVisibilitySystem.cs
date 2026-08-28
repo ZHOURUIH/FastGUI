@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Unity.Profiling;
 using UnityEngine;
 
@@ -7,8 +7,6 @@ using UnityEngine;
 // External Root来自FastCanvas.setVisible(Transform)，需要保留完整层级合法性校验。
 public sealed class FastUIVisibilitySystem
 {
-	private static readonly ProfilerMarker REBUILD_VISIBILITY_MARKER = new("FastUI.Visibility.RebuildRanges");
-	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	private readonly HashSet<Transform> mHiddenRoots = new();
 	private readonly HashSet<Transform> mManagedHiddenRoots = new();
 	private readonly FastUIRangeData_ECSList mHiddenRenderRanges;
@@ -40,8 +38,6 @@ public sealed class FastUIVisibilitySystem
 		mDirty = false;
 		mValidateManagedRoots = false;
 		stats.mVisibilityRebuilt = true;
-		stats.mHiddenRootCount = 0;
-		stats.mHiddenRangeCount = 0;
 		return true;
 	}
 	public bool getVisible(Transform root, FastCanvas owner)
@@ -118,11 +114,9 @@ public sealed class FastUIVisibilitySystem
 	public bool rebuild(FastCanvas owner, Transform canvasRoot, List<FastUIRenderElement> renderElements, FastUITransformRangeSystem transformRanges,
 		FastUIRangeData_ECSList indexDirtyRanges, bool forceIndexMode, int visibilityIndexThreshold, ref FastUIFrameStats stats)
 	{
-		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		FastUIRangeUtility.copy(mHiddenRenderRanges, mPreviousHiddenRenderRanges);
 		FastUIRangeUtility.copy(mIndexHiddenRenderRanges, mPreviousIndexHiddenRenderRanges);
-		using (REBUILD_VISIBILITY_MARKER.Auto())
-		{
+
 			mHiddenRenderRanges.Clear();
 			mIndexHiddenRenderRanges.Clear();
 			mRemoveCache.Clear();
@@ -162,13 +156,10 @@ public sealed class FastUIVisibilitySystem
 			FastUIRangeUtility.merge(mIndexHiddenRenderRanges);
 			appendIndexDirtyRanges(mPreviousIndexHiddenRenderRanges, indexDirtyRanges, renderElements.Count);
 			appendIndexDirtyRanges(mIndexHiddenRenderRanges, indexDirtyRanges, renderElements.Count);
-		}
+		
 		mDirty = false;
 		mValidateManagedRoots = false;
-		stats.mVisibilityBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * TICK_TO_MS;
 		stats.mVisibilityRebuilt = true;
-		stats.mHiddenRootCount = getHiddenRootCount();
-		stats.mHiddenRangeCount = getHiddenRangeCount();
 		return !FastUIRangeUtility.isSame(mPreviousHiddenRenderRanges, mHiddenRenderRanges);
 	}
 	public void dispose()

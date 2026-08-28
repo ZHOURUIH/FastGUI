@@ -50,19 +50,6 @@ https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.easyecs
 https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.fastgui
 ```
 
-也可以直接编辑项目 `Packages/manifest.json`：
-
-```json
-{
-  "dependencies": {
-    "com.zhourui.easyecs": "https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.easyecs",
-    "com.zhourui.fastgui": "https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.fastgui"
-  }
-}
-```
-
-如果项目使用固定提交，建议 EasyECS 与 FastGUI 固定到同一个 MyFramework commit。
-
 ---
 
 ## 2. 快速开始
@@ -454,80 +441,9 @@ FastGUI 的移动列表策略明显偏向：
 ### Mask
 
 嵌套 Stencil / RectMask 会增加 Batch 和裁剪状态复杂度。应按实际 UI 语义使用，不要为了布局方便无意义叠加很多 Mask。
-
 ---
 
-## 7. Profiler
-
-1.4.0 正式 Runtime 只保留少量关键 Profiler Marker，不在生产热路径维护细粒度阶段计时：
-
-```text
-FastUI.Canvas.LateUpdate
-FastUI.Canvas.BuildDirtyVertexStreams
-FastUI.Canvas.TransformPositionBatch
-FastUI.Canvas.RebuildTransformRanges
-FastUI.Canvas.ClipStructure
-FastUI.Canvas.DeferredStructureFlush
-FastUI.Mesh.BuildBatchRange
-FastUI.Mesh.UploadPositionStream
-FastUI.Mesh.UploadColorStream
-FastUI.Mesh.UploadUVStream
-FastUI.Mesh.UploadIndexBuffer
-```
-
-同时 `FastCanvas` 保留一个整帧 CPU 时间统计，用于 Benchmark / Runtime 诊断。
-
-这些 Marker 用于回答“时间花在哪个大阶段”，避免在生产热循环中维护额外的微观计时状态。
-
----
-
-## 8. Benchmark
-
-Package Manager 可以导入 `Benchmark` Sample。
-
-正式发布对比建议使用：
-
-- Release Player
-- IL2CPP
-- Development Build 关闭
-- VSync 关闭
-- 固定设备和 Unity 版本
-- 同一运行中交叉执行 FastGUI / UGUI
-
-仓库中的 `Assets/FastGUIComparison/FastUIUGUIInventoryBenchmark.cs` 是干净的 Publication Benchmark，不依赖 Runtime 内部实验 Toggle 或历史优化版本号。
-
-Publication Profile 重点输出：
-
-```text
-[README Environment]
-[README Creation]
-[README CPU]
-[README CPU Summary]
-[README Render]
-[README Benchmark Complete]
-```
-
-最终 README 数据会逐行输出，避免 Android Logcat 单条超长日志被截断。
-
----
-
-## 9. Editor 工作流
-
-FastGUI 1.4.0 的 Editor 目标是让熟悉 UGUI 的开发者尽量不需要重新学习 Inspector 结构。
-
-当前重点：
-
-- `GameObject > UI > FastGUI` 创建入口。
-- FastImage Inspector 采用 UGUI Image 风格字段顺序。
-- `Set Native Size` 支持 Undo / Prefab Override。
-- FastGUI 内部状态默认不占据主 Inspector。
-- 支持 Undo / Redo、SerializedProperty、Prefab 工作流。
-
-Runtime 内部的 Vertex Slot、Render Index、Dirty Flag、ECS Entity 等实现细节不作为设计师日常配置项暴露。
-
----
-
-## 10. 已知限制与边界
+## 8. 已知限制与边界
 
 1. FastGUI 不是 UGUI 的逐 API 兼容层。组件使用体验接近，但底层架构不同。
 2. GPU 性能必须在目标设备验证，尤其是低端 GPU、高 Overdraw 和超高分辨率场景。
@@ -538,45 +454,3 @@ Runtime 内部的 Vertex Slot、Render Index、Dirty Flag、ECS Entity 等实现
 7. 使用 FastSOARenderGroup 时，应保证重复结构的 RenderOrder 关系可稳定表达；无法安全转换时 FastGUI 会回退普通顺序。
 
 ---
-
-## 11. 版本与升级
-
-### 1.4.0
-
-- 固化最终生产 Runtime 路径。
-- 清理所有开发期版本标记、实验 Toggle、A/B 和细粒度 Stopwatch 插装。
-- Runtime Profiler 只保留关键路径 Marker。
-- Prefab / Clone 保持标准 GameObject + RectTransform 模型，不再提供 Prefab 虚拟化旁路。
-- FastImage Editor UX 进一步对齐 UGUI Image。
-- Publication Benchmark 与 Runtime 内部实现解耦。
-- README 更新为 Android 真机完整对比，并公开 submitted geometry trade-off。
-
-完整变化见 [CHANGELOG.md](CHANGELOG.md)。
-
----
-
-## 12. 仓库
-
-MyFramework：
-
-```text
-https://github.com/ZHOURUIH/MyFramework
-```
-
-EasyECS：
-
-```text
-https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.easyecs
-```
-
-FastGUI：
-
-```text
-https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.fastgui
-```
-
----
-
-## 13. License
-
-见 [LICENSE.md](LICENSE.md)。

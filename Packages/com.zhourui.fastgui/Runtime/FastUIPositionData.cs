@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 using UnityEngine;
 
 // 顶点Position Stream使用的ECS数据。

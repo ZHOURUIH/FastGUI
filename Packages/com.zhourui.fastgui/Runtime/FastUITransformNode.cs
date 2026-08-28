@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 using UnityEngine;
 
 // FastCanvas层级节点使用的ECS数据。

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -39,48 +39,18 @@ public readonly struct FastUITextCloneFontData
 	}
 }
 
-public struct FastUICloneCallbackProfile
-{
-	public int mGraphicBindCalls;
-	public int mGraphicBindSuccess;
-	public int mVisibilityBindCalls;
-	public int mVisibilityBindSuccess;
-	public int mTextCloneDataCalls;
-	public int mTextCloneDataSuccess;
-	public double mTemplateDataCPUTimeMS;
-	public double mBeginSessionCPUTimeMS;
-	public double mGraphicRectCPUTimeMS;
-	public double mGraphicChildCheckCPUTimeMS;
-	public double mGraphicCanvasBindCPUTimeMS;
-	public double mGraphicPendingCPUTimeMS;
-	public double mVisibilityRectCPUTimeMS;
-	public double mVisibilityChildCheckCPUTimeMS;
-	public double mVisibilityCanvasBindCPUTimeMS;
-	public double mTextLookupCPUTimeMS;
-	public double mTextApplyCPUTimeMS;
-	public double mRegistryOrderValidationCPUTimeMS;
-	public double getGraphicTotalCPUTimeMS() { return mGraphicRectCPUTimeMS + mGraphicChildCheckCPUTimeMS + mGraphicCanvasBindCPUTimeMS + mGraphicPendingCPUTimeMS; }
-	public double getVisibilityTotalCPUTimeMS() { return mVisibilityRectCPUTimeMS + mVisibilityChildCheckCPUTimeMS + mVisibilityCanvasBindCPUTimeMS; }
-	public double getTextTotalCPUTimeMS() { return mTextLookupCPUTimeMS + mTextApplyCPUTimeMS; }
-	public double getMeasuredCallbackCPUTimeMS() { return getGraphicTotalCPUTimeMS() + getVisibilityTotalCPUTimeMS() + getTextTotalCPUTimeMS(); }
-}
-
 public static class FastUICloneUtility
 {
 	private sealed class CloneTemplateData
 	{
 		public readonly GameObject mTemplate;
-		public readonly GameObject mInstantiateTemplate;
-		public readonly FastUIVirtualizationStats mVirtualizationStats;
 		public readonly int mRenderElementCount;
 		public readonly int mTextCount;
 		public readonly FastUITextCloneFontData[] mTextFontData;
 		public readonly bool mRegistrationFastPathSupported;
-		private CloneTemplateData(GameObject template, GameObject instantiateTemplate, FastUIVirtualizationStats virtualizationStats, int renderElementCount, int textCount, FastUITextCloneFontData[] textFontData, bool registrationFastPathSupported)
+		private CloneTemplateData(GameObject template, int renderElementCount, int textCount, FastUITextCloneFontData[] textFontData, bool registrationFastPathSupported)
 		{
 			mTemplate = template;
-			mInstantiateTemplate = instantiateTemplate;
-			mVirtualizationStats = virtualizationStats;
 			mRenderElementCount = renderElementCount;
 			mTextCount = textCount;
 			mTextFontData = textFontData ?? Array.Empty<FastUITextCloneFontData>();
@@ -104,17 +74,12 @@ public static class FastUICloneUtility
 		{
 			if (template == null)
 			{
-				return new CloneTemplateData(null, null, default, 0, 0, Array.Empty<FastUITextCloneFontData>(), false);
-			}
-			GameObject instantiateTemplate = FastUIVirtualizationUtility.getRuntimeTemplate(template, out FastUIVirtualizationStats virtualizationStats);
-			if (instantiateTemplate == null)
-			{
-				instantiateTemplate = template;
+				return new CloneTemplateData(null, 0, 0, Array.Empty<FastUITextCloneFontData>(), false);
 			}
 			List<FastUIRenderElement> graphics = new(16);
-			instantiateTemplate.GetComponentsInChildren(true, graphics);
+			template.GetComponentsInChildren(true, graphics);
 			List<FastText> texts = new(4);
-			instantiateTemplate.GetComponentsInChildren(true, texts);
+			template.GetComponentsInChildren(true, texts);
 			List<FastUITextCloneFontData> fontData = new(texts.Count);
 			for (int i = 0; i < texts.Count; ++i)
 			{
@@ -133,10 +98,10 @@ public static class FastUICloneUtility
 					fontData.Add(current);
 				}
 			}
-			bool supported = instantiateTemplate.GetComponentInChildren<FastCanvas>(true) == null &&
-				instantiateTemplate.GetComponentInChildren<FastMask>(true) == null &&
-				instantiateTemplate.GetComponentInChildren<FastRectMask2D>(true) == null;
-			return new CloneTemplateData(template, instantiateTemplate, virtualizationStats, graphics.Count, texts.Count, fontData.ToArray(), supported);
+			bool supported = template.GetComponentInChildren<FastCanvas>(true) == null &&
+				template.GetComponentInChildren<FastMask>(true) == null &&
+				template.GetComponentInChildren<FastRectMask2D>(true) == null;
+			return new CloneTemplateData(template, graphics.Count, texts.Count, fontData.ToArray(), supported);
 		}
 	}
 	private sealed class CloneSession
@@ -150,7 +115,6 @@ public static class FastUICloneUtility
 		public int mPendingGraphicCount;
 		public int mBulkRegisterCount;
 		public int mBulkRegisterFlushCount;
-		public double mBulkRegisterCPUTimeMS;
 		public bool mRegistryOrderValid = true;
 		public bool mRegistryOrderValidated;
 		public int mExpectedPendingPerClone = -1;
@@ -175,44 +139,20 @@ public static class FastUICloneUtility
 	private static CloneSession sCurrentSession;
 	private static int sLastBulkRegisterCount;
 	private static int sLastBulkRegisterFlushCount;
-	private static double sLastBulkRegisterCPUTimeMS;
-	private static FastUIVirtualizationStats sLastVirtualizationStats;
-	private static bool sCloneCallbackProfilingEnabled;
-	private static FastUICloneCallbackProfile sCloneCallbackProfile;
-	private static readonly double sTickToMS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	public static int getLastBulkRegisterCount() { return sLastBulkRegisterCount; }
 	public static int getLastBulkRegisterFlushCount() { return sLastBulkRegisterFlushCount; }
-	public static double getLastBulkRegisterCPUTimeMS() { return sLastBulkRegisterCPUTimeMS; }
-	public static FastUIVirtualizationStats getLastVirtualizationStats() { return sLastVirtualizationStats; }
-	public static void setCloneCallbackProfilingEnabled(bool enabled) { sCloneCallbackProfilingEnabled = enabled; }
-	public static bool isCloneCallbackProfilingEnabled() { return sCloneCallbackProfilingEnabled; }
-	public static void resetCloneCallbackProfile() { sCloneCallbackProfile = default; }
-	public static FastUICloneCallbackProfile getCloneCallbackProfile() { return sCloneCallbackProfile; }
-	public static FastUIVirtualizationStats prepareTemplate(GameObject template)
-	{
-		if (template == null)
-		{
-			return default;
-		}
-		FastUIVirtualizationUtility.getRuntimeTemplate(template, out FastUIVirtualizationStats stats);
-		return stats;
-	}
 	public static GameObject instantiate(GameObject template, Transform parent)
 	{
 		if (template == null)
 		{
 			return null;
 		}
-		long profileTick = sCloneCallbackProfilingEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
 		CloneTemplateData data = CloneTemplateData.create(template);
-		if (sCloneCallbackProfilingEnabled) { sCloneCallbackProfile.mTemplateDataCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - profileTick) * sTickToMS; profileTick = System.Diagnostics.Stopwatch.GetTimestamp(); }
-		sLastVirtualizationStats = data.mVirtualizationStats;
 		CloneSession session = beginCloneSession(data, parent, 1);
-		if (sCloneCallbackProfilingEnabled) { sCloneCallbackProfile.mBeginSessionCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - profileTick) * sTickToMS; }
 		try
 		{
 			int pendingStart = session.mPendingGraphicCount;
-			GameObject clone = UnityEngine.Object.Instantiate(data.mInstantiateTemplate != null ? data.mInstantiateTemplate : template, parent, false);
+			GameObject clone = UnityEngine.Object.Instantiate(template, parent, false);
 			validateCloneRegistryOrder(session, clone, pendingStart);
 			return clone;
 		}
@@ -227,20 +167,15 @@ public static class FastUICloneUtility
 		{
 			return Array.Empty<GameObject>();
 		}
-		long profileTick = sCloneCallbackProfilingEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
 		CloneTemplateData data = CloneTemplateData.create(template);
-		if (sCloneCallbackProfilingEnabled) { sCloneCallbackProfile.mTemplateDataCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - profileTick) * sTickToMS; }
-		sLastVirtualizationStats = data.mVirtualizationStats;
 		GameObject[] result = new GameObject[count];
-		profileTick = sCloneCallbackProfilingEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
 		CloneSession session = beginCloneSession(data, parent, count);
-		if (sCloneCallbackProfilingEnabled) { sCloneCallbackProfile.mBeginSessionCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - profileTick) * sTickToMS; }
 		try
 		{
 			for (int i = 0; i < count; ++i)
 			{
 				int pendingStart = session.mPendingGraphicCount;
-				result[i] = UnityEngine.Object.Instantiate(data.mInstantiateTemplate != null ? data.mInstantiateTemplate : template, parent, false);
+				result[i] = UnityEngine.Object.Instantiate(template, parent, false);
 				validateCloneRegistryOrder(session, result[i], pendingStart);
 			}
 		}
@@ -256,7 +191,6 @@ public static class FastUICloneUtility
 		{
 			sLastBulkRegisterCount = 0;
 			sLastBulkRegisterFlushCount = 0;
-			sLastBulkRegisterCPUTimeMS = 0.0;
 		}
 		FastCanvas canvas = parent != null ? parent.GetComponentInParent<FastCanvas>(true) : null;
 		bool hasParentMask = parent != null && (parent.GetComponentInParent<FastMask>(true) != null || parent.GetComponentInParent<FastRectMask2D>(true) != null);
@@ -303,21 +237,16 @@ public static class FastUICloneUtility
 			{
 				session.mPrevious.mBulkRegisterCount += session.mBulkRegisterCount;
 				session.mPrevious.mBulkRegisterFlushCount += session.mBulkRegisterFlushCount;
-				session.mPrevious.mBulkRegisterCPUTimeMS += session.mBulkRegisterCPUTimeMS;
 			}
 			else
 			{
 				sLastBulkRegisterCount = session.mBulkRegisterCount;
 				sLastBulkRegisterFlushCount = session.mBulkRegisterFlushCount;
-				sLastBulkRegisterCPUTimeMS = session.mBulkRegisterCPUTimeMS;
 			}
 		}
 	}
 	private static void validateCloneRegistryOrder(CloneSession session, GameObject clone, int pendingStart)
 	{
-		long profileTick = sCloneCallbackProfilingEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
-		try
-		{
 		if (session == null || !session.mRegistrationFastPath || !session.mRegistryOrderValid || clone == null)
 		{
 			return;
@@ -349,7 +278,7 @@ public static class FastUICloneUtility
 			{
 				continue;
 			}
-			if (element.getVirtualizedOrderOwner() != null || pendingStart + writeIndex >= session.mPendingGraphicCount || session.mPendingGraphics[pendingStart + writeIndex] != element)
+			if (pendingStart + writeIndex >= session.mPendingGraphicCount || session.mPendingGraphics[pendingStart + writeIndex] != element)
 			{
 				session.mRegistryOrderValid = false;
 				return;
@@ -358,11 +287,6 @@ public static class FastUICloneUtility
 		}
 		session.mRegistryOrderValid = writeIndex == pendingCount;
 		session.mRegistryOrderValidated = session.mRegistryOrderValid;
-		}
-		finally
-		{
-			if (sCloneCallbackProfilingEnabled) { sCloneCallbackProfile.mRegistryOrderValidationCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - profileTick) * sTickToMS; }
-		}
 	}
 	private static void flushSessionRegistration(CloneSession session)
 	{
@@ -370,9 +294,7 @@ public static class FastUICloneUtility
 		{
 			return;
 		}
-		long startTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		int count = session.mCanvas.registerCloneBatch(session.mPendingGraphics, session.mPendingGraphicCount);
-		session.mBulkRegisterCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - startTick) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
 		session.mBulkRegisterCount += count;
 		++session.mBulkRegisterFlushCount;
 		for (int i = 0; i < session.mPendingGraphicCount; ++i)
@@ -412,52 +334,19 @@ public static class FastUICloneUtility
 		{
 			return false;
 		}
-		if (!sCloneCallbackProfilingEnabled)
-		{
-			RectTransform rect = element.getRectTransform();
-			if (rect == null || !rect.IsChildOf(session.mTargetParent))
-			{
-				return false;
-			}
-			if (!element.bindCloneCanvas(session.mCanvas, registerIfActive, true))
-			{
-				return false;
-			}
-			if (registerIfActive && element.tryMarkCloneRegistrationPending())
-			{
-				session.appendPendingGraphic(element);
-			}
-			return true;
-		}
-		++sCloneCallbackProfile.mGraphicBindCalls;
-		long tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		RectTransform profiledRect = element.getRectTransform();
-		sCloneCallbackProfile.mGraphicRectCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (profiledRect == null)
+		RectTransform rect = element.getRectTransform();
+		if (rect == null || !rect.IsChildOf(session.mTargetParent))
 		{
 			return false;
 		}
-		tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool isChild = profiledRect.IsChildOf(session.mTargetParent);
-		sCloneCallbackProfile.mGraphicChildCheckCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (!isChild)
+		if (!element.bindCloneCanvas(session.mCanvas, registerIfActive, true))
 		{
 			return false;
 		}
-		tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool bound = element.bindCloneCanvas(session.mCanvas, registerIfActive, true);
-		sCloneCallbackProfile.mGraphicCanvasBindCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (!bound)
-		{
-			return false;
-		}
-		tick = System.Diagnostics.Stopwatch.GetTimestamp();
 		if (registerIfActive && element.tryMarkCloneRegistrationPending())
 		{
 			session.appendPendingGraphic(element);
 		}
-		sCloneCallbackProfile.mGraphicPendingCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		++sCloneCallbackProfile.mGraphicBindSuccess;
 		return true;
 	}
 
@@ -468,35 +357,12 @@ public static class FastUICloneUtility
 		{
 			return false;
 		}
-		if (!sCloneCallbackProfilingEnabled)
-		{
-			RectTransform rect = visibility.getRectTransform();
-			if (rect == null || !rect.IsChildOf(session.mTargetParent))
-			{
-				return false;
-			}
-			return visibility.bindCloneCanvas(session.mCanvas);
-		}
-		++sCloneCallbackProfile.mVisibilityBindCalls;
-		long tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		RectTransform profiledRect = visibility.getRectTransform();
-		sCloneCallbackProfile.mVisibilityRectCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (profiledRect == null)
+		RectTransform rect = visibility.getRectTransform();
+		if (rect == null || !rect.IsChildOf(session.mTargetParent))
 		{
 			return false;
 		}
-		tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool isChild = profiledRect.IsChildOf(session.mTargetParent);
-		sCloneCallbackProfile.mVisibilityChildCheckCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (!isChild)
-		{
-			return false;
-		}
-		tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool bound = visibility.bindCloneCanvas(session.mCanvas);
-		sCloneCallbackProfile.mVisibilityCanvasBindCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (bound) { ++sCloneCallbackProfile.mVisibilityBindSuccess; }
-		return bound;
+		return visibility.bindCloneCanvas(session.mCanvas);
 	}
 
 	public static bool tryApplyTextCloneData(FastText text)
@@ -506,26 +372,10 @@ public static class FastUICloneUtility
 		{
 			return false;
 		}
-		if (!sCloneCallbackProfilingEnabled)
-		{
-			if (!session.mData.tryGetTextFontData(text.getFont(), text.getMaterial(), out FastUITextCloneFontData data))
-			{
-				return false;
-			}
-			return text.applyCloneFontData(data);
-		}
-		++sCloneCallbackProfile.mTextCloneDataCalls;
-		long tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool found = session.mData.tryGetTextFontData(text.getFont(), text.getMaterial(), out FastUITextCloneFontData profiledData);
-		sCloneCallbackProfile.mTextLookupCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (!found)
+		if (!session.mData.tryGetTextFontData(text.getFont(), text.getMaterial(), out FastUITextCloneFontData data))
 		{
 			return false;
 		}
-		tick = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool applied = text.applyCloneFontData(profiledData);
-		sCloneCallbackProfile.mTextApplyCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - tick) * sTickToMS;
-		if (applied) { ++sCloneCallbackProfile.mTextCloneDataSuccess; }
-		return applied;
+		return text.applyCloneFontData(data);
 	}
 }

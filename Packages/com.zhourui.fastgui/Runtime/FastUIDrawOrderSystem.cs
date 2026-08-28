@@ -1,4 +1,4 @@
-﻿using EasyECS;
+using EasyECS;
 using System.Collections.Generic;
 using Unity.Profiling;
 using UnityEngine;
@@ -6,17 +6,16 @@ using UnityEngine;
 // Logical RenderOrder与最终GPU DrawOrder之间的映射。
 // Normal模式保持Identity；SOA模式只在结构构建时提交一个稳定Permutation。
 // 普通Position/Color/UV更新仍然按稳定RenderIndex通知，再由这里映射到DrawIndex。
-public sealed partial class FastUIDrawOrderSystem
+public sealed class FastUIDrawOrderSystem
 {
 	private static readonly ProfilerMarker UPLOAD_INDEX_MARKER = new("FastUI.Mesh.UploadIndexBuffer");
-	private static readonly double TICK_TO_MS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 	private readonly FastCanvas mOwnerCanvas;
 	private readonly FastUIVertexStreamSystem mVertexStreams;
 	private readonly FastUIBatchSystem mBatchSystem;
 	private readonly Int_ECSList mDrawOrder;
 	private readonly Int_ECSList mRenderToDrawIndex;
 	private readonly Int_ECSList mDrawIndexStarts;
-	// V147两层Index：mDrawIndexStarts/mIndexECS继续作为CPU逻辑Compact布局；
+	// 两层Index：mDrawIndexStarts/mIndexECS继续作为CPU逻辑Compact布局；
 	// Submit层按Batch保留少量尾部余量，GPU只上传受影响Batch，避免单个文字IndexCount变化搬动并上传整个后缀。
 	private readonly Int_ECSList mSubmitIndexECS;
 	private readonly Int_ECSList mSubmitDrawIndexStarts;
@@ -26,7 +25,7 @@ public sealed partial class FastUIDrawOrderSystem
 	private readonly Int_ECSList mSubmitBatchActualCounts;
 	// Draw边界->结束于该边界的Submit Batch索引。只在Submit Layout重建时生成，SubMesh Descriptor查询O(1)。
 	private readonly Int_ECSList mSubmitDrawBoundaryBatchIndices;
-	// 多个Dirty Range同帧合并到Batch级一次处理。用少量常驻内存换掉重复repack/copy，避免V147为了省上传反而拖慢CPU。
+	// 多个Dirty Range同帧合并到Batch级一次处理。用少量常驻内存换掉重复repack/copy，避免为了省上传反而拖慢CPU。
 	private readonly Int_ECSList mDeferredSubmitBatchDirtyStarts;
 	private readonly Int_ECSList mDeferredSubmitBatchDirtyEnds;
 	private bool mSubmitIndexLayoutValid;
@@ -38,7 +37,7 @@ public sealed partial class FastUIDrawOrderSystem
 	private const int SUBMIT_BATCH_MIN_RESERVE = 768;
 	private const int SUBMIT_BATCH_RESERVE_SHIFT = 1;
 	// 海量碎片Batch时继续给每个Batch保留768+并按256对齐，会把少量有效Index膨胀成数百万Submit Slot。
-	// 仅在Batch数很高时切换小Arena策略；正常UI继续沿用原V147大Reserve，避免影响常规局部更新CPU。
+	// 仅在Batch数很高时切换小Arena策略；正常UI继续沿用原大Reserve，避免影响常规局部更新CPU。
 	private const int SUBMIT_BATCH_FRAGMENTED_THRESHOLD = 256;
 	private const int SUBMIT_BATCH_FRAGMENTED_ALIGNMENT = 32;
 	private const int SUBMIT_BATCH_FRAGMENTED_MIN_RESERVE = 32;
@@ -48,13 +47,11 @@ public sealed partial class FastUIDrawOrderSystem
 	private bool mDrawOrderReordered;
 	// Compact Index是正式生产模式：GPU只提交当前真实Index，不再为Geometry Capacity空洞生成退化三角形。
 	// Index数量变化通过Prefix局部移动与MeshCPUCopy安全上传处理，不依赖DirectGPU Index。
-	private bool mCompactIndexMode = true;
 	// Layout切换到Compact时允许下一次Full Rebuild把历史Stable的大Index Buffer收缩到“当前真实Geometry总量”。
 	// 只在模式切换/首次Compact构建时执行一次，稳定帧只允许增长，避免结构刷新造成反复Resize。
 	private bool mCompactGPUCapacityResetPending = true;
-	// V205：Reordered Dense Index Patch使用Direct Column写入，覆盖Stable与Compact；Sparse与容量变化路径保持原实现。
-	// V206：没有IndexHiddenRange时直接读取BatchState的Member/RenderState列，避免每个DrawIndex重复调用Drawable查询。
-	private bool mDenseIndexDirectWriteEnabled = true;
+	// ：Reordered Dense Index Patch使用Direct Column写入，覆盖Stable与Compact；Sparse与容量变化路径保持原实现。
+	// ：没有IndexHiddenRange时直接读取BatchState的Member/RenderState列，避免每个DrawIndex重复调用Drawable查询。
 	public FastUIDrawOrderSystem(FastCanvas ownerCanvas, FastUIVertexStreamSystem vertexStreams, FastUIBatchSystem batchSystem)
 	{
 		mOwnerCanvas = ownerCanvas;
@@ -76,22 +73,8 @@ public sealed partial class FastUIDrawOrderSystem
 		mIndexPatchDrawGenerations = new Int_ECSList(256);
 	}
 	public bool isReordered() { return mDrawOrderReordered; }
-	public bool getCompactIndexMode() { return mCompactIndexMode; }
-	public bool getDenseIndexDirectWriteEnabled() { return mDenseIndexDirectWriteEnabled; }
-	public void setDenseIndexDirectWriteEnabled(bool enabled) { mDenseIndexDirectWriteEnabled = enabled; }
-	public bool setCompactIndexMode(bool compact)
-	{
-		if (mCompactIndexMode == compact)
-		{
-			return false;
-		}
-		mCompactIndexMode = compact;
-		mCompactGPUCapacityResetPending = compact;
-		mDrawIndexStarts.Clear();
-		invalidateSubmitIndexLayout();
-		return true;
-	}
-	public int getRenderIndexForDrawIndex(int drawIndex)
+	public bool getCompactIndexMode() { return true; }
+		public int getRenderIndexForDrawIndex(int drawIndex)
 	{
 		if (mDrawOrderReordered && (uint)drawIndex < (uint)mDrawOrder.Count)
 		{
@@ -110,7 +93,7 @@ public sealed partial class FastUIDrawOrderSystem
 	public int getIndexStartForDrawIndex(int drawIndex)
 	{
 		// Batch/SubMesh查询使用Submit布局；CPU Compact patch继续通过getLogicalIndexStartForDrawIndex访问逻辑布局。
-		if (mCompactIndexMode && mSubmitIndexLayoutValid && mSubmitDrawIndexStarts.Count == mDrawIndexStarts.Count)
+		if (mSubmitIndexLayoutValid && mSubmitDrawIndexStarts.Count == mDrawIndexStarts.Count)
 		{
 			return getIndexStart(mSubmitDrawIndexStarts, drawIndex);
 		}
@@ -120,11 +103,11 @@ public sealed partial class FastUIDrawOrderSystem
 	// start仍指向下一个Batch Arena起点，end在Batch边界时返回该Batch真实Index末尾。
 	public int getIndexEndForDrawIndex(int drawIndex)
 	{
-		if (!mCompactIndexMode || !mSubmitIndexLayoutValid || mSubmitDrawIndexStarts.Count != mDrawIndexStarts.Count)
+		if (!mSubmitIndexLayoutValid || mSubmitDrawIndexStarts.Count != mDrawIndexStarts.Count)
 		{
 			return getLogicalIndexStartForDrawIndex(drawIndex);
 		}
-		// V156：旧实现对每个SubMesh结束边界从Batch0开始线性扫描。6001 Batch时退化为O(B²)，
+		// ：旧实现对每个SubMesh结束边界从Batch0开始线性扫描。6001 Batch时退化为O(B²)，
 		// 仅这一步就会产生约1800万次Batch边界查询。Submit Layout重建时已记录边界映射，这里直接O(1)。
 		if ((uint)drawIndex < (uint)mSubmitDrawBoundaryBatchIndices.Count)
 		{
@@ -249,7 +232,7 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	private bool isSubmitBatchLayoutCurrent()
 	{
-		if (!mCompactIndexMode || !mSubmitIndexLayoutValid || mDrawIndexStarts.Count == 0)
+		if (!mSubmitIndexLayoutValid || mDrawIndexStarts.Count == 0)
 		{
 			return false;
 		}
@@ -272,7 +255,7 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	private int rebuildCompactSubmitLayout()
 	{
-		if (!mCompactIndexMode || mDrawIndexStarts.Count == 0)
+		if (mDrawIndexStarts.Count == 0)
 		{
 			invalidateSubmitIndexLayout();
 			return getTotalIndexCount();
@@ -304,7 +287,7 @@ public sealed partial class FastUIDrawOrderSystem
 		var batchActualCounts = mSubmitBatchActualCounts.getValueColumn();
 		var logicalPrefix = mDrawIndexStarts.getValueColumn();
 		var batchRunStarts = batchRuns != null && batchRuns.Count > 0 ? batchRuns.getRenderStartColumn() : default;
-		// V175：先只计算Batch Arena元数据和总容量，再一次性扩EasyECS Submit Index。
+		// ：先只计算Batch Arena元数据和总容量，再一次性扩EasyECS Submit Index。
 		// 旧实现对碎片化UI的6001个Batch逐Batch EnsureCount，等价于把同一条增长逻辑调用6001次；
 		// ParentSOA只有4个Batch所以几乎看不到这项成本。这里不改变Batch/DrawOrder语义，只消除重复容量维护。
 		int submitIndexCount = 0;
@@ -378,7 +361,6 @@ public sealed partial class FastUIDrawOrderSystem
 		{
 			return false;
 		}
-		long buildTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		int arenaStart = mSubmitBatchArenaStarts[batchIndex];
 		var logicalPrefix = mDrawIndexStarts.getValueColumn();
 		var submitPrefix = mSubmitDrawIndexStarts.getValueColumn();
@@ -420,7 +402,6 @@ public sealed partial class FastUIDrawOrderSystem
 		int uploadLocalStart = copyLocalStart;
 		int uploadLocalEnd = copyLocalEnd;
 		int uploadCount = Mathf.Max(uploadLocalEnd - uploadLocalStart, 0);
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildTick) * TICK_TO_MS;
 		if (uploadCount > 0)
 		{
 			uploadSubmitIndexRange(arenaStart + uploadLocalStart, uploadCount, ref stats);
@@ -541,10 +522,6 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	private bool uploadCompactSubmitDrawRange(int drawStart, int drawEnd, ref FastUIFrameStats stats)
 	{
-		if (!mCompactIndexMode)
-		{
-			return false;
-		}
 		int drawCount = Mathf.Max(mDrawIndexStarts.Count - 1, 0);
 		drawStart = Mathf.Clamp(drawStart, 0, drawCount);
 		drawEnd = Mathf.Clamp(drawEnd, drawStart, drawCount);
@@ -592,24 +569,16 @@ public sealed partial class FastUIDrawOrderSystem
 		{
 			return;
 		}
-		long uploadTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		using (UPLOAD_INDEX_MARKER.Auto())
 		{
 			mVertexStreams.uploadExternalIndexRange(mSubmitIndexECS, indexStart, indexStart, indexCount, ref stats);
 		}
-		stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadTick) * TICK_TO_MS;
 		++stats.mIndexUploadCallCount;
 		stats.mUploadedIndexCount += indexCount;
 	}
 	public void rebuildCompactSubmitAndUpload(ref FastUIFrameStats stats, bool allowShrink)
 	{
-		if (!mCompactIndexMode)
-		{
-			return;
-		}
-		long buildTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		int submitIndexCount = rebuildCompactSubmitLayout();
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildTick) * TICK_TO_MS;
 		mVertexStreams.ensureGPUIndexSubmitCapacity(submitIndexCount, allowShrink || mCompactGPUCapacityResetPending, ref stats);
 		if (submitIndexCount > 0)
 		{
@@ -626,7 +595,7 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	public bool refreshCompactSubmitLayoutAfterBatchChange(ref FastUIFrameStats stats)
 	{
-		if (!mCompactIndexMode || isSubmitBatchLayoutCurrent())
+		if (isSubmitBatchLayoutCurrent())
 		{
 			return false;
 		}
@@ -635,10 +604,7 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	public void setDrawOrder(Int_ECSList sourceOrder, int count)
 	{
-		if (mCompactIndexMode)
-		{
-			invalidateSubmitIndexLayout();
-		}
+		invalidateSubmitIndexLayout();
 		mDrawOrderReordered = false;
 		if (sourceOrder == null || sourceOrder.Count != count)
 		{
@@ -679,9 +645,7 @@ public sealed partial class FastUIDrawOrderSystem
 	public bool patchDrawOrderRanges(List<FastUIRenderElement> renderElements, Int_ECSList sourceOrder, FastUIRangeData_ECSList drawRanges, ref FastUIFrameStats stats)
 	{
 		// 生产默认Compact路径与历史Stable基线只在入口分流一次，热点循环内部不再逐元素判断Layout模式。
-		return mCompactIndexMode ?
-			patchDrawOrderRangesCompact(renderElements, sourceOrder, drawRanges, ref stats) :
-			patchDrawOrderRangesStable(renderElements, sourceOrder, drawRanges, ref stats);
+		return patchDrawOrderRangesCompact(renderElements, sourceOrder, drawRanges, ref stats);
 	}
 	private bool patchDrawOrderRangesCompact(List<FastUIRenderElement> renderElements, Int_ECSList sourceOrder, FastUIRangeData_ECSList drawRanges, ref FastUIFrameStats stats)
 	{
@@ -697,7 +661,6 @@ public sealed partial class FastUIDrawOrderSystem
 		var prefix = mDrawIndexStarts.getValueColumn();
 		var rangeStarts = drawRanges.getStartColumn();
 		var rangeEnds = drawRanges.getEndColumn();
-		long buildElapsedTicks = 0;
 		for (int rangeIndex = 0; rangeIndex < drawRanges.Count; ++rangeIndex)
 		{
 			int start = Mathf.Clamp(rangeStarts[rangeIndex], 0, renderCount);
@@ -706,7 +669,6 @@ public sealed partial class FastUIDrawOrderSystem
 			{
 				continue;
 			}
-			long rangeBuildTick = System.Diagnostics.Stopwatch.GetTimestamp();
 			int oldRegionStart = prefix[start];
 			int oldRegionEnd = prefix[end];
 			int newRegionCapacity = 0;
@@ -739,10 +701,8 @@ public sealed partial class FastUIDrawOrderSystem
 				FastUIRenderElement element = getElement(renderElements, renderIndex);
 				writeCompactLayoutIndexBlock(prefix[drawIndex], renderIndex, element, prefix[drawIndex + 1] - prefix[drawIndex]);
 			}
-			buildElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - rangeBuildTick;
 			uploadCompactSubmitDrawRange(start, end, ref stats);
 		}
-		stats.mIndexBuildCPUTimeMS += buildElapsedTicks * TICK_TO_MS;
 		mDrawOrderReordered = true;
 		mVertexStreams.setCurrentIndexCount(getTotalIndexCount());
 		return true;
@@ -807,46 +767,12 @@ public sealed partial class FastUIDrawOrderSystem
 		}
 		targetRanges.Add(new FastUIRangeData(rangeStart, previous + 1));
 	}
-	public bool prepareStaticRenderSlotInsert(int renderIndex, int oldRenderCount)
-	{
-		if (mCompactIndexMode)
-		{
-			return false;
-		}
-		if (mDrawOrderReordered || mDrawOrder.Count > 0 || oldRenderCount < 0 || mDrawIndexStarts.Count != oldRenderCount + 1)
-		{
-			return false;
-		}
-		int insertIndex = Mathf.Clamp(renderIndex, 0, oldRenderCount);
-		int indexStart = getLogicalIndexStartForDrawIndex(insertIndex);
-		mDrawIndexStarts.Insert(insertIndex + 1, indexStart);
-		return true;
-	}
+			public bool prepareStaticRenderSlotInsert(int renderIndex, int oldRenderCount) { return false; }
 	public int writeFullIndexBuffer(List<FastUIRenderElement> renderElements)
 	{
-		return mCompactIndexMode ? writeCompactFullIndexBuffer(renderElements) : writeStableFullIndexBuffer(renderElements);
+		return writeCompactFullIndexBuffer(renderElements);
 	}
-	private int writeStableFullIndexBuffer(List<FastUIRenderElement> renderElements)
-	{
-		int count = renderElements != null ? renderElements.Count : 0;
-		int totalIndexCount = calculateTotalIndexCapacity(renderElements);
-		mVertexStreams.ensureCPUIndexCapacity(totalIndexCount);
-		ensureIndexPrefixCount(count + 1);
-		var prefixColumn = mDrawIndexStarts.getValueColumn();
-		int indexStart = 0;
-		for (int drawIndex = 0; drawIndex < count; ++drawIndex)
-		{
-			prefixColumn[drawIndex] = indexStart;
-			int renderIndex = getRenderIndexForDrawIndex(drawIndex);
-			FastUIRenderElement element = getElement(renderElements, renderIndex);
-			int indexCapacity = getElementIndexCapacity(element);
-			writeIndexBlock(indexStart, renderIndex, element, indexCapacity);
-			indexStart += indexCapacity;
-		}
-		prefixColumn[count] = indexStart;
-		return indexStart;
-	}
-	private int writeCompactFullIndexBuffer(List<FastUIRenderElement> renderElements)
+		private int writeCompactFullIndexBuffer(List<FastUIRenderElement> renderElements)
 	{
 		int count = renderElements != null ? renderElements.Count : 0;
 		int maxIndexCount = calculateTotalIndexCapacity(renderElements);
@@ -889,9 +815,7 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	public bool patchIndexRanges(List<FastUIRenderElement> renderElements, FastUIRangeData_ECSList renderRanges, bool checkIndexCapacity, ref FastUIFrameStats stats)
 	{
-		return mCompactIndexMode ?
-			patchIndexRangesCompact(renderElements, renderRanges, checkIndexCapacity, ref stats) :
-			patchIndexRangesStable(renderElements, renderRanges, checkIndexCapacity, ref stats);
+		return patchIndexRangesCompact(renderElements, renderRanges, checkIndexCapacity, ref stats);
 	}
 	private bool patchIndexRangesCompact(List<FastUIRenderElement> renderElements, FastUIRangeData_ECSList renderRanges, bool checkIndexCapacity, ref FastUIFrameStats stats)
 	{
@@ -919,9 +843,6 @@ public sealed partial class FastUIDrawOrderSystem
 			rebuildAndUploadFullIndexBuffer(renderElements, ref stats);
 			return true;
 		}
-		long totalStart = System.Diagnostics.Stopwatch.GetTimestamp();
-		double indexBuildBefore = stats.mIndexBuildCPUTimeMS;
-		double indexUploadBefore = stats.mIndexUploadCPUTimeMS;
 		int drawCount = renderElements.Count;
 		ensureIndexPatchGenerationCount(drawCount);
 		advanceIndexPatchGeneration();
@@ -929,7 +850,6 @@ public sealed partial class FastUIDrawOrderSystem
 		var generationColumn = mIndexPatchDrawGenerations.getValueColumn();
 		var rangeStarts = renderRanges.getStartColumn();
 		var rangeEnds = renderRanges.getEndColumn();
-		stats.mReorderedIndexBatchInputRangeCount += renderRanges.Count;
 		int rawDrawIndexCount = 0;
 		int minDrawIndex = drawCount;
 		int maxDrawIndex = -1;
@@ -958,74 +878,46 @@ public sealed partial class FastUIDrawOrderSystem
 			}
 		}
 		int uniqueCount = mIndexPatchDrawIndices.Count;
-		stats.mReorderedIndexBatchDrawIndexCount += rawDrawIndexCount;
-		stats.mReorderedIndexBatchUniqueDrawIndexCount += uniqueCount;
 		if (uniqueCount <= 0)
 		{
-			double totalMS = (System.Diagnostics.Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
-			stats.mReorderedIndexBatchCPUTimeMS += totalMS;
-			stats.mReorderedIndexBatchOverheadCPUTimeMS += totalMS;
 			return false;
 		}
 		bool capacityChanged = false;
 		var touchedDrawIndices = mIndexPatchDrawIndices.getValueColumn();
-		bool checkLayoutCount = checkIndexCapacity || mCompactIndexMode;
-		if (checkLayoutCount)
+		for (int i = 0; i < uniqueCount; ++i)
 		{
-			stats.mReorderedIndexCapacityCheckElementCount += uniqueCount;
-			for (int i = 0; i < uniqueCount; ++i)
+			int drawIndex = touchedDrawIndices[i];
+			int renderIndex = getRenderIndexForDrawIndex(drawIndex);
+			FastUIRenderElement element = getElement(renderElements, renderIndex);
+			int oldCount = getLogicalIndexStartForDrawIndex(drawIndex + 1) - getLogicalIndexStartForDrawIndex(drawIndex);
+			if (oldCount != getCompactElementIndexCount(renderIndex, element))
 			{
-				int drawIndex = touchedDrawIndices[i];
-				int renderIndex = getRenderIndexForDrawIndex(drawIndex);
-				FastUIRenderElement element = getElement(renderElements, renderIndex);
-				int oldCount = getLogicalIndexStartForDrawIndex(drawIndex + 1) - getLogicalIndexStartForDrawIndex(drawIndex);
-				if (oldCount != getCompactElementIndexCount(renderIndex, element))
-				{
-					capacityChanged = true;
-					break;
-				}
+				capacityChanged = true;
+				break;
 			}
-		}
-		else
-		{
-			stats.mReorderedIndexCapacityCheckSkipElementCount += uniqueCount;
 		}
 		if (capacityChanged)
 		{
 			bool changed = patchIndexCapacityRangeCompact(renderElements, minDrawIndex, maxDrawIndex + 1, true, ref stats);
-			double totalMS = (System.Diagnostics.Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
-			stats.mReorderedIndexBatchCPUTimeMS += totalMS;
-			stats.mReorderedIndexBatchOverheadCPUTimeMS += Mathf.Max(0.0f, (float)(totalMS -
-				(stats.mIndexBuildCPUTimeMS - indexBuildBefore) - (stats.mIndexUploadCPUTimeMS - indexUploadBefore)));
 			return changed;
 		}
 		int totalIndexCount = getTotalIndexCount();
 		if (totalIndexCount > mVertexStreams.getGPUIndexCapacity())
 		{
 			rebuildAndUploadFullIndexBuffer(renderElements, ref stats);
-			double totalMS = (System.Diagnostics.Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
-			stats.mReorderedIndexBatchCPUTimeMS += totalMS;
-			stats.mReorderedIndexBatchOverheadCPUTimeMS += Mathf.Max(0.0f, (float)(totalMS -
-				(stats.mIndexBuildCPUTimeMS - indexBuildBefore) - (stats.mIndexUploadCPUTimeMS - indexUploadBefore)));
 			return true;
 		}
 		// 超过20%的DrawIndex被修改时，线性扫描整个DrawOrder比排序大量离散索引更稳定。
 		// 小集合继续Sort unique touched indices，避免为几十/几百个节点扫描完整Canvas。
 		bool denseScan = uniqueCount * 5 >= drawCount;
-		if (denseScan)
+		if (!denseScan)
 		{
-			++stats.mReorderedIndexBatchDenseScanCount;
-		}
-		else
-		{
-			++stats.mReorderedIndexBatchSparseSortCount;
 			mIndexPatchDrawIndices.SortFast();
 			touchedDrawIndices = mIndexPatchDrawIndices.getValueColumn();
 		}
-		long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		if (denseScan)
 		{
-			if (!mDenseIndexDirectWriteEnabled || !writeDenseCompactIndexBlocksDirect(renderElements, drawCount))
+			if (!writeDenseCompactIndexBlocksDirect(renderElements, drawCount))
 			{
 				for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
 				{
@@ -1049,7 +941,6 @@ public sealed partial class FastUIDrawOrderSystem
 				writeCompactLayoutIndexBlock(getLogicalIndexStartForDrawIndex(drawIndex), renderIndex, element, getCompactElementIndexCount(renderIndex, element));
 			}
 		}
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildStart) * TICK_TO_MS;
 		int uploadRangeCount = 0;
 		if (denseScan)
 		{
@@ -1079,7 +970,6 @@ public sealed partial class FastUIDrawOrderSystem
 				}
 			}
 		}
-		stats.mReorderedIndexBatchUploadRangeCount += uploadRangeCount;
 		if (uploadRangeCount > FastUIMeshUtility.MAX_PARTIAL_UPLOAD_RANGE)
 		{
 			uploadCompactSubmitDrawRange(0, drawCount, ref stats);
@@ -1123,19 +1013,12 @@ public sealed partial class FastUIDrawOrderSystem
 			}
 		}
 		mVertexStreams.setCurrentIndexCount(totalIndexCount);
-		double elapsedMS = (System.Diagnostics.Stopwatch.GetTimestamp() - totalStart) * TICK_TO_MS;
-		double nestedBuildMS = stats.mIndexBuildCPUTimeMS - indexBuildBefore;
-		double nestedUploadMS = stats.mIndexUploadCPUTimeMS - indexUploadBefore;
-		stats.mReorderedIndexBatchCPUTimeMS += elapsedMS;
-		stats.mReorderedIndexBatchOverheadCPUTimeMS += Mathf.Max(0.0f, (float)(elapsedMS - nestedBuildMS - nestedUploadMS));
 		return false;
 	}
 
 	public bool patchIndexRange(List<FastUIRenderElement> renderElements, int renderStart, int renderCount, ref FastUIFrameStats stats)
 	{
-		return mCompactIndexMode ?
-			patchIndexRangeCompact(renderElements, renderStart, renderCount, ref stats) :
-			patchIndexRangeStable(renderElements, renderStart, renderCount, ref stats);
+		return patchIndexRangeCompact(renderElements, renderStart, renderCount, ref stats);
 	}
 	private bool patchIndexRangeCompact(List<FastUIRenderElement> renderElements, int renderStart, int renderCount, ref FastUIFrameStats stats)
 	{
@@ -1178,14 +1061,12 @@ public sealed partial class FastUIDrawOrderSystem
 			rebuildAndUploadFullIndexBuffer(renderElements, ref stats);
 			return true;
 		}
-		long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		for (int drawIndex = start; drawIndex < end; ++drawIndex)
 		{
 			FastUIRenderElement element = renderElements[drawIndex];
 			int indexCapacity = getCompactElementIndexCount(drawIndex, element);
 			writeCompactLayoutIndexBlock(getLogicalIndexStartForDrawIndex(drawIndex), drawIndex, element, indexCapacity);
 		}
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildStart) * TICK_TO_MS;
 		bool submitLayoutChanged = uploadCompactSubmitDrawRange(start, end, ref stats);
 		mVertexStreams.setCurrentIndexCount(totalIndexCount);
 		return submitLayoutChanged;
@@ -1227,11 +1108,7 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	public int getRecommendedGPUIndexCapacity(List<FastUIRenderElement> renderElements)
 	{
-		if (!mCompactIndexMode)
-		{
-			return Mathf.Max(calculateTotalIndexCapacity(renderElements), 1);
-		}
-		// V147 Compact GPU容量由Submit层决定；逻辑Compact Index仍可自由移动，不再要求GPU跟随整个逻辑后缀。
+		//  Compact GPU容量由Submit层决定；逻辑Compact Index仍可自由移动，不再要求GPU跟随整个逻辑后缀。
 		if (mSubmitIndexLayoutValid)
 		{
 			return Mathf.Max(getSubmitIndexCount(), 1);
@@ -1300,7 +1177,6 @@ public sealed partial class FastUIDrawOrderSystem
 			rebuildAndUploadFullIndexBuffer(renderElements, ref stats);
 			return true;
 		}
-		long buildTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		for (int i = 0; i < mIndexPatchDrawIndices.Count; ++i)
 		{
 			int drawIndex = patchDrawColumn[i];
@@ -1308,7 +1184,6 @@ public sealed partial class FastUIDrawOrderSystem
 			FastUIRenderElement element = getElement(renderElements, renderIndex);
 			writeCompactLayoutIndexBlock(getLogicalIndexStartForDrawIndex(drawIndex), renderIndex, element, getCompactElementIndexCount(renderIndex, element));
 		}
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildTick) * TICK_TO_MS;
 		int rangeCount = 1;
 		for (int i = 1; i < mIndexPatchDrawIndices.Count; ++i)
 		{
@@ -1365,7 +1240,6 @@ public sealed partial class FastUIDrawOrderSystem
 		int delta = newRegionCapacity - (oldRegionEnd - oldRegionStart);
 		int newTotal = oldTotal + delta;
 		mVertexStreams.ensureCPUIndexCapacity(newTotal);
-		long buildTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		var indices = mVertexStreams.getIndexECS().getValueColumn();
 		if (delta > 0)
 		{
@@ -1400,7 +1274,6 @@ public sealed partial class FastUIDrawOrderSystem
 				prefixColumn[drawIndex] += delta;
 			}
 		}
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildTick) * TICK_TO_MS;
 		bool submitLayoutChanged = uploadCompactSubmitDrawRange(drawStart, drawEnd, ref stats);
 		mVertexStreams.setCurrentIndexCount(newTotal);
 		// DrawRun可能因Visibility在Batch内部切段；逻辑Prefix数量变化时仍刷新Descriptor，但GPU Submit Arena不移动后续Batch。
@@ -1412,12 +1285,10 @@ public sealed partial class FastUIDrawOrderSystem
 		{
 			return;
 		}
-		long uploadTick = System.Diagnostics.Stopwatch.GetTimestamp();
 		using (UPLOAD_INDEX_MARKER.Auto())
 		{
 			mVertexStreams.uploadIndexRange(indexStart, indexStart, indexCount, ref stats);
 		}
-		stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadTick) * TICK_TO_MS;
 		++stats.mIndexUploadCallCount;
 		stats.mUploadedIndexCount += indexCount;
 	}
@@ -1440,46 +1311,15 @@ public sealed partial class FastUIDrawOrderSystem
 	}
 	public void ensureGPUIndexCapacityForFullRebuild(List<FastUIRenderElement> renderElements, ref FastUIFrameStats stats)
 	{
-		bool allowCompactShrink = mCompactIndexMode && mCompactGPUCapacityResetPending;
-		if (mCompactIndexMode)
-		{
-			int submitIndexCount = rebuildCompactSubmitLayout();
-			mVertexStreams.ensureGPUIndexSubmitCapacity(submitIndexCount, allowCompactShrink, ref stats);
-		}
-		else
-		{
-			mVertexStreams.ensureGPUIndexCapacity(getRecommendedGPUIndexCapacity(renderElements), false, ref stats);
-		}
+		bool allowCompactShrink = mCompactGPUCapacityResetPending;
+		int submitIndexCount = rebuildCompactSubmitLayout();
+		mVertexStreams.ensureGPUIndexSubmitCapacity(submitIndexCount, allowCompactShrink, ref stats);
 		mCompactGPUCapacityResetPending = false;
 	}
 	public void rebuildAndUploadFullIndexBuffer(List<FastUIRenderElement> renderElements, ref FastUIFrameStats stats)
 	{
-		long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		int totalIndexCount = writeFullIndexBuffer(renderElements);
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - buildStart) * TICK_TO_MS;
-		if (mCompactIndexMode)
-		{
-			rebuildCompactSubmitAndUpload(ref stats, mCompactGPUCapacityResetPending);
-		}
-		else
-		{
-			ensureGPUIndexCapacityForFullRebuild(renderElements, ref stats);
-			long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			using (UPLOAD_INDEX_MARKER.Auto())
-			{
-				if (totalIndexCount > 0)
-				{
-					mVertexStreams.uploadIndexRange(0, 0, totalIndexCount, ref stats);
-				}
-			}
-			stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadStart) * TICK_TO_MS;
-			if (totalIndexCount > 0)
-			{
-				++stats.mIndexUploadCallCount;
-				stats.mUploadedIndexCount += totalIndexCount;
-			}
-			stats.mIndexRebuilt = true;
-		}
+		rebuildCompactSubmitAndUpload(ref stats, mCompactGPUCapacityResetPending);
 		mVertexStreams.setCurrentIndexCount(totalIndexCount);
 	}
 	private FastUIRenderElement getElement(List<FastUIRenderElement> renderElements, int renderIndex)
@@ -1502,125 +1342,7 @@ public sealed partial class FastUIDrawOrderSystem
 		}
 		return mVertexStreams.getGeometryIndexCapacity(element.getVertexSlot());
 	}
-	private bool writeDenseStableIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
-	{
-		if (renderElements == null || renderElements.Count != drawCount || mDrawOrder.Count != drawCount || mDrawIndexStarts.Count != drawCount + 1)
-		{
-			return false;
-		}
-		FastUIGeometryRangeData_ECSList ranges = mVertexStreams.getGeometryRangeECS();
-		Int_ECSList indexECS = mVertexStreams.getIndexECS();
-		if (ranges == null || indexECS == null)
-		{
-			return false;
-		}
-		FastUIBatchElementData_ECSList batchStates = mBatchSystem.getElementBatchStates();
-		if (batchStates == null || batchStates.Count < renderElements.Count)
-		{
-			return false;
-		}
-		var generationColumn = mIndexPatchDrawGenerations.getValueColumn();
-		var drawOrder = mDrawOrder.getValueColumn();
-		var prefix = mDrawIndexStarts.getValueColumn();
-		var vertexStarts = ranges.getVertexStartColumn();
-		var vertexCounts = ranges.getVertexCountColumn();
-		var indices = indexECS.getValueColumn();
-		var memberColumn = batchStates.getMemberColumn();
-		var renderStateColumn = batchStates.getRenderStateColumn();
-		bool directDrawableState = !mBatchSystem.hasIndexHiddenRanges();
-		int drawableStateMask = mBatchSystem.getIndexDrawableStateMask();
-		int culledStateMask = mBatchSystem.getIndexCulledStateMask();
-		for (int drawIndex = 0; drawIndex < drawCount; ++drawIndex)
-		{
-			if (generationColumn[drawIndex] != mIndexPatchDrawGeneration)
-			{
-				continue;
-			}
-			int indexStart = prefix[drawIndex];
-			int indexCapacity = prefix[drawIndex + 1] - indexStart;
-			if (indexCapacity <= 0)
-			{
-				continue;
-			}
-			int renderIndex = drawOrder[drawIndex];
-			if ((uint)renderIndex >= (uint)renderElements.Count)
-			{
-				return false;
-			}
-			FastUIRenderElement element = renderElements[renderIndex];
-			if (element == null)
-			{
-				return false;
-			}
-			int slot = element.getVertexSlot();
-			if ((uint)slot >= (uint)ranges.Count || indexStart < 0 || indexStart + indexCapacity > indexECS.Count)
-			{
-				return false;
-			}
-			int vertexStart = vertexStarts[slot];
-			int safeVertex = Mathf.Max(vertexStart, 0);
-			bool drawable;
-			if (directDrawableState)
-			{
-				int renderState = renderStateColumn[renderIndex];
-				drawable = memberColumn[renderIndex] != 0 &&
-					(renderState & drawableStateMask) == drawableStateMask &&
-					(renderState & culledStateMask) == 0;
-			}
-			else
-			{
-				drawable = mBatchSystem.isElementIndexDrawable(renderIndex);
-			}
-			if (!drawable)
-			{
-				for (int i = 0; i < indexCapacity; ++i)
-				{
-					indices[indexStart + i] = safeVertex;
-				}
-				continue;
-			}
-			if (vertexStart < 0)
-			{
-				return false;
-			}
-			int vertexCount = Mathf.Max(vertexCounts[slot], 0);
-			int quadCount = vertexCount / 4;
-			int indexCount = quadCount * 6;
-			if (indexCount > indexCapacity)
-			{
-				return false;
-			}
-			if (indexCount == 6)
-			{
-				indices[indexStart + 0] = vertexStart + 0;
-				indices[indexStart + 1] = vertexStart + 1;
-				indices[indexStart + 2] = vertexStart + 2;
-				indices[indexStart + 3] = vertexStart + 0;
-				indices[indexStart + 4] = vertexStart + 2;
-				indices[indexStart + 5] = vertexStart + 3;
-			}
-			else
-			{
-				for (int quadIndex = 0; quadIndex < indexCount / 6; ++quadIndex)
-				{
-					int quadVertexStart = vertexStart + quadIndex * 4;
-					int quadIndexStart = indexStart + quadIndex * 6;
-					indices[quadIndexStart + 0] = quadVertexStart + 0;
-					indices[quadIndexStart + 1] = quadVertexStart + 1;
-					indices[quadIndexStart + 2] = quadVertexStart + 2;
-					indices[quadIndexStart + 3] = quadVertexStart + 0;
-					indices[quadIndexStart + 4] = quadVertexStart + 2;
-					indices[quadIndexStart + 5] = quadVertexStart + 3;
-				}
-			}
-			for (int i = indexCount; i < indexCapacity; ++i)
-			{
-				indices[indexStart + i] = safeVertex;
-			}
-		}
-		return true;
-	}
-	private bool writeDenseCompactIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
+		private bool writeDenseCompactIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
 	{
 		if (renderElements == null || renderElements.Count != drawCount || mDrawOrder.Count != drawCount || mDrawIndexStarts.Count != drawCount + 1)
 		{

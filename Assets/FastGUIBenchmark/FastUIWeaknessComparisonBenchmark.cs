@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -53,7 +53,6 @@ public static class FastUIWeaknessComparisonBenchmark
 	private const int FAST_INDEX_BOUNDARY_EXPANDED_ELEMENTS = 257;
 	private static int mWarmupCount = WARMUP_COUNT;
 	private static int mSampleCount = SAMPLE_COUNT;
-	private static bool mFastRegression;
 	private struct CompareResult
 	{
 		public string mName;
@@ -78,7 +77,6 @@ public static class FastUIWeaknessComparisonBenchmark
 	{
 		mWarmupCount = WARMUP_COUNT;
 		mSampleCount = SAMPLE_COUNT;
-		mFastRegression = false;
 		StringBuilder builder = new();
 		builder.AppendLine("================ FastGUI vs UGUI Usage Coverage & Weakness Probe ========================================");
 		builder.AppendLine("Scope:CPU Mutation+Immediate UI Flush | FastGUI=FastCanvas.flushFrameNow | UGUI=Canvas.ForceUpdateCanvases | GPU/RenderThread excluded");
@@ -145,11 +143,10 @@ public static class FastUIWeaknessComparisonBenchmark
 	}
 	// 正式Player Benchmark按阶段执行并在阶段间让Unity真正销毁临时对象，避免几十组测试对象在同一帧累积。
 	// 同步run()继续保留给现有Reporter；正式长测试优先使用本Coroutine入口。
-	public static IEnumerator runCoroutine(FastCanvas sourceCanvas, TMP_FontAsset font, Action<string> log, bool fastRegression = false)
+	public static IEnumerator runCoroutine(FastCanvas sourceCanvas, TMP_FontAsset font, Action<string> log)
 	{
-		mFastRegression = fastRegression;
-		mWarmupCount = fastRegression ? 1 : WARMUP_COUNT;
-		mSampleCount = fastRegression ? 2 : SAMPLE_COUNT;
+		mWarmupCount = WARMUP_COUNT;
+		mSampleCount = SAMPLE_COUNT;
 		if (log == null)
 		{
 			yield break;
@@ -248,7 +245,7 @@ public static class FastUIWeaknessComparisonBenchmark
 		{
 			appendResult(builder, results[i]);
 		}
-		IEnumerator indexBoundary = mFastRegression ? appendFastIndexBoundaryCoroutine(builder, material, textureA) : appendIndexBoundaryCoroutine(builder, material, textureA, log);
+		IEnumerator indexBoundary = appendIndexBoundaryCoroutine(builder, material, textureA, log);
 		try
 		{
 			while (indexBoundary.MoveNext())
@@ -630,56 +627,6 @@ public static class FastUIWeaknessComparisonBenchmark
 			disposeRoot(uguiRootObject);
 		}
 	}
-	private static IEnumerator appendFastIndexBoundaryCoroutine(StringBuilder builder, Material material, Texture texture)
-	{
-		GameObject root = new("FastUIIndexBoundaryFast", typeof(RectTransform));
-		root.hideFlags = HideFlags.DontSave;
-		FastCanvas canvas = root.AddComponent<FastCanvas>();
-		canvas.setDefaultMaterial(material);
-		canvas.setSortingOrder(PROBE_SORTING_ORDER);
-		FastUIIndexBoundaryProbeElement first = null;
-		try
-		{
-			for (int i = 0; i < FAST_INDEX_BOUNDARY_SMALL_ELEMENTS; ++i)
-			{
-				GameObject item = new("BoundaryProbe", typeof(RectTransform));
-				item.transform.SetParent(root.transform, false);
-				FastUIIndexBoundaryProbeElement image = item.AddComponent<FastUIIndexBoundaryProbeElement>();
-				image.setTexture(texture);
-				first ??= image;
-			}
-			canvas.flushFrameNow();
-			FastUIMeshRenderer renderer = canvas.getMeshRenderer();
-			int smallSpan = renderer.getVertexSpan();
-			IndexFormat smallFormat = renderer.getGPUIndexFormat();
-			first?.setColor(new Color(0.9f, 0.9f, 0.9f, 1.0f));
-			canvas.flushFrameNow();
-			string smallStatus = renderer.getDirectGPUIndexStatus();
-			for (int i = FAST_INDEX_BOUNDARY_SMALL_ELEMENTS; i < FAST_INDEX_BOUNDARY_EXPANDED_ELEMENTS; ++i)
-			{
-				GameObject item = new("BoundaryProbe", typeof(RectTransform));
-				item.transform.SetParent(root.transform, false);
-				FastUIIndexBoundaryProbeElement image = item.AddComponent<FastUIIndexBoundaryProbeElement>();
-				image.setTexture(texture);
-			}
-			canvas.flushFrameNow();
-			int largeSpan = renderer.getVertexSpan();
-			IndexFormat largeFormat = renderer.getGPUIndexFormat();
-			first?.setColor(Color.white);
-			canvas.flushFrameNow();
-			string largeStatus = renderer.getDirectGPUIndexStatus();
-			bool pass = smallSpan <= ushort.MaxValue && smallFormat == IndexFormat.UInt16 && largeSpan > ushort.MaxValue && largeFormat == IndexFormat.UInt32 &&
-				smallStatus.Contains("Fallback=0") && largeStatus.Contains("Fallback=0") && largeStatus.Contains("FormatUpgrades=1");
-			builder.AppendLine("[Index Boundary] Profile=FastRegression | Elements=" + FAST_INDEX_BOUNDARY_SMALL_ELEMENTS + " | QuadsPerElement=" + FAST_INDEX_BOUNDARY_QUADS_PER_ELEMENT + " | VertexSpan=" + smallSpan + " | Format=" + smallFormat + " | Status=" + smallStatus);
-			builder.AppendLine("[Index Boundary] ExpandedElements=" + FAST_INDEX_BOUNDARY_EXPANDED_ELEMENTS + " | VertexSpan=" + largeSpan + " | Format=" + largeFormat + " | Status=" + largeStatus);
-			builder.AppendLine("[Index Boundary Assert] UInt16ToUInt32=" + pass);
-		}
-		finally
-		{
-			disposeRoot(root);
-		}
-		yield return null;
-	}
 	// Index边界只验证格式切换，不测创建速度。正式Player中分批创建，避免一次同步构建16512个GameObject导致窗口长时间无刷新。
 	private static IEnumerator appendIndexBoundaryCoroutine(StringBuilder builder, Material material, Texture texture, Action<string> log)
 	{
@@ -709,7 +656,6 @@ public static class FastUIWeaknessComparisonBenchmark
 			IndexFormat smallFormat = renderer.getGPUIndexFormat();
 			first?.setColor(new Color(0.9f, 0.9f, 0.9f, 1.0f));
 			canvas.flushFrameNow();
-			string smallStatus = renderer.getDirectGPUIndexStatus();
 			for (int i = 0; i < expandCount; ++i) createFastImage(root.transform, texture, smallCount + i);
 			yield return null;
 			canvas.flushFrameNow();
@@ -717,11 +663,10 @@ public static class FastUIWeaknessComparisonBenchmark
 			IndexFormat largeFormat = renderer.getGPUIndexFormat();
 			first?.setColor(Color.white);
 			canvas.flushFrameNow();
-			string largeStatus = renderer.getDirectGPUIndexStatus();
-			bool pass = smallSpan <= ushort.MaxValue && smallFormat == IndexFormat.UInt16 && largeSpan > ushort.MaxValue && largeFormat == IndexFormat.UInt32 &&
-				smallStatus.Contains("Fallback=0") && largeStatus.Contains("Fallback=0") && largeStatus.Contains("FormatUpgrades=1");
-			builder.AppendLine("[Index Boundary] Small=" + smallCount + " | VertexSpan=" + smallSpan + " | Format=" + smallFormat + " | Status=" + smallStatus);
-			builder.AppendLine("[Index Boundary] Expanded=" + (smallCount + expandCount) + " | VertexSpan=" + largeSpan + " | Format=" + largeFormat + " | Status=" + largeStatus);
+			bool pass = smallSpan <= ushort.MaxValue && smallFormat == IndexFormat.UInt16 &&
+				largeSpan > ushort.MaxValue && largeFormat == IndexFormat.UInt32;
+			builder.AppendLine("[Index Boundary] Small=" + smallCount + " | VertexSpan=" + smallSpan + " | Format=" + smallFormat);
+			builder.AppendLine("[Index Boundary] Expanded=" + (smallCount + expandCount) + " | VertexSpan=" + largeSpan + " | Format=" + largeFormat);
 			builder.AppendLine("[Index Boundary Assert] UInt16ToUInt32=" + pass);
 		}
 		finally
@@ -753,18 +698,16 @@ public static class FastUIWeaknessComparisonBenchmark
 			IndexFormat smallFormat = renderer.getGPUIndexFormat();
 			first?.setColor(new Color(0.9f, 0.9f, 0.9f, 1.0f));
 			canvas.flushFrameNow();
-			string smallStatus = renderer.getDirectGPUIndexStatus();
 			for (int i = 0; i < expandCount; ++i) createFastImage(root.transform, texture, smallCount + i);
 			canvas.flushFrameNow();
 			int largeSpan = renderer.getVertexSpan();
 			IndexFormat largeFormat = renderer.getGPUIndexFormat();
 			first?.setColor(Color.white);
 			canvas.flushFrameNow();
-			string largeStatus = renderer.getDirectGPUIndexStatus();
-			bool pass = smallSpan <= ushort.MaxValue && smallFormat == IndexFormat.UInt16 && largeSpan > ushort.MaxValue && largeFormat == IndexFormat.UInt32 &&
-				smallStatus.Contains("Fallback=0") && largeStatus.Contains("Fallback=0") && largeStatus.Contains("FormatUpgrades=1");
-			builder.AppendLine("[Index Boundary] Small=" + smallCount + " | VertexSpan=" + smallSpan + " | Format=" + smallFormat + " | Status=" + smallStatus);
-			builder.AppendLine("[Index Boundary] Expanded=" + (smallCount + expandCount) + " | VertexSpan=" + largeSpan + " | Format=" + largeFormat + " | Status=" + largeStatus);
+			bool pass = smallSpan <= ushort.MaxValue && smallFormat == IndexFormat.UInt16 &&
+				largeSpan > ushort.MaxValue && largeFormat == IndexFormat.UInt32;
+			builder.AppendLine("[Index Boundary] Small=" + smallCount + " | VertexSpan=" + smallSpan + " | Format=" + smallFormat);
+			builder.AppendLine("[Index Boundary] Expanded=" + (smallCount + expandCount) + " | VertexSpan=" + largeSpan + " | Format=" + largeFormat);
 			builder.AppendLine("[Index Boundary Assert] UInt16ToUInt32=" + pass);
 		}
 		finally { disposeRoot(root); }

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 [DisallowMultipleComponent]
 [AddComponentMenu("FastGUI/Mask/Fast Mask")]

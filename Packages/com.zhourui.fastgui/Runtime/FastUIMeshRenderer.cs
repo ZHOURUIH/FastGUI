@@ -68,10 +68,6 @@ public class FastUIMeshRenderer : MonoBehaviour
 	public bool isPositionUnsafeBackend() { return FastUIPositionData_ECSList.IsUnsafeBackend; }
 	public FastUIVertexUploadBackend getVertexUploadBackend() { ensureSystems(); return mVertexStreams.getVertexUploadBackend(); }
 	public void setVertexUploadBackend(FastUIVertexUploadBackend backend) { ensureSystems(); mVertexStreams.setVertexUploadBackend(backend); }
-	public FastUIVertexUploadBackend getIndexUploadBackend() { ensureSystems(); return mVertexStreams.getIndexUploadBackend(); }
-	public string getDirectGPUIndexStatus() { ensureSystems(); return mVertexStreams.getDirectGPUIndexStatus(); }
-	public void setIndexUploadBackend(FastUIVertexUploadBackend backend) { ensureSystems(); mVertexStreams.setIndexUploadBackend(backend); }
-	public void setGeometryUploadBackends(FastUIVertexUploadBackend vertexBackend, FastUIVertexUploadBackend indexBackend) { ensureSystems(); mVertexStreams.setVertexUploadBackend(vertexBackend); mVertexStreams.setIndexUploadBackend(indexBackend); }
 	public int getDirtyRangeMergeGap() { ensureSystems(); return mVertexStreams.getDirtyRangeMergeGap(); }
 	public void setDirtyRangeMergeGap(int gap) { ensureSystems(); mVertexStreams.setDirtyRangeMergeGap(gap); }
 	public FastUIDirtyUploadMode getDirtyUploadMode() { ensureSystems(); return mVertexStreams.getDirtyUploadMode(); }
@@ -159,12 +155,6 @@ public class FastUIMeshRenderer : MonoBehaviour
 		mBatchSystem.forceTextureRebind();
 	}
 	public bool getClipSubmitRangeCullingEnabled() { return mBatchSystem != null && mBatchSystem.getClipSubmitRangeCullingEnabled(); }
-	public bool getLimitedClipInteriorHoleSplitEnabled() { return mBatchSystem == null || mBatchSystem.getLimitedClipInteriorHoleSplitEnabled(); }
-	public bool setLimitedClipInteriorHoleSplitEnabled(bool enabled)
-	{
-		ensureSystems();
-		return mBatchSystem.setLimitedClipInteriorHoleSplitEnabled(enabled);
-	}
 	public int getLimitedClipExtraDrawRunCount() { return mBatchSystem != null ? mBatchSystem.getLimitedClipExtraDrawRunCount() : 0; }
 	public int getLimitedClipSavedIndexCount() { return mBatchSystem != null ? mBatchSystem.getLimitedClipSavedIndexCount() : 0; }
 	public bool setClipSubmitRangeCullingEnabled(bool enabled)
@@ -180,14 +170,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 	public int getActiveElementCount() { return mCurrentActiveElementCount; }
 	public void setActiveElementCount(int count) { mCurrentActiveElementCount = Mathf.Max(count, 0); }
 	public bool isDrawOrderReordered() { return mDrawOrder != null && mDrawOrder.isReordered(); }
-	public bool getCompactIndexMode() { return mDrawOrder != null && mDrawOrder.getCompactIndexMode(); }
-	public bool getDenseIndexDirectWriteEnabled() { return mDrawOrder != null && mDrawOrder.getDenseIndexDirectWriteEnabled(); }
-	public void setDenseIndexDirectWriteEnabled(bool enabled) { ensureSystems(); mDrawOrder.setDenseIndexDirectWriteEnabled(enabled); }
-	public bool setCompactIndexMode(bool compact)
-	{
-		ensureSystems();
-		return mDrawOrder.setCompactIndexMode(compact);
-	}
+	public bool getCompactIndexMode() { return true; }
 	public Mesh getRuntimeMesh()
 	{
 		ensureInit();
@@ -503,52 +486,16 @@ public class FastUIMeshRenderer : MonoBehaviour
 	// Full DrawStructure只在Hierarchy/SOA结构改变时执行；SOA只改变DrawOrder，不改变Logical RenderOrder和VertexSlot。
 	public void rebuildFullDrawStructure(List<FastUIRenderElement> renderElements, Material defaultMaterial, Int_ECSList drawOrder, ref FastUIFrameStats stats)
 	{
-		double tickToMS = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-		long phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		ensureSystems();
 		mBatchSystem.getPendingRefreshRanges().Clear();
 		mBatchSystem.getExpandedRefreshRanges().Clear();
 		mBatchSystem.getMergeBuffer().Clear();
-		stats.mFullDrawMeshPrepareCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * tickToMS;
-		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		mDrawOrder.setDrawOrder(drawOrder, renderElements != null ? renderElements.Count : 0);
-		stats.mFullDrawSetOrderCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * tickToMS;
-		long indexBuildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		int indexCount = mDrawOrder.writeFullIndexBuffer(renderElements);
-		stats.mIndexBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - indexBuildStart) * tickToMS;
-		long batchRunStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		mBatchSystem.rebuildBatchRunsFull(renderElements, defaultMaterial);
-		stats.mBatchPatchRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchRunStart) * tickToMS;
-		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
-		bool compactIndexMode = mDrawOrder.getCompactIndexMode();
-		if (compactIndexMode)
-		{
-			++stats.mFullDrawCompactIndexModeCount;
-			mDrawOrder.rebuildCompactSubmitAndUpload(ref stats, false);
-		}
-		else
-		{
-			mDrawOrder.ensureGPUIndexCapacityForFullRebuild(renderElements, ref stats);
-		}
-		stats.mFullDrawIndexPrepareCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * tickToMS;
-		if (!compactIndexMode)
-		{
-			long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			if (indexCount > 0)
-			{
-				mVertexStreams.uploadIndexRange(0, 0, indexCount, ref stats);
-				++stats.mIndexUploadCallCount;
-				stats.mUploadedIndexCount += indexCount;
-			}
-			stats.mIndexUploadCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - uploadStart) * tickToMS;
-			stats.mIndexRebuilt = true;
-		}
-		phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		mDrawOrder.rebuildCompactSubmitAndUpload(ref stats, false);
 		mVertexStreams.setCurrentIndexCount(indexCount);
-		stats.mFullDrawMeshFinalizeCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart) * tickToMS;
-		long batchStart = System.Diagnostics.Stopwatch.GetTimestamp();
-		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats, true);
-		stats.mBatchBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * tickToMS;
+		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats);
 		stats.mBatchRebuilt = true;
 	}
 	public bool prepareStaticRenderSlotInsert(int renderIndex, int oldRenderCount)
@@ -581,12 +528,7 @@ public class FastUIMeshRenderer : MonoBehaviour
 		ensureSystems();
 		mBatchSystem.rebuildElementBatchStates(renderElements, defaultMaterial);
 	}
-	public FastUIBatchStateProfile profileBatchElementStatePhases(List<FastUIRenderElement> renderElements, Material defaultMaterial)
-	{
-		ensureSystems();
-		return mBatchSystem.profileElementBatchStatePhases(renderElements, defaultMaterial);
-	}
-	public void syncBatchElementStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
+		public void syncBatchElementStateRange(List<FastUIRenderElement> renderElements, Material defaultMaterial, int start, int count)
 	{
 		ensureSystems();
 		mBatchSystem.syncElementBatchStateRange(renderElements, defaultMaterial, start, count);
@@ -631,24 +573,19 @@ public class FastUIMeshRenderer : MonoBehaviour
 	public void finishBatchRefresh(List<FastUIRenderElement> renderElements, Material defaultMaterial, ref FastUIFrameStats stats)
 	{
 		ensureSystems();
-		long batchStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		bool useDrawOrder = mDrawOrder.isReordered();
 		FastUIBatchRefreshMode actualMode = mBatchSystem.resolveBatchRefreshMode(ref stats);
 		if (actualMode == FastUIBatchRefreshMode.CursorLinearMerge)
 		{
-			++stats.mBatchCursorRefreshCount;
 			mBatchSystem.rebuildBatchRunsCursorLinear(renderElements, defaultMaterial, useDrawOrder, ref stats);
 		}
 		else
 		{
-			++stats.mBatchBoundaryRefreshCount;
 			mBatchSystem.rebuildBatchRunsIncremental(renderElements, defaultMaterial, useDrawOrder, ref stats);
 		}
-		stats.mBatchPatchRunsCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-		// V147 Batch边界变化后Submit Arena才需要重建；普通IndexCount变化仍只重打受影响Batch。
+		//  Batch边界变化后Submit Arena才需要重建；普通IndexCount变化仍只重打受影响Batch。
 		mDrawOrder.refreshCompactSubmitLayoutAfterBatchChange(ref stats);
-		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats, true);
-		stats.mBatchBuildCPUTimeMS += (System.Diagnostics.Stopwatch.GetTimestamp() - batchStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		mBatchSystem.applyBatchRuns(defaultMaterial, renderElements != null ? renderElements.Count : 0, ref stats);
 		stats.mBatchRebuilt = true;
 		mBatchSystem.getPendingRefreshRanges().Clear();
 	}
