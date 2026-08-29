@@ -83,7 +83,10 @@ public class FastRectMask2D : MonoBehaviour
 		}
 		ensureStencilGraphics();
 		keepStencilOrder();
-		mCanvas?.markClipStructureDirty();
+		if (mCanvas != null)
+		{
+			mCanvas.markClipStructureDirty();
+		}
 	}
 	protected void OnRectTransformDimensionsChange()
 	{
@@ -121,7 +124,11 @@ public class FastRectMask2D : MonoBehaviour
 		mCachedPadding = mPadding;
 		notifyStencilGeometryChanged();
 	}
-	public RectTransform getRectTransform() { ensureInit(); return mRectTransform; }
+	public RectTransform getRectTransform()
+	{
+		ensureInit(); 
+		return mRectTransform; 
+	}
 	public FastCanvas getCanvas() { return mCanvas; }
 	public Vector4 getPadding() { return mPadding; }
 	public FastClipStencilGraphic getWriterGraphic() { return mWriterGraphic; }
@@ -186,9 +193,18 @@ public class FastRectMask2D : MonoBehaviour
 	}
 	public void notifyStencilGeometryChanged()
 	{
-		mWriterGraphic?.notifySourceGeometryChanged();
-		mPopGraphic?.notifySourceGeometryChanged();
-		mCanvas?.markClipCullBoundsDirty();
+		if (mWriterGraphic != null)
+		{
+			mWriterGraphic.notifySourceGeometryChanged();
+		}
+		if (mPopGraphic != null)
+		{
+			mPopGraphic.notifySourceGeometryChanged();
+		}
+		if (mCanvas != null)
+		{
+			mCanvas.markClipCullBoundsDirty();
+		}
 	}
 	public void refreshStencilStates()
 	{
@@ -315,8 +331,10 @@ public class FastRectMask2D : MonoBehaviour
 	protected FastClipStencilGraphic createStencilGraphic(string objectName, bool writer)
 	{
 		mChangingChildren = true;
-		GameObject graphicObject = new(objectName, typeof(RectTransform));
-		graphicObject.hideFlags = HideFlags.HideAndDontSave;
+		GameObject graphicObject = new(objectName, typeof(RectTransform))
+		{
+			hideFlags = HideFlags.HideAndDontSave
+		};
 		graphicObject.SetActive(false);
 		RectTransform rect = (RectTransform)graphicObject.transform;
 		rect.SetParent(transform, false);

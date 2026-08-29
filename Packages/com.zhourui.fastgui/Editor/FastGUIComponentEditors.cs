@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using TMPro;
+using TMPro.EditorUtilities;
 using UnityEditor;
 using UnityEngine;
 
@@ -423,21 +425,102 @@ public class FastImageEditor : FastUIRenderElementEditorBase
 [CanEditMultipleObjects]
 public class FastTextEditor : FastUIRenderElementEditorBase
 {
+	private bool mShowSpacingOptions;
+	private bool mShowExtraSettings;
+
 	public override void OnInspectorGUI()
 	{
 		beginInspector();
-		FastGUIInspectorUtility.drawTextArea<FastText>(targets, "Text", text => text.getText(), (text, value) => text.setText(value));
-		FastGUIInspectorUtility.drawObject<FastText, TMP_FontAsset>(targets, "Font Asset", text => text.getFont(), (text, value) => text.setFont(value));
-		FastGUIInspectorUtility.drawFloat<FastText>(targets, "Font Size", text => text.getFontSize(), (text, value) => text.setFontSize(value));
-		FastGUIInspectorUtility.drawColor<FastUIRenderElement>(targets, "Color", text => text.getColor(), (text, value) => text.setColor(value));
-		FastGUIInspectorUtility.drawObject<FastUIRenderElement, Material>(targets, "Material", text => text.getMaterial(), (text, value) => text.setMaterial(value));
-		FastGUIInspectorUtility.drawFloat<FastText>(targets, "Character Spacing", text => text.getCharacterSpacing(), (text, value) => text.setCharacterSpacing(value));
-		FastGUIInspectorUtility.drawFloat<FastText>(targets, "Line Spacing", text => text.getLineSpacing(), (text, value) => text.setLineSpacing(value));
-		FastGUIInspectorUtility.drawBool<FastText>(targets, "Wrapping", text => text.getWordWrap(), (text, value) => text.setWordWrap(value));
-		FastGUIInspectorUtility.drawBool<FastText>(targets, "Rich Text", text => text.getRichText(), (text, value) => text.setRichText(value));
-		FastGUIInspectorUtility.drawEnum<FastText, FastUITextHorizontalAlignment>(targets, "Horizontal Alignment", text => text.getHorizontalAlignment(), (text, value) => text.setHorizontalAlignment(value));
-		FastGUIInspectorUtility.drawEnum<FastText, FastUITextVerticalAlignment>(targets, "Vertical Alignment", text => text.getVerticalAlignment(), (text, value) => text.setVerticalAlignment(value));
-		drawVisible();
+
+		FastGUIInspectorUtility.drawTextArea<FastText>(
+			targets,
+			"Text",
+			text => text.getText(),
+			(text, value) => text.setText(value),
+			44.0f,
+			"The text displayed by this component.");
+
+		EditorGUILayout.Space(2.0f);
+
+		FastGUIInspectorUtility.drawObject<FastText, TMP_FontAsset>(
+			targets,
+			"Font Asset",
+			text => text.getFont(),
+			(text, value) => text.setFont(value),
+			"The TMP Font Asset used to generate and render the text.");
+
+		drawMaterialPreset();
+
+		FastGUIInspectorUtility.drawFloat<FastText>(
+			targets,
+			"Font Size",
+			text => text.getFontSize(),
+			(text, value) => text.setFontSize(value),
+			"The font size used to render the text.");
+
+		FastGUIInspectorUtility.drawColor<FastUIRenderElement>(
+			targets,
+			"Vertex Color",
+			text => text.getColor(),
+			(text, value) => text.setColor(value),
+			"The color applied to the generated text vertices.");
+
+		EditorGUILayout.Space(3.0f);
+
+		mShowSpacingOptions = EditorGUILayout.Foldout(
+			mShowSpacingOptions,
+			new GUIContent("Spacing Options", "Character and line spacing controls."),
+			true);
+		if (mShowSpacingOptions)
+		{
+			EditorGUI.indentLevel++;
+			FastGUIInspectorUtility.drawFloat<FastText>(
+				targets,
+				"Character Spacing",
+				text => text.getCharacterSpacing(),
+				(text, value) => text.setCharacterSpacing(value),
+				"Additional horizontal spacing between characters.");
+			FastGUIInspectorUtility.drawFloat<FastText>(
+				targets,
+				"Line Spacing",
+				text => text.getLineSpacing(),
+				(text, value) => text.setLineSpacing(value),
+				"Additional vertical spacing between lines.");
+			EditorGUI.indentLevel--;
+		}
+
+		drawAlignment();
+
+		FastGUIInspectorUtility.drawEnum<FastText, FastUITextWrappingMode>(
+			targets,
+			"Text Wrapping Mode",
+			text => text.getTextWrappingMode(),
+			(text, value) => text.setTextWrappingMode(value),
+			"No Wrap keeps text on the same line. Normal wraps text when the current line exceeds the RectTransform width.");
+
+		FastGUIInspectorUtility.drawEnum<FastText, FastUITextOverflowMode>(
+			targets,
+			"Overflow",
+			text => text.getOverflowMode(),
+			(text, value) => text.setOverflowMode(value),
+			"Overflow renders all laid-out text. Truncate stops rendering at the first logical text overflow, matching TMP-style container truncation without treating SDF material padding as overflow.");
+
+		mShowExtraSettings = EditorGUILayout.Foldout(
+			mShowExtraSettings,
+			new GUIContent("Extra Settings", "Additional text rendering settings."),
+			true);
+		if (mShowExtraSettings)
+		{
+			EditorGUI.indentLevel++;
+			FastGUIInspectorUtility.drawBool<FastText>(
+				targets,
+				"Rich Text",
+				text => text.getRichText(),
+				(text, value) => text.setRichText(value),
+				"Enables supported rich-text tags.");
+			drawVisible();
+			EditorGUI.indentLevel--;
+		}
 
 		if (targets.Length == 1 && target is FastText singleText && singleText.getFont() == null)
 		{
@@ -445,6 +528,397 @@ public class FastTextEditor : FastUIRenderElementEditorBase
 		}
 
 		drawDebug(drawTextDebug);
+	}
+
+	private void drawAlignment()
+	{
+		FastUITextHorizontalAlignment horizontal = FastUITextHorizontalAlignment.Left;
+		FastUITextVerticalAlignment vertical = FastUITextVerticalAlignment.Top;
+		bool hasValue = false;
+		bool mixedHorizontal = false;
+		bool mixedVertical = false;
+
+		for (int i = 0; i < targets.Length; ++i)
+		{
+			if (targets[i] is not FastText text)
+			{
+				continue;
+			}
+
+			FastUITextHorizontalAlignment nextHorizontal = text.getHorizontalAlignment();
+			FastUITextVerticalAlignment nextVertical = text.getVerticalAlignment();
+			if (!hasValue)
+			{
+				horizontal = nextHorizontal;
+				vertical = nextVertical;
+				hasValue = true;
+			}
+			else
+			{
+				mixedHorizontal |= horizontal != nextHorizontal;
+				mixedVertical |= vertical != nextVertical;
+			}
+		}
+
+		if (!hasValue)
+		{
+			return;
+		}
+
+		const float ROW_GAP = 2.0f;
+		float lineHeight = EditorGUIUtility.singleLineHeight;
+		Rect fullRect = EditorGUILayout.GetControlRect(false, lineHeight * 2.0f + ROW_GAP);
+		Rect controls = EditorGUI.PrefixLabel(
+			fullRect,
+			new GUIContent(
+				"Alignment",
+				"Horizontal alignment is shown on the first row and vertical alignment on the second row. Hover an individual button for its exact layout behavior."));
+
+		float availableWidth = controls.width;
+		float buttonWidth = Mathf.Floor(Mathf.Min(30.0f, availableWidth / 6.0f));
+		float toolbarWidth = buttonWidth * 6.0f;
+
+		Rect horizontalRect = new(controls.x, controls.y, toolbarWidth, lineHeight);
+		Rect verticalRect = new(controls.x, controls.y + lineHeight + ROW_GAP, toolbarWidth, lineHeight);
+
+		drawHorizontalAlignmentToolbar(horizontalRect, horizontal, mixedHorizontal);
+		drawVerticalAlignmentToolbar(verticalRect, vertical, mixedVertical);
+	}
+
+	private void drawHorizontalAlignmentToolbar(
+		Rect rect,
+		FastUITextHorizontalAlignment current,
+		bool mixed)
+	{
+		drawTMPAlignmentButton(
+			rect, 0, 6,
+			!mixed && current == FastUITextHorizontalAlignment.Left,
+			TMP_UIStyleManager.alignLeft,
+			"Left\nAligns each line to the left edge of the RectTransform. Line width does not change.",
+			() => applyHorizontalAlignment(FastUITextHorizontalAlignment.Left));
+
+		drawTMPAlignmentButton(
+			rect, 1, 6,
+			!mixed && current == FastUITextHorizontalAlignment.Center,
+			TMP_UIStyleManager.alignCenter,
+			"Center\nCenters each line using its text advance width.",
+			() => applyHorizontalAlignment(FastUITextHorizontalAlignment.Center));
+
+		drawTMPAlignmentButton(
+			rect, 2, 6,
+			!mixed && current == FastUITextHorizontalAlignment.Right,
+			TMP_UIStyleManager.alignRight,
+			"Right\nAligns each line to the right edge of the RectTransform.",
+			() => applyHorizontalAlignment(FastUITextHorizontalAlignment.Right));
+
+		drawTMPAlignmentButton(
+			rect, 3, 6,
+			!mixed && current == FastUITextHorizontalAlignment.Justified,
+			TMP_UIStyleManager.alignJustified,
+			"Justified\nExpands spacing so wrapped lines fill the RectTransform width. Word gaps are used first; lines without spaces fall back to character gaps. The final line of a paragraph is not stretched.",
+			() => applyHorizontalAlignment(FastUITextHorizontalAlignment.Justified));
+
+		drawTMPAlignmentButton(
+			rect, 4, 6,
+			!mixed && current == FastUITextHorizontalAlignment.Flush,
+			TMP_UIStyleManager.alignFlush,
+			"Flush\nExpands spacing so every line fills the RectTransform width, including the final line. Word gaps are used first; lines without spaces fall back to character gaps.",
+			() => applyHorizontalAlignment(FastUITextHorizontalAlignment.Flush));
+
+		drawTMPAlignmentButton(
+			rect, 5, 6,
+			!mixed && current == FastUITextHorizontalAlignment.Geometry,
+			TMP_UIStyleManager.alignGeoCenter,
+			"Geometry\nCenters the actual visible glyph geometry instead of the text advance width. Useful when side bearings make ordinary Center look visually off.",
+			() => applyHorizontalAlignment(FastUITextHorizontalAlignment.Geometry));
+	}
+
+	private void drawVerticalAlignmentToolbar(
+		Rect rect,
+		FastUITextVerticalAlignment current,
+		bool mixed)
+	{
+		drawTMPAlignmentButton(
+			rect, 0, 6,
+			!mixed && current == FastUITextVerticalAlignment.Top,
+			TMP_UIStyleManager.alignTop,
+			"Top\nPlaces the text block against the top edge of the RectTransform.",
+			() => applyVerticalAlignment(FastUITextVerticalAlignment.Top));
+
+		drawTMPAlignmentButton(
+			rect, 1, 6,
+			!mixed && current == FastUITextVerticalAlignment.Middle,
+			TMP_UIStyleManager.alignMiddle,
+			"Middle\nCenters the complete text block vertically inside the RectTransform.",
+			() => applyVerticalAlignment(FastUITextVerticalAlignment.Middle));
+
+		drawTMPAlignmentButton(
+			rect, 2, 6,
+			!mixed && current == FastUITextVerticalAlignment.Bottom,
+			TMP_UIStyleManager.alignBottom,
+			"Bottom\nPlaces the text block against the bottom edge of the RectTransform.",
+			() => applyVerticalAlignment(FastUITextVerticalAlignment.Bottom));
+
+		drawTMPAlignmentButton(
+			rect, 3, 6,
+			!mixed && current == FastUITextVerticalAlignment.Baseline,
+			TMP_UIStyleManager.alignBaseline,
+			"Baseline\nAligns the font baseline to the vertical center of the RectTransform. Useful when matching text that shares a common writing baseline.",
+			() => applyVerticalAlignment(FastUITextVerticalAlignment.Baseline));
+
+		drawTMPAlignmentButton(
+			rect, 4, 6,
+			!mixed && current == FastUITextVerticalAlignment.Midline,
+			TMP_UIStyleManager.alignMidline,
+			"Midline\nAligns the font mean line to the vertical center of the RectTransform using the TMP Font Asset metrics.",
+			() => applyVerticalAlignment(FastUITextVerticalAlignment.Midline));
+
+		drawTMPAlignmentButton(
+			rect, 5, 6,
+			!mixed && current == FastUITextVerticalAlignment.Capline,
+			TMP_UIStyleManager.alignCapline,
+			"Capline\nAligns the font cap line to the vertical center of the RectTransform using the TMP Font Asset metrics.",
+			() => applyVerticalAlignment(FastUITextVerticalAlignment.Capline));
+	}
+
+	private static void drawTMPAlignmentButton(
+		Rect groupRect,
+		int index,
+		int count,
+		bool selected,
+		Texture2D icon,
+		string tooltip,
+		Action onClick)
+	{
+		float buttonWidth = groupRect.width / count;
+		Rect rect = new(
+			groupRect.x + buttonWidth * index,
+			groupRect.y,
+			buttonWidth,
+			groupRect.height);
+
+		GUIStyle style =
+			index == 0
+				? TMP_UIStyleManager.alignmentButtonLeft
+				: index == count - 1
+					? TMP_UIStyleManager.alignmentButtonRight
+					: TMP_UIStyleManager.alignmentButtonMid;
+
+		GUIContent content = new(icon, tooltip);
+
+		bool next = GUI.Toggle(
+			rect,
+			selected,
+			content,
+			style);
+
+		if (next && !selected)
+		{
+			onClick?.Invoke();
+		}
+	}
+
+	private void applyHorizontalAlignment(FastUITextHorizontalAlignment alignment)
+	{
+		Undo.RecordObjects(targets, "Set Horizontal Alignment");
+		for (int i = 0; i < targets.Length; ++i)
+		{
+			if (targets[i] is not FastText text)
+			{
+				continue;
+			}
+			text.setHorizontalAlignment(alignment);
+			EditorUtility.SetDirty(text);
+			PrefabUtility.RecordPrefabInstancePropertyModifications(text);
+		}
+		SceneView.RepaintAll();
+		EditorApplication.QueuePlayerLoopUpdate();
+	}
+
+	private void applyVerticalAlignment(FastUITextVerticalAlignment alignment)
+	{
+		Undo.RecordObjects(targets, "Set Vertical Alignment");
+		for (int i = 0; i < targets.Length; ++i)
+		{
+			if (targets[i] is not FastText text)
+			{
+				continue;
+			}
+			text.setVerticalAlignment(alignment);
+			EditorUtility.SetDirty(text);
+			PrefabUtility.RecordPrefabInstancePropertyModifications(text);
+		}
+		SceneView.RepaintAll();
+		EditorApplication.QueuePlayerLoopUpdate();
+	}
+
+	private void drawMaterialPreset()
+	{
+		FastText firstText = null;
+		TMP_FontAsset commonFont = null;
+		Material currentMaterial = null;
+		bool mixedFont = false;
+		bool mixedMaterial = false;
+
+		for (int i = 0; i < targets.Length; ++i)
+		{
+			if (targets[i] is not FastText text)
+			{
+				continue;
+			}
+
+			TMP_FontAsset font = text.getFont();
+			Material material = text.getMaterial();
+
+			if (firstText == null)
+			{
+				firstText = text;
+				commonFont = font;
+				currentMaterial = material;
+			}
+			else
+			{
+				if (font != commonFont)
+				{
+					mixedFont = true;
+				}
+				if (material != currentMaterial)
+				{
+					mixedMaterial = true;
+				}
+			}
+		}
+
+		GUIContent label = new(
+			"Material Preset",
+			"Selects a TextMesh Pro material preset associated with the current Font Asset.");
+
+		if (firstText == null)
+		{
+			return;
+		}
+
+		if (mixedFont || commonFont == null)
+		{
+			using (new EditorGUI.DisabledScope(true))
+			{
+				EditorGUI.showMixedValue = mixedFont || mixedMaterial;
+				EditorGUILayout.ObjectField(label, currentMaterial, typeof(Material), false);
+				EditorGUI.showMixedValue = false;
+			}
+			return;
+		}
+
+		List<Material> presets = findMaterialPresets(commonFont);
+		if (currentMaterial != null && !presets.Contains(currentMaterial))
+		{
+			presets.Add(currentMaterial);
+		}
+
+		if (presets.Count == 0)
+		{
+			using (new EditorGUI.DisabledScope(true))
+			{
+				EditorGUILayout.ObjectField(label, null, typeof(Material), false);
+			}
+			return;
+		}
+
+		string[] names = new string[presets.Count];
+		int selectedIndex = 0;
+		for (int i = 0; i < presets.Count; ++i)
+		{
+			Material material = presets[i];
+			names[i] = material == commonFont.material
+				? material.name + " (Default)"
+				: material.name;
+			if (material == currentMaterial)
+			{
+				selectedIndex = i;
+			}
+		}
+
+		EditorGUI.showMixedValue = mixedMaterial;
+		EditorGUI.BeginChangeCheck();
+		int nextIndex = EditorGUILayout.Popup(label, selectedIndex, names);
+		bool changed = EditorGUI.EndChangeCheck();
+		EditorGUI.showMixedValue = false;
+
+		if (!changed || nextIndex < 0 || nextIndex >= presets.Count)
+		{
+			return;
+		}
+
+		Material nextMaterial = presets[nextIndex];
+		Undo.RecordObjects(targets, "Set Material Preset");
+		for (int i = 0; i < targets.Length; ++i)
+		{
+			if (targets[i] is not FastText text)
+			{
+				continue;
+			}
+			text.setMaterial(nextMaterial);
+			EditorUtility.SetDirty(text);
+			PrefabUtility.RecordPrefabInstancePropertyModifications(text);
+		}
+		SceneView.RepaintAll();
+		EditorApplication.QueuePlayerLoopUpdate();
+	}
+
+	private static List<Material> findMaterialPresets(TMP_FontAsset font)
+	{
+		List<Material> result = new();
+		if (font == null)
+		{
+			return result;
+		}
+
+		Material defaultMaterial = font.material;
+		if (defaultMaterial != null)
+		{
+			result.Add(defaultMaterial);
+		}
+
+		Texture atlasTexture = null;
+		if (defaultMaterial != null && defaultMaterial.HasProperty("_MainTex"))
+		{
+			atlasTexture = defaultMaterial.GetTexture("_MainTex");
+		}
+		if (atlasTexture == null)
+		{
+			atlasTexture = font.atlasTexture;
+		}
+		if (atlasTexture == null)
+		{
+			return result;
+		}
+
+		string[] nameParts = font.name.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+		string searchName = nameParts.Length > 0 ? nameParts[0] : font.name;
+		string[] materialGuids = AssetDatabase.FindAssets("t:Material " + searchName);
+		for (int i = 0; i < materialGuids.Length; ++i)
+		{
+			string path = AssetDatabase.GUIDToAssetPath(materialGuids[i]);
+			Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
+			if (material == null || result.Contains(material) || !material.HasProperty("_MainTex"))
+			{
+				continue;
+			}
+
+			Texture materialAtlas = material.GetTexture("_MainTex");
+			if (materialAtlas == atlasTexture)
+			{
+				result.Add(material);
+			}
+		}
+
+		result.Sort((a, b) =>
+		{
+			if (a == defaultMaterial) return -1;
+			if (b == defaultMaterial) return 1;
+			return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
+		});
+		return result;
 	}
 
 	private void drawTextDebug()
@@ -654,7 +1128,6 @@ public class FastInputFieldEditor : Editor
 	private bool mShowText = true;
 	private bool mShowSettings = true;
 	private bool mShowValidation = true;
-	private bool mShowEvents = true;
 	private bool mDebug;
 
 	public override void OnInspectorGUI()
@@ -662,7 +1135,6 @@ public class FastInputFieldEditor : Editor
 		serializedObject.Update();
 		FastGUIInspectorUtility.drawScript(serializedObject);
 
-		EditorGUI.BeginChangeCheck();
 		mShowText = EditorGUILayout.Foldout(mShowText, "Text", true);
 		if (mShowText)
 		{
@@ -720,25 +1192,12 @@ public class FastInputFieldEditor : Editor
 			EditorGUI.indentLevel--;
 		}
 
-		bool changed = EditorGUI.EndChangeCheck();
-		serializedObject.ApplyModifiedProperties();
-		if (changed)
+		// Property foldouts (for example the Vector4 Text Padding drawer) can set GUI.changed
+		// even when no serialized value changed. ApplyModifiedProperties() only reports real data edits.
+		bool serializedChanged = serializedObject.ApplyModifiedProperties();
+		if (serializedChanged)
 		{
 			syncExistingInputFieldVisuals();
-		}
-
-		mShowEvents = EditorGUILayout.Foldout(mShowEvents, "Events", true);
-		if (mShowEvents)
-		{
-			serializedObject.Update();
-			EditorGUI.indentLevel++;
-			FastGUIInspectorUtility.drawProperty(serializedObject, "mOnValueChanged", "On Value Changed (String)");
-			FastGUIInspectorUtility.drawProperty(serializedObject, "mOnSubmit", "On Submit (String)");
-			FastGUIInspectorUtility.drawProperty(serializedObject, "mOnEndEdit", "On End Edit (String)");
-			FastGUIInspectorUtility.drawProperty(serializedObject, "mOnSelect", "On Select");
-			FastGUIInspectorUtility.drawProperty(serializedObject, "mOnDeselect", "On Deselect");
-			EditorGUI.indentLevel--;
-			serializedObject.ApplyModifiedProperties();
 		}
 
 		if (FastGUIInspectorUtility.drawDebugFoldout(ref mDebug))
@@ -755,7 +1214,6 @@ public class FastInputFieldEditor : Editor
 				FastGUIInspectorUtility.drawProperty(serializedObject, "mSelectionGraphic", "Selection Graphic");
 				FastGUIInspectorUtility.drawProperty(serializedObject, "mCaretGraphic", "Caret Graphic");
 			}
-			FastGUIInspectorUtility.drawAllSerializedPropertiesReadOnly(serializedObject);
 			if (targets.Length == 1 && target is FastInputField input && !hasCompleteHierarchy())
 			{
 				EditorGUILayout.HelpBox("The generated visual hierarchy is incomplete.", MessageType.Warning);
@@ -797,19 +1255,14 @@ public class FastInputFieldEditor : Editor
 			{
 				continue;
 			}
-			SerializedObject inputObject = new(input);
-			SerializedProperty text = inputObject.FindProperty("mTextComponent");
-			if (text == null || text.objectReferenceValue == null)
-			{
-				continue;
-			}
-			input.SendMessage("applyViewportPadding", SendMessageOptions.DontRequireReceiver);
-			input.SendMessage("configureVisualComponents", SendMessageOptions.DontRequireReceiver);
-			input.SendMessage("refreshTextDisplay", SendMessageOptions.DontRequireReceiver);
-			input.SendMessage("refreshPlaceholder", SendMessageOptions.DontRequireReceiver);
-			input.SendMessage("refreshCaretAndSelection", SendMessageOptions.DontRequireReceiver);
+
+			input.refreshEditorVisuals();
 			EditorUtility.SetDirty(input);
+			PrefabUtility.RecordPrefabInstancePropertyModifications(input);
 		}
+
+		SceneView.RepaintAll();
+		EditorApplication.QueuePlayerLoopUpdate();
 	}
 }
 

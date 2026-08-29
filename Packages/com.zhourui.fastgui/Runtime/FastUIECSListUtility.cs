@@ -42,17 +42,13 @@ public static class FastUIECSListUtility
 				{
 					break;
 				}
-				int temp = values[root];
-				values[root] = values[child];
-				values[child] = temp;
+				(values[child], values[root]) = (values[root], values[child]);
 				root = child;
 			}
 		}
 		for (int end = count - 1; end > 0; --end)
 		{
-			int temp = values[end];
-			values[end] = values[0];
-			values[0] = temp;
+			(values[0], values[end]) = (values[end], values[0]);
 			int root = 0;
 			while (true)
 			{
@@ -69,9 +65,7 @@ public static class FastUIECSListUtility
 				{
 					break;
 				}
-				int swap = values[root];
-				values[root] = values[child];
-				values[child] = swap;
+				(values[child], values[root]) = (values[root], values[child]);
 				root = child;
 			}
 		}
@@ -167,7 +161,7 @@ public static class FastUIECSListUtility
 		list.EnsureCapacity(count);
 		while (list.Count < count)
 		{
-			list.Add(default(FastUISpatialBoundsData));
+			list.Add(default);
 		}
 	}
 }

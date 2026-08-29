@@ -183,5 +183,4 @@ public sealed class FastUIGeometryBuilder
 		Array.Resize(ref mTMPUV2s, capacity);
 		Array.Resize(ref mColors, capacity);
 	}
-
 }

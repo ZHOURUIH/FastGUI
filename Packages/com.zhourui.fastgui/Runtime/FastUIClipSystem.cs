@@ -313,7 +313,7 @@ public sealed class FastUIClipSystem
 			{
 				++mClippedElementCount;
 			}
-			if (!isClipStencil && !(element is FastMaskPopGraphic))
+			if (!isClipStencil && element is not FastMaskPopGraphic)
 			{
 				refreshElementMaskState(element, selfDepth, parentDepth, selfClipDepth > parentClipDepth, fullDrawStructurePending);
 			}

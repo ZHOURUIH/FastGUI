@@ -44,7 +44,10 @@ public class FastRawImage : FastUIRenderElement
 		{
 			mCanvas.notifyElementTextureChanged(this);
 		}
-		mAttachedMask?.notifyGraphicBatchChanged();
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicBatchChanged();
+		}
 	}
 	public void setUVRect(Rect uvRect)
 	{
@@ -54,7 +57,10 @@ public class FastRawImage : FastUIRenderElement
 		}
 		mUVRect = uvRect;
 		markVertexDirty(FastUIDirtyFlags.UV0Only);
-		mAttachedMask?.notifyGraphicGeometryChanged();
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicGeometryChanged();
+		}
 	}
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{

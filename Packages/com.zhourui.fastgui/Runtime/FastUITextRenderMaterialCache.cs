@@ -38,9 +38,12 @@ public static class FastUITextRenderMaterialCache
 	private static readonly int MAIN_TEX_ID = Shader.PropertyToID("_MainTex");
 	private static readonly int FACE_COLOR_ID = Shader.PropertyToID("_FaceColor");
 	private static readonly int FACE_DILATE_ID = Shader.PropertyToID("_FaceDilate");
+	private static readonly int OUTLINE_COLOR_ID = Shader.PropertyToID("_OutlineColor");
 	private static readonly int OUTLINE_WIDTH_ID = Shader.PropertyToID("_OutlineWidth");
 	private static readonly int OUTLINE_SOFTNESS_ID = Shader.PropertyToID("_OutlineSoftness");
 	private static readonly int WEIGHT_NORMAL_ID = Shader.PropertyToID("_WeightNormal");
+	private static readonly int SCALE_RATIO_A_ID = Shader.PropertyToID("_ScaleRatioA");
+	private static readonly int GRADIENT_SCALE_ID = Shader.PropertyToID("_GradientScale");
 	private static readonly int FACE_TEX_ID = Shader.PropertyToID("_FaceTex");
 	private static readonly int OUTLINE_TEX_ID = Shader.PropertyToID("_OutlineTex");
 	private static Shader mShader;
@@ -169,13 +172,24 @@ public static class FastUITextRenderMaterialCache
 			return false;
 		}
 		string[] keywords = source.shaderKeywords;
-		if (keywords != null && keywords.Length > 0)
+		if (keywords != null)
 		{
-			mUnsupportedSourceIDs.Add(sourceID);
-			return false;
+			for (int i = 0; i < keywords.Length; ++i)
+			{
+				string keyword = keywords[i];
+				if (string.IsNullOrEmpty(keyword) || keyword == "OUTLINE_ON")
+				{
+					continue;
+				}
+				// Underlay / Glow / Bevel and other TMP feature variants still need
+				// their dedicated FastUI implementation before they can use this shader.
+				mUnsupportedSourceIDs.Add(sourceID);
+				return false;
+			}
 		}
-		if (hasNonZeroFloat(source, OUTLINE_WIDTH_ID) || hasNonZeroFloat(source, OUTLINE_SOFTNESS_ID) || hasNonZeroFloat(source, FACE_DILATE_ID) ||
-			hasNonZeroFloat(source, WEIGHT_NORMAL_ID) || hasTexture(source, FACE_TEX_ID) || hasTexture(source, OUTLINE_TEX_ID))
+		// Standard TMP Outline presets use only scalar/color properties and are now
+		// supported by FastUI/TMP SDF. Texture-driven face/outline effects remain unsupported.
+		if (hasTexture(source, FACE_TEX_ID) || hasTexture(source, OUTLINE_TEX_ID))
 		{
 			mUnsupportedSourceIDs.Add(sourceID);
 			return false;
@@ -220,6 +234,20 @@ public static class FastUITextRenderMaterialCache
 			target.SetTexture(MAIN_TEX_ID, texture != null ? texture : source.mainTexture);
 		}
 		copyColor(source, target, FACE_COLOR_ID);
+		copyColor(source, target, OUTLINE_COLOR_ID);
+		copyFloat(source, target, FACE_DILATE_ID);
+		copyFloat(source, target, OUTLINE_WIDTH_ID);
+		copyFloat(source, target, OUTLINE_SOFTNESS_ID);
+		copyFloat(source, target, WEIGHT_NORMAL_ID);
+		copyFloat(source, target, SCALE_RATIO_A_ID);
+		copyFloat(source, target, GRADIENT_SCALE_ID);
+	}
+	private static void copyFloat(Material source, Material target, int id)
+	{
+		if (source.HasProperty(id) && target.HasProperty(id))
+		{
+			target.SetFloat(id, source.GetFloat(id));
+		}
 	}
 	private static void copyColor(Material source, Material target, int id)
 	{

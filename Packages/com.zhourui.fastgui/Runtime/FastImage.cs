@@ -138,7 +138,10 @@ public class FastImage : FastUIRenderElement
 			return;
 		}
 		mType = type;
-		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyInitialSimpleQuadCandidateChanged(this);
+		}
 		markVertexDirty(FastUIDirtyFlags.Geometry);
 	}
 	public void setFillCenter(bool fillCenter)
@@ -223,7 +226,7 @@ public class FastImage : FastUIRenderElement
 		{
 			return;
 		}
-		setSize(FastUIImageUtility.getNativeSize(mSprite, mPixelsPerUnitMultiplier));
+		setSize(FastUIImageUtility.getNativeSize(mSprite));
 	}
 	// FastImage先在RectTransform局部空间生成真实几何，再统一转换到Canvas局部空间。
 	// 几何Builder由Canvas复用；Tiled即使生成大量Quad也不会为每帧Dirty产生临时数组GC。
@@ -283,7 +286,10 @@ public class FastImage : FastUIRenderElement
 			mCachedSpriteTexture = texture;
 			notifyBatchChanged();
 		}
-		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyInitialSimpleQuadCandidateChanged(this);
+		}
 		base.OnDidApplyAnimationProperties();
 	}
 }

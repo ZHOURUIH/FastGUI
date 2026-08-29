@@ -42,7 +42,7 @@ public static class FastUIImageUtility
 		Vector4 inner = DataUtility.GetInnerUV(sprite);
 		return new Rect(inner.x, inner.y, inner.z - inner.x, inner.w - inner.y);
 	}
-	public static Vector2 getNativeSize(Sprite sprite, float pixelsPerUnitMultiplier)
+	public static Vector2 getNativeSize(Sprite sprite)
 	{
 		if (sprite == null)
 		{
@@ -264,9 +264,9 @@ public static class FastUIImageUtility
 			Vector2 firstPoint = clockwise ? p1 : p2;
 			Vector2 secondPoint = clockwise ? p2 : p1;
 			builder.AddTriangle(
-				new Vector3(pivot.x, pivot.y, 0.0f),
-				new Vector3(firstPoint.x, firstPoint.y, 0.0f),
-				new Vector3(secondPoint.x, secondPoint.y, 0.0f),
+				new(pivot.x, pivot.y, 0.0f),
+				new(firstPoint.x, firstPoint.y, 0.0f),
+				new(secondPoint.x, secondPoint.y, 0.0f),
 				pivotUV,
 				mapUV(rect, uvRect, firstPoint),
 				mapUV(rect, uvRect, secondPoint)

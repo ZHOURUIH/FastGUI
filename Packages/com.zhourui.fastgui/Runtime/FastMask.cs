@@ -36,7 +36,10 @@ public class FastMask : MonoBehaviour
 		{
 			mPopGraphic.gameObject.SetActive(false);
 		}
-		mGraphic?.clearAttachedMask(this);
+		if (mGraphic != null)
+		{
+			mGraphic.clearAttachedMask(this);
+		}
 		FastMaskUtility.refreshSubtree(transform);
 	}
 	protected void OnDestroy()
@@ -162,15 +165,24 @@ public class FastMask : MonoBehaviour
 	}
 	public void notifyGraphicBatchChanged()
 	{
-		mPopGraphic?.notifySourceBatchChanged();
+		if (mPopGraphic != null)
+		{
+			mPopGraphic.notifySourceBatchChanged();
+		}
 	}
 	public void notifyGraphicColorChanged()
 	{
-		mPopGraphic?.syncSourceColor();
+		if (mPopGraphic != null)
+		{
+			mPopGraphic.syncSourceColor();
+		}
 	}
 	public void notifyGraphicGeometryChanged()
 	{
-		mPopGraphic?.notifySourceGeometryChanged();
+		if (mPopGraphic != null)
+		{
+			mPopGraphic.notifySourceGeometryChanged();
+		}
 	}
 	public void notifyGraphicCullChanged()
 	{
@@ -220,8 +232,10 @@ public class FastMask : MonoBehaviour
 			return;
 		}
 		mChangingChildren = true;
-		GameObject popObject = new("__FastMaskPop", typeof(RectTransform));
-		popObject.hideFlags = HideFlags.HideAndDontSave;
+		GameObject popObject = new("__FastMaskPop", typeof(RectTransform))
+		{
+			hideFlags = HideFlags.HideAndDontSave
+		};
 		RectTransform popTransform = (RectTransform)popObject.transform;
 		popTransform.SetParent(transform, false);
 		popTransform.anchorMin = Vector2.zero;

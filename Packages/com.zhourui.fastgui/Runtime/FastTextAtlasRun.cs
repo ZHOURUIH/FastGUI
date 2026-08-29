@@ -58,7 +58,10 @@ public class FastTextAtlasRun : FastUIRenderElement
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{
 		builder.Clear();
-		mOwner?.buildRenderRunGeometry(mRunIndex, builder, canvasWorldToLocal);
+		if (mOwner != null)
+		{
+			mOwner.buildRenderRunGeometry(mRunIndex, builder, canvasWorldToLocal);
+		}
 	}
 	protected override void OnDestroy()
 	{

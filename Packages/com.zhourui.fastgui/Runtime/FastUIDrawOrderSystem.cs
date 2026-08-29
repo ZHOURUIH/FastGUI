@@ -74,7 +74,7 @@ public sealed class FastUIDrawOrderSystem
 	}
 	public bool isReordered() { return mDrawOrderReordered; }
 	public bool getCompactIndexMode() { return true; }
-		public int getRenderIndexForDrawIndex(int drawIndex)
+	public int getRenderIndexForDrawIndex(int drawIndex)
 	{
 		if (mDrawOrderReordered && (uint)drawIndex < (uint)mDrawOrder.Count)
 		{
@@ -767,12 +767,12 @@ public sealed class FastUIDrawOrderSystem
 		}
 		targetRanges.Add(new FastUIRangeData(rangeStart, previous + 1));
 	}
-			public bool prepareStaticRenderSlotInsert(int renderIndex, int oldRenderCount) { return false; }
+	public bool prepareStaticRenderSlotInsert(int renderIndex, int oldRenderCount) { return false; }
 	public int writeFullIndexBuffer(List<FastUIRenderElement> renderElements)
 	{
 		return writeCompactFullIndexBuffer(renderElements);
 	}
-		private int writeCompactFullIndexBuffer(List<FastUIRenderElement> renderElements)
+	private int writeCompactFullIndexBuffer(List<FastUIRenderElement> renderElements)
 	{
 		int count = renderElements != null ? renderElements.Count : 0;
 		int maxIndexCount = calculateTotalIndexCapacity(renderElements);
@@ -1082,6 +1082,7 @@ public sealed class FastUIDrawOrderSystem
 		mSubmitBatchArenaStarts.Dispose();
 		mSubmitBatchCapacities.Dispose();
 		mSubmitBatchActualCounts.Dispose();
+		mSubmitDrawBoundaryBatchIndices.Dispose();
 		mDeferredSubmitBatchDirtyStarts.Dispose();
 		mDeferredSubmitBatchDirtyEnds.Dispose();
 		mIndexPatchDrawIndices.Dispose();
@@ -1342,7 +1343,7 @@ public sealed class FastUIDrawOrderSystem
 		}
 		return mVertexStreams.getGeometryIndexCapacity(element.getVertexSlot());
 	}
-		private bool writeDenseCompactIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
+	private bool writeDenseCompactIndexBlocksDirect(List<FastUIRenderElement> renderElements, int drawCount)
 	{
 		if (renderElements == null || renderElements.Count != drawCount || mDrawOrder.Count != drawCount || mDrawIndexStarts.Count != drawCount + 1)
 		{

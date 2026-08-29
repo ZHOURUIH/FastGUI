@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using TMPro;
 using UnityEngine;
@@ -215,16 +214,65 @@ public class FastInputField : MonoBehaviour
 	public FastInputFieldCharacterValidation getCharacterValidation() { return mCharacterValidation; }
 	public FastInputFieldLineType getLineType() { return mLineType; }
 	public TouchScreenKeyboardType getKeyboardType() { return mKeyboardType; }
-	public FastText getTextComponent() { ensureHierarchy(); return mTextComponent; }
-	public FastText getPlaceholderComponent() { ensureHierarchy(); return mPlaceholderComponent; }
-	public FastRectMask2D getViewportClip() { ensureHierarchy(); return mViewportClip; }
-	public FastInputFieldSelectionGraphic getSelectionGraphic() { ensureHierarchy(); return mSelectionGraphic; }
-	public FastInputFieldSelectionGraphic getCaretGraphic() { ensureHierarchy(); return mCaretGraphic; }
+	public FastText getTextComponent() 
+	{
+		ensureHierarchy(); 
+		return mTextComponent; 
+	}
+	public FastText getPlaceholderComponent() 
+	{
+		ensureHierarchy(); 
+		return mPlaceholderComponent; 
+	}
+	public FastRectMask2D getViewportClip() 
+	{
+		ensureHierarchy(); 
+		return mViewportClip; 
+	}
+	public FastInputFieldSelectionGraphic getSelectionGraphic() 
+	{
+		ensureHierarchy(); 
+		return mSelectionGraphic; 
+	}
+	public FastInputFieldSelectionGraphic getCaretGraphic() 
+	{
+		ensureHierarchy(); 
+		return mCaretGraphic; 
+	}
 	public FastInputFieldStringEvent getOnValueChanged() { return mOnValueChanged; }
 	public FastInputFieldStringEvent getOnSubmit() { return mOnSubmit; }
 	public FastInputFieldStringEvent getOnEndEdit() { return mOnEndEdit; }
 	public FastInputFieldEvent getOnSelect() { return mOnSelect; }
 	public FastInputFieldEvent getOnDeselect() { return mOnDeselect; }
+
+#if UNITY_EDITOR
+	// Inspector-only refresh entry point.
+	// Do not create or repair the generated hierarchy here; only synchronize an already valid hierarchy.
+	// Calling the protected helpers directly avoids Component.SendMessage(), which can assert
+	// ShouldRunBehaviour() for normal MonoBehaviours while editing outside Play Mode.
+	public void refreshEditorVisuals()
+	{
+		if (mViewportClip == null ||
+			mTextComponent == null ||
+			mPlaceholderComponent == null ||
+			mSelectionGraphic == null ||
+			mCaretGraphic == null)
+		{
+			return;
+		}
+
+		mViewportRectTransform = mViewportClip.getRectTransform();
+		mTextRectTransform = mTextComponent.getRectTransform();
+		mSelectionRectTransform = mSelectionGraphic.getRectTransform();
+		mCaretRectTransform = mCaretGraphic.getRectTransform();
+
+		applyViewportPadding();
+		configureVisualComponents();
+		refreshTextDisplay();
+		refreshPlaceholder();
+		refreshCaretAndSelection();
+	}
+#endif
 	protected void Awake()
 	{
 		ensureHierarchy();
@@ -247,7 +295,10 @@ public class FastInputField : MonoBehaviour
 			deactivateInputField(false);
 		}
 		setCaretVisible(false);
-		mSelectionGraphic?.clearRects();
+		if (mSelectionGraphic != null)
+		{
+			mSelectionGraphic.clearRects();
+		}
 	}
 	protected void OnDestroy()
 	{
@@ -392,7 +443,11 @@ public class FastInputField : MonoBehaviour
 			deactivateInputField(false);
 		}
 	}
-	public void setReadOnly(bool readOnly) { mReadOnly = readOnly; refreshCaretAndSelection(); }
+	public void setReadOnly(bool readOnly)
+	{
+		mReadOnly = readOnly; 
+		refreshCaretAndSelection(); 
+	}
 	public void setOnFocusSelectAll(bool selectAllOnFocus) { mOnFocusSelectAll = selectAllOnFocus; }
 	public void setEventCamera(Camera eventCamera) { mEventCamera = eventCamera; }
 	public void setCharacterLimit(int limit)
@@ -404,7 +459,7 @@ public class FastInputField : MonoBehaviour
 		}
 		if (mCharacterLimit > 0 && mText.Length > mCharacterLimit)
 		{
-			setTextInternal(mText.Substring(0, mCharacterLimit), true);
+			setTextInternal(mText[..mCharacterLimit], true);
 		}
 	}
 	public void setLineLimit(int limit)
@@ -516,7 +571,10 @@ public class FastInputField : MonoBehaviour
 			mKeyboard = null;
 		}
 		setCaretVisible(false);
-		mSelectionGraphic?.clearRects();
+		if (mSelectionGraphic != null)
+		{
+			mSelectionGraphic.clearRects();
+		}
 		refreshTextDisplay();
 		refreshPlaceholder();
 		if (submit)
@@ -674,7 +732,7 @@ public class FastInputField : MonoBehaviour
 		{
 			return string.Empty;
 		}
-		return mText.Substring(getSelectionStart(), getSelectionEnd() - getSelectionStart());
+		return mText[getSelectionStart()..getSelectionEnd()];
 	}
 	public void copy()
 	{
@@ -911,10 +969,7 @@ public class FastInputField : MonoBehaviour
 		{
 			return;
 		}
-		if (sInput != null)
-		{
-			sInput.registerInputField(this);
-		}
+		sInput?.registerInputField(this);
 	}
 	protected void unregisterActiveInputField()
 	{
@@ -922,10 +977,7 @@ public class FastInputField : MonoBehaviour
 		{
 			return;
 		}
-		if (sInput != null)
-		{
-			sInput.unregisterInputField(this);
-		}
+		sInput?.unregisterInputField(this);
 	}
 	protected void resetDefaultPointerState()
 	{
@@ -1410,7 +1462,7 @@ public class FastInputField : MonoBehaviour
 		}
 		if (mCharacterLimit > 0 && text.Length > mCharacterLimit)
 		{
-			text = text.Substring(0, mCharacterLimit);
+			text = text[..mCharacterLimit];
 		}
 		return enforceLineLimit(text);
 	}
@@ -1430,7 +1482,7 @@ public class FastInputField : MonoBehaviour
 			++line;
 			if (line > mLineLimit)
 			{
-				return text.Substring(0, i);
+				return text[..i];
 			}
 		}
 		return text;
@@ -1519,32 +1571,32 @@ public class FastInputField : MonoBehaviour
 				return character;
 			case FastInputFieldCharacterValidation.Integer:
 			case FastInputFieldCharacterValidation.Decimal:
-			{
-				bool cursorBeforeDash = position == 0 && text.Length > 0 && text[0] == '-';
-				if (cursorBeforeDash)
 				{
+					bool cursorBeforeDash = position == 0 && text.Length > 0 && text[0] == '-';
+					if (cursorBeforeDash)
+					{
+						return '\0';
+					}
+					if (character >= '0' && character <= '9')
+					{
+						return character;
+					}
+					if (character == '-' && position == 0 && !text.Contains("-"))
+					{
+						return character;
+					}
+					string separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
+					char decimalCharacter = !string.IsNullOrEmpty(separator) ? separator[0] : '.';
+					if (mCharacterValidation == FastInputFieldCharacterValidation.Decimal && character == decimalCharacter && !text.Contains(decimalCharacter.ToString()))
+					{
+						return character;
+					}
+					if (mCharacterValidation == FastInputFieldCharacterValidation.Integer && character == '.' && position == 0 && !text.Contains("-"))
+					{
+						return '-';
+					}
 					return '\0';
 				}
-				if (character >= '0' && character <= '9')
-				{
-					return character;
-				}
-				if (character == '-' && position == 0 && !text.Contains("-"))
-				{
-					return character;
-				}
-				string separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
-				char decimalCharacter = !string.IsNullOrEmpty(separator) ? separator[0] : '.';
-				if (mCharacterValidation == FastInputFieldCharacterValidation.Decimal && character == decimalCharacter && !text.Contains(decimalCharacter.ToString()))
-				{
-					return character;
-				}
-				if (mCharacterValidation == FastInputFieldCharacterValidation.Integer && character == '.' && position == 0 && !text.Contains("-"))
-				{
-					return '-';
-				}
-				return '\0';
-			}
 			case FastInputFieldCharacterValidation.Digit:
 				return character >= '0' && character <= '9' ? character : '\0';
 			case FastInputFieldCharacterValidation.Alphanumeric:
@@ -1937,7 +1989,7 @@ public class FastInputField : MonoBehaviour
 	}
 	protected void updateCompositionString()
 	{
-		string composition = string.Empty;
+		string composition;
 		try
 		{
 			composition = Input.compositionString ?? string.Empty;
@@ -2023,7 +2075,7 @@ public class FastInputField : MonoBehaviour
 				}
 				if (mCharacterLimit > 0 && validatedText.Length > mCharacterLimit)
 				{
-					validatedText = validatedText.Substring(0, mCharacterLimit);
+					validatedText = validatedText[..mCharacterLimit];
 				}
 				if (mLineLimit > 0 && countExplicitLines(validatedText) > mLineLimit)
 				{

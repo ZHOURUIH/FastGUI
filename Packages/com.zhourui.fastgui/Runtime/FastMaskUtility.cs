@@ -22,7 +22,8 @@ public static class FastMaskUtility
 			return FastUIMaskState.writer(parentDepth, attachedMask.getShowMaskGraphic());
 		}
 		int depth = countActiveMasks(element.transform.parent, canvas);
-		if (!(element is FastClipStencilGraphic) && element.transform.TryGetComponent(out FastRectMask2D selfClip) &&
+		if (element is not FastClipStencilGraphic && 
+			element.transform.TryGetComponent(out FastRectMask2D selfClip) &&
 			selfClip.isClipActiveForCanvas(canvas))
 		{
 			++depth;

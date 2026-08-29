@@ -24,7 +24,7 @@ public static class FastUIBurstPositionJobs
 		public float mDeltaX;
 		public float mDeltaY;
 		public float mDeltaZ;
-		public void Execute()
+		public readonly void Execute()
 		{
 			int endSlot = mStartSlot + mSlotCount;
 			for (int slot = mStartSlot; slot < endSlot; ++slot)
@@ -66,7 +66,7 @@ public static class FastUIBurstPositionJobs
 		public float m21;
 		public float m22;
 		public float m23;
-		public void Execute()
+		public readonly void Execute()
 		{
 			int endSlot = mStartSlot + mSlotCount;
 			for (int slot = mStartSlot; slot < endSlot; ++slot)
@@ -99,7 +99,7 @@ public static class FastUIBurstPositionJobs
 		[NativeDisableUnsafePtrRestriction] public FastUIGeometryRangeData_ECSList.BurstView mGeometry;
 		[NativeDisableUnsafePtrRestriction] public FastUIPositionData_ECSList.BurstView mPosition;
 		public int mDeltaCount;
-		public void Execute()
+		public readonly void Execute()
 		{
 			for (int index = 0; index < mDeltaCount; ++index)
 			{
@@ -138,7 +138,7 @@ public static class FastUIBurstPositionJobs
 		public float mDeltaX;
 		public float mDeltaY;
 		public float mDeltaZ;
-		public void Execute(int chunkIndex)
+		public readonly void Execute(int chunkIndex)
 		{
 			mGeometry.GetChunkRange(chunkIndex, mChunkSize, out int localStart, out int localCount);
 			if (localStart >= mSlotCount)
@@ -191,7 +191,7 @@ public static class FastUIBurstPositionJobs
 		public float m21;
 		public float m22;
 		public float m23;
-		public void Execute(int chunkIndex)
+		public readonly void Execute(int chunkIndex)
 		{
 			mGeometry.GetChunkRange(chunkIndex, mChunkSize, out int localStart, out int localCount);
 			if (localStart >= mSlotCount)
@@ -235,7 +235,7 @@ public static class FastUIBurstPositionJobs
 		[NativeDisableUnsafePtrRestriction] public FastUIPositionData_ECSList.BurstView mPosition;
 		public int mDeltaCount;
 		public int mChunkSize;
-		public void Execute(int chunkIndex)
+		public readonly void Execute(int chunkIndex)
 		{
 			mDelta.GetChunkRange(chunkIndex, mChunkSize, out int start, out int count);
 			if (start >= mDeltaCount)
@@ -298,19 +298,29 @@ public static class FastUIBurstPositionJobs
 		JobHandle handle;
 		if (safeCount >= OFFSET_MIN_SLOT_COUNT)
 		{
-			int chunkSize = resolveChunkSize(safeCount, innerLoopBatchCount);
+			int chunkSize = resolveChunkSize(innerLoopBatchCount);
 			int chunkCount = calculateChunkCount(safeCount, chunkSize);
 			handle = new OffsetSlotChunkJob { mGeometry = geometryView, mPosition = positionView, mStartSlot = safeStart, mSlotCount = safeCount, mChunkSize = chunkSize, mDeltaX = delta.x, mDeltaY = delta.y, mDeltaZ = delta.z }.Schedule(chunkCount, PARALLEL_OUTER_BATCH_COUNT, dependency);
 		}
 		else
 		{
-			handle = new OffsetSlotSingleJob { mGeometry = geometryView, mPosition = positionView, mStartSlot = safeStart, mSlotCount = safeCount, mDeltaX = delta.x, mDeltaY = delta.y, mDeltaZ = delta.z }.Schedule(dependency);
+			handle = new OffsetSlotSingleJob 
+			{
+				mGeometry = geometryView, 
+				mPosition = positionView, 
+				mStartSlot = safeStart, 
+				mSlotCount = safeCount, 
+				mDeltaX = delta.x, 
+				mDeltaY = delta.y, 
+				mDeltaZ = delta.z 
+			}.Schedule(dependency);
 		}
 		geometry.RegisterBurstJob(handle);
 		position.RegisterBurstJob(handle);
 		complete(geometry, position);
 	}
-	public static void applyTransformSlotRange(FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, int startSlot, int slotCount, Matrix4x4 matrix, int innerLoopBatchCount = DEFAULT_CHUNK_SIZE)
+	public static void applyTransformSlotRange(FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, int startSlot, int slotCount, Matrix4x4 matrix, 
+												int innerLoopBatchCount = DEFAULT_CHUNK_SIZE)
 	{
 		if (geometry == null || position == null || slotCount <= 0)
 		{
@@ -328,19 +338,57 @@ public static class FastUIBurstPositionJobs
 		JobHandle handle;
 		if (safeCount >= TRANSFORM_MIN_SLOT_COUNT)
 		{
-			int chunkSize = resolveChunkSize(safeCount, innerLoopBatchCount);
+			int chunkSize = resolveChunkSize(innerLoopBatchCount);
 			int chunkCount = calculateChunkCount(safeCount, chunkSize);
-			handle = new TransformSlotChunkJob { mGeometry = geometryView, mPosition = positionView, mStartSlot = safeStart, mSlotCount = safeCount, mChunkSize = chunkSize, m00 = matrix.m00, m01 = matrix.m01, m02 = matrix.m02, m03 = matrix.m03, m10 = matrix.m10, m11 = matrix.m11, m12 = matrix.m12, m13 = matrix.m13, m20 = matrix.m20, m21 = matrix.m21, m22 = matrix.m22, m23 = matrix.m23 }.Schedule(chunkCount, PARALLEL_OUTER_BATCH_COUNT, dependency);
+			handle = new TransformSlotChunkJob 
+			{
+				mGeometry = geometryView, 
+				mPosition = positionView, 
+				mStartSlot = safeStart, 
+				mSlotCount = safeCount, 
+				mChunkSize = chunkSize, 
+				m00 = matrix.m00, 
+				m01 = matrix.m01, 
+				m02 = matrix.m02, 
+				m03 = matrix.m03, 
+				m10 = matrix.m10, 
+				m11 = matrix.m11, 
+				m12 = matrix.m12, 
+				m13 = matrix.m13, 
+				m20 = matrix.m20, 
+				m21 = matrix.m21, 
+				m22 = matrix.m22, 
+				m23 = matrix.m23 
+			}.Schedule(chunkCount, PARALLEL_OUTER_BATCH_COUNT, dependency);
 		}
 		else
 		{
-			handle = new TransformSlotSingleJob { mGeometry = geometryView, mPosition = positionView, mStartSlot = safeStart, mSlotCount = safeCount, m00 = matrix.m00, m01 = matrix.m01, m02 = matrix.m02, m03 = matrix.m03, m10 = matrix.m10, m11 = matrix.m11, m12 = matrix.m12, m13 = matrix.m13, m20 = matrix.m20, m21 = matrix.m21, m22 = matrix.m22, m23 = matrix.m23 }.Schedule(dependency);
+			handle = new TransformSlotSingleJob 
+			{
+				mGeometry = geometryView, 
+				mPosition = positionView, 
+				mStartSlot = safeStart, 
+				mSlotCount = safeCount, 
+				m00 = matrix.m00, 
+				m01 = matrix.m01, 
+				m02 = matrix.m02, 
+				m03 = matrix.m03, 
+				m10 = matrix.m10, 
+				m11 = matrix.m11, 
+				m12 = matrix.m12, 
+				m13 = matrix.m13, 
+				m20 = matrix.m20, 
+				m21 = matrix.m21, 
+				m22 = matrix.m22, 
+				m23 = matrix.m23 
+			}.Schedule(dependency);
 		}
 		geometry.RegisterBurstJob(handle);
 		position.RegisterBurstJob(handle);
 		complete(geometry, position);
 	}
-	public static void applyPositionDeltaQueue(FastUIPositionDeltaData_ECSList delta, FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, int deltaCount, int innerLoopBatchCount = DEFAULT_CHUNK_SIZE)
+	public static void applyPositionDeltaQueue(FastUIPositionDeltaData_ECSList delta, FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position, 
+												int deltaCount, int innerLoopBatchCount = DEFAULT_CHUNK_SIZE)
 	{
 		if (delta == null || geometry == null || position == null || deltaCount <= 0)
 		{
@@ -359,7 +407,7 @@ public static class FastUIBurstPositionJobs
 		JobHandle handle;
 		if (count >= DELTA_QUEUE_MIN_COUNT)
 		{
-			int chunkSize = resolveChunkSize(count, innerLoopBatchCount);
+			int chunkSize = resolveChunkSize(innerLoopBatchCount);
 			int chunkCount = calculateChunkCount(count, chunkSize);
 			handle = new PositionDeltaQueueChunkJob { mDelta = deltaView, mGeometry = geometryView, mPosition = positionView, mDeltaCount = count, mChunkSize = chunkSize }.Schedule(chunkCount, PARALLEL_OUTER_BATCH_COUNT, dependency);
 		}
@@ -374,7 +422,7 @@ public static class FastUIBurstPositionJobs
 		geometry.CompleteBurstJobs();
 		delta.CompleteBurstJobs();
 	}
-	public static int getProductionChunkSize(int entityCount)
+	public static int getProductionChunkSize()
 	{
 		return PRODUCTION_CHUNK_SIZE;
 	}
@@ -387,7 +435,7 @@ public static class FastUIBurstPositionJobs
 		int safeChunkSize = Mathf.Max(chunkSize, 1);
 		return (entityCount + safeChunkSize - 1) / safeChunkSize;
 	}
-	private static int resolveChunkSize(int entityCount, int requestedChunkSize) { return requestedChunkSize > 0 ? requestedChunkSize : getProductionChunkSize(entityCount); }
+	private static int resolveChunkSize(int requestedChunkSize) { return requestedChunkSize > 0 ? requestedChunkSize : getProductionChunkSize(); }
 	private static void complete(FastUIGeometryRangeData_ECSList geometry, FastUIPositionData_ECSList position)
 	{
 		position.CompleteBurstJobs();

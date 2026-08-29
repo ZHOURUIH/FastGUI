@@ -41,7 +41,10 @@ public class FastSOARenderGroup : MonoBehaviour
 			{
 				mSuspendedStructureDirty = false;
 				refreshCanvas();
-				mCanvas?.markSOAStructureDirty();
+				if (mCanvas != null)
+				{
+					mCanvas.markSOAStructureDirty();
+				}
 			}
 			return;
 		}
@@ -78,7 +81,10 @@ public class FastSOARenderGroup : MonoBehaviour
 			return;
 		}
 		refreshCanvas();
-		mCanvas?.markSOAStructureDirty();
+		if (mCanvas != null)
+		{
+			mCanvas.markSOAStructureDirty();
+		}
 	}
 	protected void OnTransformChildrenChanged()
 	{
@@ -87,16 +93,23 @@ public class FastSOARenderGroup : MonoBehaviour
 			mSuspendedStructureDirty = true;
 			return;
 		}
-		mCanvas?.markSOAStructureDirty();
-	}
-	protected void OnValidate()
-	{
-		if (mInitialized)
+		if (mCanvas != null)
 		{
 			mCanvas?.markSOAStructureDirty();
 		}
 	}
-	public RectTransform getRectTransform() { ensureInit(); return mRectTransform; }
+	protected void OnValidate()
+	{
+		if (mInitialized && mCanvas != null)
+		{
+			mCanvas.markSOAStructureDirty();
+		}
+	}
+	public RectTransform getRectTransform()
+	{
+		ensureInit(); 
+		return mRectTransform; 
+	}
 	public FastCanvas getCanvas() { return mCanvas; }
 	public FastSOAStructureMode getStructureMode() { return mStructureMode; }
 	public bool getAllowAdjacentGroupMerge() { return mAllowAdjacentGroupMerge; }
@@ -109,7 +122,10 @@ public class FastSOARenderGroup : MonoBehaviour
 			return;
 		}
 		mStructureMode = mode;
-		mCanvas?.markSOAStructureDirty();
+		if (mCanvas != null)
+		{
+			mCanvas.markSOAStructureDirty();
+		}
 	}
 	public void setAllowAdjacentGroupMerge(bool allow)
 	{
@@ -118,9 +134,18 @@ public class FastSOARenderGroup : MonoBehaviour
 			return;
 		}
 		mAllowAdjacentGroupMerge = allow;
-		mCanvas?.markSOAStructureDirty();
+		if (mCanvas != null)
+		{
+			mCanvas.markSOAStructureDirty();
+		}
 	}
-	public void notifyStructureChanged() { mCanvas?.markSOAStructureDirty(); }
+	public void notifyStructureChanged() 
+	{
+		if (mCanvas != null)
+		{
+			mCanvas.markSOAStructureDirty();
+		}
+	}
 	public void refreshCanvas()
 	{
 		ensureInit();
