@@ -105,7 +105,8 @@ public class FastImage : FastUIRenderElement
 			return false;
 		}
 		ensureInit();
-		if (!FastUIImageUtility.tryGetSlicedGrid(mCachedRect, mSprite, mPixelsPerUnitMultiplier, out Vector4 x, out Vector4 y, out Vector4 u, out Vector4 v))
+		Rect slicedRect = FastUIImageUtility.getSlicedFillRect(mCachedRect, mFillMethod, mFillAmount, mFillOrigin);
+		if (!FastUIImageUtility.tryGetSlicedGrid(slicedRect, mSprite, mPixelsPerUnitMultiplier, out Vector4 x, out Vector4 y, out Vector4 u, out Vector4 v))
 		{
 			return false;
 		}
@@ -164,7 +165,7 @@ public class FastImage : FastUIRenderElement
 		}
 		mFillMethod = fillMethod;
 		mFillOrigin = FastUIImageUtility.clampFillOrigin(mFillMethod, mFillOrigin);
-		if (mType == FastUIImageType.Filled)
+		if (mType == FastUIImageType.Filled || mType == FastUIImageType.Sliced)
 		{
 			markVertexDirty(FastUIDirtyFlags.Geometry);
 		}
@@ -177,7 +178,7 @@ public class FastImage : FastUIRenderElement
 			return;
 		}
 		mFillAmount = fillAmount;
-		if (mType == FastUIImageType.Filled)
+		if (mType == FastUIImageType.Filled || mType == FastUIImageType.Sliced)
 		{
 			markVertexDirty(FastUIDirtyFlags.Geometry);
 		}
@@ -202,7 +203,7 @@ public class FastImage : FastUIRenderElement
 			return;
 		}
 		mFillOrigin = fillOrigin;
-		if (mType == FastUIImageType.Filled)
+		if (mType == FastUIImageType.Filled || mType == FastUIImageType.Sliced)
 		{
 			markVertexDirty(FastUIDirtyFlags.Geometry);
 		}
@@ -226,7 +227,7 @@ public class FastImage : FastUIRenderElement
 		{
 			return;
 		}
-		setSize(FastUIImageUtility.getNativeSize(mSprite));
+		setSize(FastUIImageUtility.getNativeSize(mSprite, mPixelsPerUnitMultiplier));
 	}
 	// FastImage先在RectTransform局部空间生成真实几何，再统一转换到Canvas局部空间。
 	// 几何Builder由Canvas复用；Tiled即使生成大量Quad也不会为每帧Dirty产生临时数组GC。
@@ -240,7 +241,15 @@ public class FastImage : FastUIRenderElement
 		switch (mType)
 		{
 			case FastUIImageType.Sliced:
-				FastUIImageUtility.buildSliced(builder, rect, mSprite, mFillCenter, mPixelsPerUnitMultiplier);
+				FastUIImageUtility.buildSliced(
+					builder,
+					rect,
+					mSprite,
+					mFillCenter,
+					mPixelsPerUnitMultiplier,
+					mFillMethod,
+					mFillAmount,
+					mFillOrigin);
 				break;
 			case FastUIImageType.Tiled:
 				FastUIImageUtility.buildTiled(builder, rect, mSprite, mFillCenter, mPixelsPerUnitMultiplier);
@@ -275,6 +284,29 @@ public class FastImage : FastUIRenderElement
 		mCachedSpriteTexture = mSprite != null ? mSprite.texture : null;
 		base.Awake();
 	}
+
+#if UNITY_EDITOR
+	// Sprite Editor changes (Border, Pivot, slicing, etc.) reimport the source texture.
+	// Unity can recreate the Sprite / Texture native objects while this component still
+	// holds the old cached texture and the Canvas batch still points at that old binding.
+	// Refresh the complete Sprite-derived state after the import has finished.
+	public void refreshEditorSpriteAsset()
+	{
+		if (Application.isPlaying)
+		{
+			return;
+		}
+
+		Texture texture = mSprite != null ? mSprite.texture : null;
+		mCachedSpriteTexture = texture;
+
+		// Reimport can change both the texture object and Sprite UV / Border data.
+		// Force the normal FastGUI paths to rebuild batch binding and geometry.
+		notifyBatchChanged();
+		mCanvas?.notifyInitialSimpleQuadCandidateChanged(this);
+		markVertexDirty(FastUIDirtyFlags.Geometry);
+	}
+#endif
 	protected override void OnDidApplyAnimationProperties()
 	{
 		mFillAmount = Mathf.Clamp01(mFillAmount);

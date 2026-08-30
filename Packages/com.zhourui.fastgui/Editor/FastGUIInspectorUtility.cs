@@ -17,7 +17,7 @@ public static class FastGUIInspectorUtility
 		{ "Pixels Per Unit Multiplier", "Multiplies the Sprite pixels-per-unit value used by Sliced and Tiled rendering." },
 		{ "Fill Method", "The method used to determine the visible portion of a Filled image." },
 		{ "Fill Origin", "The edge or corner from which the Filled image starts." },
-		{ "Fill Amount", "The visible amount of a Filled image, from 0 to 1." },
+		{ "Fill Amount", "The visible amount of the image, from 0 to 1." },
 		{ "Clockwise", "Controls the direction used by radial Filled image types." },
 		{ "UV Rect", "The normalized UV rectangle used to sample the Texture." },
 		{ "Visible", "Controls FastGUI rendering without changing the GameObject active state." },
@@ -320,6 +320,34 @@ public static class FastGUIInspectorUtility
 		return changed;
 	}
 
+	// Matches Unity's [Range] property presentation: slider plus editable numeric field.
+	public static bool drawSlider<TTarget>(
+		UnityEngine.Object[] targets,
+		string label,
+		Func<TTarget, float> getter,
+		Action<TTarget, float> setter,
+		float min,
+		float max,
+		string tooltip = null)
+		where TTarget : UnityEngine.Object
+	{
+		if (!tryGetValue(targets, getter, out float value, out bool mixed))
+		{
+			return false;
+		}
+		value = Mathf.Clamp(value, min, max);
+		EditorGUI.showMixedValue = mixed;
+		EditorGUI.BeginChangeCheck();
+		float next = EditorGUILayout.Slider(createContent(label, tooltip), value, min, max);
+		bool changed = EditorGUI.EndChangeCheck();
+		EditorGUI.showMixedValue = false;
+		if (changed)
+		{
+			apply(targets, label, setter, Mathf.Clamp(next, min, max));
+		}
+		return changed;
+	}
+
 	public static bool drawInt<TTarget>(UnityEngine.Object[] targets, string label, Func<TTarget, int> getter, Action<TTarget, int> setter, string tooltip = null)
 		where TTarget : UnityEngine.Object
 	{
@@ -488,21 +516,12 @@ public static class FastGUIInspectorUtility
 		Rect previewRect = new Rect(valueX, row.y, previewSize, thumbnailSize);
 		Rect fieldRect = new Rect(previewRect.xMax + spacing, row.y, Mathf.Max(0.0f, valueWidth - previewSize - spacing), EditorGUIUtility.singleLineHeight);
 
-		// Draw a stable preview box without asking Unity to create a scene preview object.
-		// AssetPreview returns the Sprite asset thumbnail and does not affect FastGUI geometry.
+		// Draw a UGUI-style Sprite preview. Border guide lines are overlaid using
+		// Sprite.border so a 9-sliced Sprite is visibly different from a plain Sprite.
 		GUI.Box(previewRect, GUIContent.none, EditorStyles.helpBox);
 		if (!mixed && value != null)
 		{
-			Texture preview = AssetPreview.GetAssetPreview(value);
-			if (preview == null)
-			{
-				preview = AssetPreview.GetMiniThumbnail(value);
-			}
-			if (preview != null)
-			{
-				Rect imageRect = new Rect(previewRect.x + 2.0f, previewRect.y + 2.0f, Mathf.Max(0.0f, previewRect.width - 4.0f), Mathf.Max(0.0f, previewRect.height - 4.0f));
-				GUI.DrawTexture(imageRect, preview, ScaleMode.ScaleToFit, true);
-			}
+			drawSpritePreview(value, previewRect);
 		}
 
 		// Match Unity ObjectField behavior: clicking the thumbnail only pings the Sprite
@@ -531,6 +550,129 @@ public static class FastGUIInspectorUtility
 			apply(targets, label, setter, (TObject)(UnityEngine.Object)next);
 		}
 		return changed;
+	}
+
+	private static void drawSpritePreview(Sprite sprite, Rect previewRect)
+	{
+		if (sprite == null)
+		{
+			return;
+		}
+		Rect area = new Rect(
+			previewRect.x + 2.0f,
+			previewRect.y + 2.0f,
+			Mathf.Max(0.0f, previewRect.width - 4.0f),
+			Mathf.Max(0.0f, previewRect.height - 4.0f));
+		if (area.width <= 0.0f || area.height <= 0.0f)
+		{
+			return;
+		}
+
+		Rect spriteRect = sprite.rect;
+		if (spriteRect.width <= 0.0f || spriteRect.height <= 0.0f)
+		{
+			return;
+		}
+
+		// Compute the exact fitted rect first so Sprite.border pixel distances can
+		// be projected onto the same area as the preview image.
+		float scale = Mathf.Min(area.width / spriteRect.width, area.height / spriteRect.height);
+		Vector2 drawSize = new Vector2(spriteRect.width * scale, spriteRect.height * scale);
+		Rect drawRect = new Rect(
+			area.center.x - drawSize.x * 0.5f,
+			area.center.y - drawSize.y * 0.5f,
+			drawSize.x,
+			drawSize.y);
+
+		Texture preview = AssetPreview.GetAssetPreview(sprite);
+		if (preview == null)
+		{
+			preview = AssetPreview.GetMiniThumbnail(sprite);
+		}
+		if (preview != null)
+		{
+			GUI.DrawTexture(drawRect, preview, ScaleMode.StretchToFill, true);
+		}
+
+		Vector4 border = sprite.border;
+		if (border.sqrMagnitude <= 0.0f)
+		{
+			return;
+		}
+
+		float left = drawRect.xMin + drawRect.width * Mathf.Clamp01(border.x / spriteRect.width);
+		float right = drawRect.xMax - drawRect.width * Mathf.Clamp01(border.z / spriteRect.width);
+		// GUI coordinates grow downward while Sprite border Y values are bottom/top.
+		float bottom = drawRect.yMax - drawRect.height * Mathf.Clamp01(border.y / spriteRect.height);
+		float top = drawRect.yMin + drawRect.height * Mathf.Clamp01(border.w / spriteRect.height);
+
+		drawSpriteBorderGuide(new Rect(left, drawRect.yMin, 1.0f, drawRect.height), true);
+		drawSpriteBorderGuide(new Rect(right, drawRect.yMin, 1.0f, drawRect.height), true);
+		drawSpriteBorderGuide(new Rect(drawRect.xMin, bottom, drawRect.width, 1.0f), false);
+		drawSpriteBorderGuide(new Rect(drawRect.xMin, top, drawRect.width, 1.0f), false);
+	}
+
+	private static float snapGUIToPhysicalPixel(float value, float pixelsPerPoint)
+	{
+		return Mathf.Round(value * pixelsPerPoint) / pixelsPerPoint;
+	}
+
+	private static void drawSpriteBorderGuide(Rect rect, bool vertical)
+	{
+		// IMGUI coordinates are points, not guaranteed physical pixels. At non-100%
+		// Editor/DPI scaling a 1.0f-wide rect can rasterize differently in X and Y.
+		// Convert all geometry to the physical-pixel grid so both horizontal and
+		// vertical guides are exactly one device pixel thick.
+		float pixelsPerPoint = Mathf.Max(EditorGUIUtility.pixelsPerPoint, 1.0f);
+		float physicalPixel = 1.0f / pixelsPerPoint;
+		float dashLength = 4.0f / pixelsPerPoint;
+		float gapLength = 3.0f / pixelsPerPoint;
+		float endInset = 1.0f / pixelsPerPoint;
+		float step = dashLength + gapLength;
+
+		Color guideColor = new Color(0.92f, 0.92f, 0.92f, 1.0f);
+		if (vertical)
+		{
+			float x = snapGUIToPhysicalPixel(rect.xMin, pixelsPerPoint);
+			float start = snapGUIToPhysicalPixel(rect.yMin + endInset, pixelsPerPoint);
+			float end = snapGUIToPhysicalPixel(rect.yMax - endInset, pixelsPerPoint);
+			if (end <= start)
+			{
+				return;
+			}
+			for (float y = start; y < end; y += step)
+			{
+				float snappedY = snapGUIToPhysicalPixel(y, pixelsPerPoint);
+				float length = Mathf.Min(dashLength, end - snappedY);
+				if (length <= 0.0f)
+				{
+					break;
+				}
+				length = snapGUIToPhysicalPixel(length, pixelsPerPoint);
+				EditorGUI.DrawRect(new Rect(x, snappedY, physicalPixel, length), guideColor);
+			}
+		}
+		else
+		{
+			float y = snapGUIToPhysicalPixel(rect.yMin, pixelsPerPoint);
+			float start = snapGUIToPhysicalPixel(rect.xMin + endInset, pixelsPerPoint);
+			float end = snapGUIToPhysicalPixel(rect.xMax - endInset, pixelsPerPoint);
+			if (end <= start)
+			{
+				return;
+			}
+			for (float x = start; x < end; x += step)
+			{
+				float snappedX = snapGUIToPhysicalPixel(x, pixelsPerPoint);
+				float length = Mathf.Min(dashLength, end - snappedX);
+				if (length <= 0.0f)
+				{
+					break;
+				}
+				length = snapGUIToPhysicalPixel(length, pixelsPerPoint);
+				EditorGUI.DrawRect(new Rect(snappedX, y, length, physicalPixel), guideColor);
+			}
+		}
 	}
 
 	public static bool drawEnum<TTarget, TEnum>(UnityEngine.Object[] targets, string label, Func<TTarget, TEnum> getter, Action<TTarget, TEnum> setter, string tooltip = null)

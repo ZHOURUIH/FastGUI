@@ -42,7 +42,7 @@ public static class FastUIImageUtility
 		Vector4 inner = DataUtility.GetInnerUV(sprite);
 		return new Rect(inner.x, inner.y, inner.z - inner.x, inner.w - inner.y);
 	}
-	public static Vector2 getNativeSize(Sprite sprite)
+	public static Vector2 getNativeSize(Sprite sprite, float pixelsPerUnitMultiplier)
 	{
 		if (sprite == null)
 		{
@@ -55,6 +55,48 @@ public static class FastUIImageUtility
 	{
 		int maxOrigin = method == FastUIImageFillMethod.Horizontal || method == FastUIImageFillMethod.Vertical ? 1 : 3;
 		return Mathf.Clamp(origin, 0, maxOrigin);
+	}
+	// Sliced Fill only has linear semantics. Radial methods are intentionally
+	// treated as Horizontal so switching from Filled -> Sliced never produces
+	// undefined geometry from an old serialized radial setting.
+	public static FastUIImageFillMethod getSlicedFillMethod(FastUIImageFillMethod method)
+	{
+		return method == FastUIImageFillMethod.Vertical
+			? FastUIImageFillMethod.Vertical
+			: FastUIImageFillMethod.Horizontal;
+	}
+	public static int clampSlicedFillOrigin(FastUIImageFillMethod method, int origin)
+	{
+		return Mathf.Clamp(origin, 0, 1);
+	}
+	// Sliced Fill is implemented by shrinking the logical target Rect first and
+	// then rebuilding the 9-slice inside that Rect. This preserves both end borders
+	// (for example rounded progress-bar caps) instead of merely clipping the full
+	// width sliced mesh and losing the far cap until FillAmount reaches 1.
+	public static Rect getSlicedFillRect(Rect rect, FastUIImageFillMethod method, float amount, int origin)
+	{
+		amount = Mathf.Clamp01(amount);
+		method = getSlicedFillMethod(method);
+		origin = clampSlicedFillOrigin(method, origin);
+		if (amount >= 1.0f - EPSILON)
+		{
+			return rect;
+		}
+		if (method == FastUIImageFillMethod.Vertical)
+		{
+			float height = rect.height * amount;
+			if (origin == 1)
+			{
+				return Rect.MinMaxRect(rect.xMin, rect.yMax - height, rect.xMax, rect.yMax);
+			}
+			return Rect.MinMaxRect(rect.xMin, rect.yMin, rect.xMax, rect.yMin + height);
+		}
+		float width = rect.width * amount;
+		if (origin == 1)
+		{
+			return Rect.MinMaxRect(rect.xMax - width, rect.yMin, rect.xMax, rect.yMax);
+		}
+		return Rect.MinMaxRect(rect.xMin, rect.yMin, rect.xMin + width, rect.yMax);
 	}
 	public static void buildSimple(FastUIGeometryBuilder builder, Rect rect, Sprite sprite)
 	{
@@ -105,6 +147,23 @@ public static class FastUIImageUtility
 				addRect(builder, x[xi], y[yi], x[xi + 1], y[yi + 1], u[xi], v[yi], u[xi + 1], v[yi + 1]);
 			}
 		}
+	}
+	public static void buildSliced(
+		FastUIGeometryBuilder builder,
+		Rect rect,
+		Sprite sprite,
+		bool fillCenter,
+		float pixelsPerUnitMultiplier,
+		FastUIImageFillMethod fillMethod,
+		float fillAmount,
+		int fillOrigin)
+	{
+		Rect fillRect = getSlicedFillRect(rect, fillMethod, fillAmount, fillOrigin);
+		if (fillRect.width <= EPSILON || fillRect.height <= EPSILON)
+		{
+			return;
+		}
+		buildSliced(builder, fillRect, sprite, fillCenter, pixelsPerUnitMultiplier);
 	}
 	// Tiled保留Sprite Border：四角保持原尺寸，四条边只沿长轴平铺，中心区域双轴平铺。
 	// 每个轴最多256段，同时限制单个平铺区域最多4096个Quad，防止错误尺寸/PPU把主线程和Mesh容量撑爆。
@@ -264,9 +323,9 @@ public static class FastUIImageUtility
 			Vector2 firstPoint = clockwise ? p1 : p2;
 			Vector2 secondPoint = clockwise ? p2 : p1;
 			builder.AddTriangle(
-				new(pivot.x, pivot.y, 0.0f),
-				new(firstPoint.x, firstPoint.y, 0.0f),
-				new(secondPoint.x, secondPoint.y, 0.0f),
+				new Vector3(pivot.x, pivot.y, 0.0f),
+				new Vector3(firstPoint.x, firstPoint.y, 0.0f),
+				new Vector3(secondPoint.x, secondPoint.y, 0.0f),
 				pivotUV,
 				mapUV(rect, uvRect, firstPoint),
 				mapUV(rect, uvRect, secondPoint)

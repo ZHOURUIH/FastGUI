@@ -280,6 +280,7 @@ public class FastRawImageEditor : FastUIRenderElementEditorBase
 [CanEditMultipleObjects]
 public class FastImageEditor : FastUIRenderElementEditorBase
 {
+	private static readonly string[] SLICED_FILL_METHOD = { "Horizontal", "Vertical" };
 	private static readonly string[] FILL_ORIGIN_HORIZONTAL = { "Left", "Right" };
 	private static readonly string[] FILL_ORIGIN_VERTICAL = { "Bottom", "Top" };
 	private static readonly string[] FILL_ORIGIN_RADIAL90 = { "Bottom Left", "Top Left", "Top Right", "Bottom Right" };
@@ -314,6 +315,27 @@ public class FastImageEditor : FastUIRenderElementEditorBase
 			case FastUIImageType.Simple:
 				break;
 			case FastUIImageType.Sliced:
+				FastGUIInspectorUtility.drawBool<FastImage>(
+					targets,
+					"Fill Center",
+					image => image.getFillCenter(),
+					(image, value) => image.setFillCenter(value));
+				FastGUIInspectorUtility.drawFloat<FastImage>(
+					targets,
+					"Pixels Per Unit Multiplier",
+					image => image.getPixelsPerUnitMultiplier(),
+					(image, value) => image.setPixelsPerUnitMultiplier(value));
+				drawSlicedFillMethod();
+				drawSlicedFillOrigin();
+				FastGUIInspectorUtility.drawSlider<FastImage>(
+					targets,
+					"Fill Amount",
+					image => image.getFillAmount(),
+					(image, value) => image.setFillAmount(value),
+					0.0f,
+					1.0f,
+					"Controls how much of the sliced image is visible. The active region is re-sliced so both end borders remain intact.");
+				break;
 			case FastUIImageType.Tiled:
 				FastGUIInspectorUtility.drawBool<FastImage>(targets, "Fill Center", image => image.getFillCenter(), (image, value) => image.setFillCenter(value));
 				FastGUIInspectorUtility.drawFloat<FastImage>(targets, "Pixels Per Unit Multiplier", image => image.getPixelsPerUnitMultiplier(), (image, value) => image.setPixelsPerUnitMultiplier(value));
@@ -321,10 +343,65 @@ public class FastImageEditor : FastUIRenderElementEditorBase
 			case FastUIImageType.Filled:
 				FastGUIInspectorUtility.drawEnum<FastImage, FastUIImageFillMethod>(targets, "Fill Method", image => image.getFillMethod(), (image, value) => image.setFillMethod(value));
 				drawFillOrigin();
-				FastGUIInspectorUtility.drawFloat<FastImage>(targets, "Fill Amount", image => image.getFillAmount(), (image, value) => image.setFillAmount(value));
+				FastGUIInspectorUtility.drawSlider<FastImage>(
+					targets,
+					"Fill Amount",
+					image => image.getFillAmount(),
+					(image, value) => image.setFillAmount(value),
+					0.0f,
+					1.0f);
 				FastGUIInspectorUtility.drawBool<FastImage>(targets, "Clockwise", image => image.getFillClockwise(), (image, value) => image.setFillClockwise(value));
 				break;
 		}
+	}
+
+	private void drawSlicedFillMethod()
+	{
+		FastGUIInspectorUtility.drawPopup<FastImage>(
+			targets,
+			"Fill Method",
+			image => image.getFillMethod() == FastUIImageFillMethod.Vertical ? 1 : 0,
+			(image, value) => image.setFillMethod(value == 1 ? FastUIImageFillMethod.Vertical : FastUIImageFillMethod.Horizontal),
+			SLICED_FILL_METHOD,
+			"Sliced Fill supports linear Horizontal or Vertical filling while preserving the sliced borders.");
+	}
+
+	private void drawSlicedFillOrigin()
+	{
+		bool vertical = false;
+		bool hasValue = false;
+		bool mixed = false;
+		for (int i = 0; i < targets.Length; ++i)
+		{
+			if (targets[i] is not FastImage image)
+			{
+				continue;
+			}
+			bool currentVertical = image.getFillMethod() == FastUIImageFillMethod.Vertical;
+			if (!hasValue)
+			{
+				vertical = currentVertical;
+				hasValue = true;
+			}
+			else if (vertical != currentVertical)
+			{
+				mixed = true;
+			}
+		}
+		if (!hasValue || mixed)
+		{
+			return;
+		}
+		string[] names = vertical ? FILL_ORIGIN_VERTICAL : FILL_ORIGIN_HORIZONTAL;
+		FastGUIInspectorUtility.drawPopup<FastImage>(
+			targets,
+			"Fill Origin",
+			image => Mathf.Clamp(image.getFillOrigin(), 0, 1),
+			(image, value) => image.setFillOrigin(value),
+			names,
+			vertical
+				? "Chooses whether Sliced Fill grows from Bottom or Top."
+				: "Chooses whether Sliced Fill grows from Left or Right.");
 	}
 
 	private void drawFillOrigin()
