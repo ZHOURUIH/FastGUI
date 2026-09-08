@@ -1,3 +1,6 @@
+本仓库已不再更新
+最新版本请转到https://github.com/ZHOURUIH/MyFramework/tree/master/Packages/com.zhourui.fastgui
+
 # FastGUI 1.4.0
 
 FastGUI 是一个面向 Unity 游戏 UI 的高性能渲染框架。
@@ -51,26 +54,7 @@ FastGUI 依赖：
 新项目需要先安装 EasyECS，再安装 FastGUI。
 
 ### 1.1 安装 EasyECS
-
-在 Unity Package Manager 中选择：
-
-```text
-Add package from git URL...
-```
-
-输入：
-
-```text
-https://github.com/ZHOURUIH/MyFramework.git?path=/Packages/com.zhourui.easyecs
-```
-
-### 1.2 安装 FastGUI
-
-再添加：
-
-```text
-https://github.com/ZHOURUIH/FastGUI.git?path=/Packages/com.zhourui.fastgui
-```
+这里不再提供安装,请转到https://github.com/ZHOURUIH/MyFramework/tree/master/Packages/com.zhourui.fastgui
 
 ---
 
