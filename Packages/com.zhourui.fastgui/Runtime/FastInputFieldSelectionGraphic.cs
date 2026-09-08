@@ -7,10 +7,22 @@ public class FastInputFieldSelectionGraphic : FastUIRenderElement
 	// 选择区域通常只有1~4个Rect，但多行选择时会按需增长；这里按完整Rect连续访问且属于组件本地Scratch，保留小型AoS数组比ECS容器更合适。
 	protected Rect[] mRects = new Rect[4];
 	protected int mRectCount;
-	public override Texture getRenderTexture() { return Texture2D.whiteTexture; }
-	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.InputFieldSelection; }
-	public int getRectCount() { return mRectCount; }
-	public Rect getRect(int index) { return index >= 0 && index < mRectCount ? mRects[index] : default; }
+	public override Texture getRenderTexture()
+	{
+		return Texture2D.whiteTexture;
+	}
+	public override int getSOACompatibilityID()
+	{
+		return FastUIRenderSOACompatibility.InputFieldSelection;
+	}
+	public int getRectCount()
+	{
+		return mRectCount;
+	}
+	public Rect getRect(int index)
+	{
+		return index >= 0 && index < mRectCount ? mRects[index] : default;
+	}
 	public void setRects(Rect[] rects, int count)
 	{
 		count = Mathf.Max(count, 0);
@@ -71,7 +83,7 @@ public class FastInputFieldSelectionGraphic : FastUIRenderElement
 			builder.AddQuad(bottomLeft, topLeft, topRight, bottomRight, Vector2.zero, Vector2.up, Vector2.one, Vector2.right);
 		}
 	}
-	protected void ensureRectCapacity(int required)
+	private void ensureRectCapacity(int required)
 	{
 		if (required <= mRects.Length)
 		{

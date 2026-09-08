@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Unity.Profiling;
 using UnityEngine;
 
 // FastCanvas的可见性状态子系统。
@@ -24,11 +23,26 @@ public sealed class FastUIVisibilitySystem
 		mPreviousHiddenRenderRanges = new FastUIRangeData_ECSList(capacity);
 		mPreviousIndexHiddenRenderRanges = new FastUIRangeData_ECSList(capacity);
 	}
-	public FastUIRangeData_ECSList getDrawHiddenRanges() { return mHiddenRenderRanges; }
-	public FastUIRangeData_ECSList getIndexHiddenRanges() { return mIndexHiddenRenderRanges; }
-	public int getHiddenRootCount() { return mHiddenRoots.Count + mManagedHiddenRoots.Count; }
-	public int getHiddenRangeCount() { return mHiddenRenderRanges.Count + mIndexHiddenRenderRanges.Count; }
-	public bool isDirty() { return mDirty; }
+	public FastUIRangeData_ECSList getDrawHiddenRanges()
+	{
+		return mHiddenRenderRanges;
+	}
+	public FastUIRangeData_ECSList getIndexHiddenRanges()
+	{
+		return mIndexHiddenRenderRanges;
+	}
+	public int getHiddenRootCount()
+	{
+		return mHiddenRoots.Count + mManagedHiddenRoots.Count;
+	}
+	public int getHiddenRangeCount()
+	{
+		return mHiddenRenderRanges.Count + mIndexHiddenRenderRanges.Count;
+	}
+	public bool isDirty()
+	{
+		return mDirty;
+	}
 	public bool resolveEmptyDirtyState(ref FastUIFrameStats stats)
 	{
 		if (!mDirty || hasHierarchyState())
@@ -156,7 +170,7 @@ public sealed class FastUIVisibilitySystem
 			FastUIRangeUtility.merge(mIndexHiddenRenderRanges);
 			appendIndexDirtyRanges(mPreviousIndexHiddenRenderRanges, indexDirtyRanges, renderElements.Count);
 			appendIndexDirtyRanges(mIndexHiddenRenderRanges, indexDirtyRanges, renderElements.Count);
-		
+
 		mDirty = false;
 		mValidateManagedRoots = false;
 		stats.mVisibilityRebuilt = true;

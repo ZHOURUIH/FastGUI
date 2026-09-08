@@ -20,7 +20,10 @@ public static class FastSOAEditorAdvisor
 			mMaterial = element != null ? element.getMaterial() : null;
 			mTexture = element != null ? element.getRenderTexture() : null;
 		}
-		public bool equals(BatchKey other) { return mCompatibilityID == other.mCompatibilityID && mMaterial == other.mMaterial && mTexture == other.mTexture; }
+		public bool equals(BatchKey other)
+		{
+			return mCompatibilityID == other.mCompatibilityID && mMaterial == other.mMaterial && mTexture == other.mTexture;
+		}
 	}
 	private sealed class SparseRoleCandidate
 	{
@@ -29,7 +32,10 @@ public static class FastSOAEditorAdvisor
 		public readonly List<SparseRoleCandidate> mOutgoing = new();
 		public int mIndegree;
 		public bool mEmitted;
-		public SparseRoleCandidate(int compatibilityID) { mCompatibilityID = compatibilityID; }
+		public SparseRoleCandidate(int compatibilityID)
+		{
+			mCompatibilityID = compatibilityID;
+		}
 	}
 	private const int MIN_RECORD_COUNT = 3;
 	private const int MIN_ELEMENT_COUNT_PER_RECORD = 2;
@@ -124,7 +130,7 @@ public static class FastSOAEditorAdvisor
 			bool needsChange = existingGroup == null || existingGroup.getStructureMode() != suggestedMode;
 			if (modeSupportedHere && needsChange)
 			{
-				int instanceID = root.GetInstanceID();
+				int instanceID = FastUnityObjectIDUtility.getLegacyIntID(root);
 				mCurrentCandidates.Add(instanceID);
 				if (mWarnedCandidates.Add(instanceID))
 				{
@@ -169,7 +175,7 @@ public static class FastSOAEditorAdvisor
 		{
 			return;
 		}
-		Dictionary<FastUIRenderElement, int> orderMap = new(canvasOrder.Count);
+		FastDictionary<FastUIRenderElement, int> orderMap = new(canvasOrder.Count);
 		for (int i = 0; i < canvasOrder.Count; ++i)
 		{
 			if (canvasOrder[i] != null && !orderMap.ContainsKey(canvasOrder[i]))
@@ -216,7 +222,7 @@ public static class FastSOAEditorAdvisor
 			{
 				continue;
 			}
-			long pairKey = makePairKey(first.mGroup.GetInstanceID(), second.mGroup.GetInstanceID());
+			long pairKey = makePairKey(FastUnityObjectIDUtility.getLegacyIntID(first.mGroup), FastUnityObjectIDUtility.getLegacyIntID(second.mGroup));
 			mCurrentAdjacentPairs.Add(pairKey);
 			if (!mWarnedAdjacentPairs.Add(pairKey))
 			{
@@ -230,7 +236,7 @@ public static class FastSOAEditorAdvisor
 				"。如果确认两个Group之间不存在必须保持的绘制层级依赖，请在双方开启‘允许相邻SOA合并’；这里只分析Batch收益，不做空间重叠检测，也不会自动修改.", first.mGroup);
 		}
 	}
-	private static bool tryBuildAdjacentCandidate(FastSOARenderGroup group, FastCanvas canvas, Dictionary<FastUIRenderElement, int> orderMap,
+	private static bool tryBuildAdjacentCandidate(FastSOARenderGroup group, FastCanvas canvas, FastDictionary<FastUIRenderElement, int> orderMap,
 		out AdjacentGroupCandidate candidate)
 	{
 		candidate = null;
@@ -421,7 +427,7 @@ public static class FastSOAEditorAdvisor
 		out List<SparseRoleCandidate> orderedRoles)
 	{
 		orderedRoles = new();
-		Dictionary<string, SparseRoleCandidate> roleMap = new();
+		FastDictionary<string, SparseRoleCandidate> roleMap = new();
 		List<SparseRoleCandidate> roles = new();
 		for (int recordIndex = 0; recordIndex < records.Count; ++recordIndex)
 		{

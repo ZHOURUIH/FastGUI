@@ -1,19 +1,26 @@
-# FastGUI 1.4.0
+# FastGUI 2.0.0
 
-FastGUI 是一个面向 Unity 游戏 UI 的高性能渲染框架。
+FastGUI 是一个面向 Unity 游戏 UI 与大规模 2D Sprite 场景的高性能渲染框架。
 
-它保留常规的：
+2.0.0 主要包含两部分：
+
+- **FastGUI UI**：使用 `FastCanvas / FastImage / FastText / FastRawImage` 等组件替代 UGUI 的高频重建路径。
+- **FastSpriteRenderer**：面向大量 Sprite 的高性能渲染组件，用于替代原生 `SpriteRenderer` 的高 CPU 开销场景。
+
+FastGUI 仍然保留常规的：
 
 ```text
 GameObject
-RectTransform
+RectTransform / Transform
 Component
 Hierarchy
 Inspector
 Prefab
 ```
 
-工作流，但不依赖 UGUI 的 `Graphic / Canvas` 重建链路，而是由 `FastCanvas` 集中维护：
+开发工作流。
+
+UI 部分不依赖 UGUI 的 `Graphic / Canvas` 重建链路，而由 `FastCanvas` 集中维护：
 
 ```text
 Geometry
@@ -26,11 +33,13 @@ Index Stream
 GPU Buffer
 ```
 
+FastSpriteRenderer 则针对大量 Sprite 的 Transform、Sprite、排序、动画和批量提交进行集中处理，并在支持的平台使用 GPU Driven 路径。
+
 FastGUI 的目标很直接：
 
-> **保留接近 UGUI 的开发体验，同时显著降低大型、动态 UI 的 CPU 更新成本。**
+> **尽量保留 Unity 原有的开发体验，同时显著降低大型动态 UI 和大规模 2D Sprite 场景的 CPU 渲染成本。**
 
-当前正式版本：**1.4.0**
+当前正式版本：**2.0.0**
 
 UPM 包名：
 
@@ -39,7 +48,6 @@ com.zhourui.fastgui
 ```
 
 ---
-
 ## 1. 安装
 
 FastGUI 依赖：
@@ -246,6 +254,22 @@ TMP Font Asset 驱动的文本组件，针对大量文本更新和重复文本�
 
 轻量 UI 子树显隐，不强制触发整个 GameObject 生命周期。
 
+### 3.9 FastSpriteRenderer
+
+面向大量 2D Sprite 的高性能渲染组件。
+
+它继续使用标准 `GameObject / Transform / Component` 工作流，但把大量 Sprite 的运行时状态、排序和提交集中处理。
+
+2.0.0 的正式真机 Benchmark 中，FastSpriteRenderer 在支持的平台使用 GPU Indirect 路径；不支持时保留 CPU fallback。
+
+典型场景包括：
+
+- MMO / ARPG 场景角色
+- 大量怪物与 NPC
+- 2D 特效
+- 大量动态 Sprite
+- 高频移动、动画和 SortingOrder 变化
+
 ---
 
 ## 4. 为什么 FastGUI 的 CPU 开销更低
@@ -342,21 +366,40 @@ FastText 对：
 
 ### 4.7 Direct GPU Buffer / 局部上传
 
-在支持的平台路径中，FastGUI 尽量只更新发生变化的 Vertex Stream 区域。
+在支持的平台路径中，FastGUI 尽量只更新真正发生变化的 Vertex / Index Stream 区域。
 
-1.4.0 Publication Benchmark 的正式 Runtime：
+Index 使用 Compact Layout，并把逻辑 Index 与最终 Submit Index 分离，避免无意义的全量重建与上传。
+
+### 4.8 FastSpriteRenderer GPU Driven
+
+FastSpriteRenderer 会把大量 Sprite 的运行时状态集中维护，并针对不同变化类型分别处理：
 
 ```text
-VertexBackend = DirectGPUBuffer
-IndexUpload   = MeshCPUCopy
-IndexFormat   = UInt32
+Transform
+Sprite
+Sorting
+Active
+Animation
+Batch
+GPU Upload
 ```
+
+在支持 Compute Shader / GPU Indirect 的平台优先使用 GPU Driven 路径；其他平台保留 fallback。
+
+这种设计的重点不是追求最少 DrawCall，而是降低大量 Sprite 场景中的 CPU 更新、排序和 Render Submission 成本。
 
 ---
 
-# 5. FastGUI 1.4.0 Publication Benchmark
+## 5. Benchmark
 
-FastGUI 1.4.0 使用正式 Android Player 进行了完整 Publication Benchmark。
+本章集中放置 FastGUI 目前公开的完整 Benchmark 数据。
+
+其中：
+
+- **FastGUI UI vs UGUI**：数据来自正式 Android Publication Benchmark。
+- **FastSpriteRenderer vs Unity SpriteRenderer**：数据来自 2.0.0 Final Release 真机 Benchmark。
+
+FastGUI UI 使用正式 Android Player 进行了完整 Publication Benchmark。
 
 测试覆盖：
 
@@ -429,7 +472,7 @@ Spread <= 20%
 
 ---
 
-## 5.2 Benchmark 总结
+## 5.2 FastGUI UI Benchmark 总结
 
 | Benchmark | 结果 |
 |---|---:|
@@ -915,9 +958,9 @@ Valid          = True
 
 ---
 
-## 5.12 Benchmark 最终结论
+## 5.12 FastGUI UI Benchmark 最终结论
 
-FastGUI 1.4.0 在本次正式 Android Publication Benchmark 中：
+FastGUI UI 在本次正式 Android Publication Benchmark 中：
 
 | 类别 | FastGUI 结果 |
 |---|---:|
@@ -946,7 +989,7 @@ FastGUI 1.4.0 在本次正式 Android Publication Benchmark 中：
 | Full Rebind Render Wall | **9.97x** |
 | Wrapped Long Text Weakness | **7.10x** |
 
-所以 1.4.0 的结论不是：
+所以这组 UI Benchmark 的结论不是：
 
 ```text
 FastGUI 在某几个特殊微基准里比 UGUI 快
@@ -988,7 +1031,186 @@ FastGUI 的核心目标就是：
 
 ---
 
-## 5.13 Benchmark 数据边界
+## 5.13 FastSpriteRenderer 2.0.0 测试环境
+
+FastSpriteRenderer 最终 Release Benchmark 使用：
+
+| 项目 | 配置 |
+|---|---|
+| Device | HUAWEI ALP-AL00 |
+| OS | Android 10 / API 29 |
+| CPU | ARM64 |
+| CPU Cores | 8 |
+| RAM | 3648 MB |
+| Unity | 6000.3.21f1 |
+| Scripting Backend | IL2CPP |
+| Build | Release |
+| Stripping | Enabled |
+| Backend | GPU Indirect |
+| Compare | FastSpriteRenderer / Unity SpriteRenderer |
+
+测试使用 ABBA / Fast-Native-Fast 方式降低设备状态和顺序影响。
+
+FastSpriteRenderer 的主要对比指标：
+
+```text
+MainThread Median
+Wall Median / P95
+RenderSubmit CPU
+Mutation
+DrawCalls
+Order Correctness
+```
+
+---
+
+## 5.14 FastSpriteRenderer Quick Benchmark
+
+Quick Suite：
+
+```text
+Cases       14 / 14
+OrderCheck  116 / 0
+```
+
+完整 14 Case：
+
+| Count | Case | MainCPU Fast | Native | Native / Fast | Wall Median F/N | RenderSubmit F/N | Mutation F/N | DrawCalls F/N | OrderCheck |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 1000 | Static | 1.8268 ms | 5.0250 ms | **2.75x** | 17.1087/16.5914 ms | 0.1844/3.8612 ms | 0.0010/0.0013 ms | 3.0/3.0 | 0/0 |
+| 1000 | Move10Percent | 2.2237 ms | 6.9443 ms | **3.12x** | 16.4115/16.5998 ms | 0.2542/5.9886 ms | 0.2362/0.2987 ms | 5.0/5.0 | 0/0 |
+| 1000 | SpriteSwap10Percent | 2.2102 ms | 6.1185 ms | **2.77x** | 16.4821/16.3798 ms | 0.3646/6.0685 ms | 0.1288/0.1351 ms | 5.0/5.0 | 0/0 |
+| 1000 | SortingOrder10Percent | 4.2922 ms | 6.5734 ms | **1.53x** | 16.3615/16.4803 ms | 0.3628/6.7162 ms | 0.1199/0.1077 ms | 5.0/5.0 | 0/0 |
+| 1000 | TiledResize10Percent | 5.2406 ms | 10.8557 ms | **2.07x** | 16.2764/27.9277 ms | 2.2386/8.3917 ms | 0.1234/0.2969 ms | 204.0/8.0 | 0/0 |
+| 1000 | RealGameOrderBoundaryCross | 3.7372 ms | 7.9870 ms | **2.14x** | 15.9190/16.4365 ms | 0.5000/7.1490 ms | 0.0433/0.0331 ms | 19.0/39.1 | 15/0 |
+| 1000 | RealGameOrderGapInsert | 3.7419 ms | 7.7227 ms | **2.06x** | 15.7578/16.4440 ms | 0.5175/7.1682 ms | 0.0295/0.0320 ms | 19.0/39.7 | 15/0 |
+| 1000 | RealGameOrderPingPong | 3.7294 ms | 7.8089 ms | **2.09x** | 15.8617/16.4487 ms | 0.4990/7.1256 ms | 0.0432/0.0331 ms | 19.0/40.1 | 15/0 |
+| 6000 | RealGameGameplayLoop | 5.7573 ms | 16.2979 ms | **2.83x** | 16.2390/16.3242 ms | 0.8536/19.6696 ms | 1.0258/0.7357 ms | 48.0/85.0 | 1/0 |
+| 6000 | RealGameIdle | 3.2331 ms | 13.4414 ms | **4.16x** | 16.4800/16.5053 ms | 0.9131/19.5242 ms | 0.0016/0.0016 ms | 48.0/85.0 | 0/0 |
+| 6000 | RealGameMoveAndSort | 5.3042 ms | 16.5948 ms | **3.13x** | 16.3601/16.9013 ms | 0.6932/19.5964 ms | 0.6104/0.4727 ms | 48.0/85.0 | 1/0 |
+| 6000 | RealGameAnimationStorm | 5.5273 ms | 14.2448 ms | **2.58x** | 16.5073/16.3378 ms | 0.8766/19.9284 ms | 1.6261/1.1483 ms | 48.0/85.0 | 0/0 |
+| 6000 | RealGameDepthSortChurn | 5.7602 ms | 17.7523 ms | **3.08x** | 16.8886/17.6104 ms | 0.8930/19.2919 ms | 0.7261/0.5146 ms | 48.0/85.0 | 1/0 |
+| 6000 | RealGamePoolChurn | 5.6693 ms | 14.7221 ms | **2.60x** | 16.2940/16.2245 ms | 0.8378/19.1758 ms | 2.1472/1.5182 ms | 48.0/85.0 | 1/0 |
+
+Quick Suite 同时覆盖：
+
+- Static
+- Transform Move
+- Sprite Swap
+- SortingOrder
+- Tiled Resize
+- Sorting boundary / gap / ping-pong
+- Gameplay Loop
+- Idle
+- Move + Sort
+- Animation Storm
+- Depth Sort
+- Pool Churn
+
+所有 Correctness Case 均通过。
+
+---
+
+## 5.15 FastSpriteRenderer ProductionScaling Benchmark
+
+ProductionScaling：
+
+```text
+Cases       18 / 18
+OrderCheck   24 / 0
+```
+
+规模：
+
+```text
+10,000
+30,000
+50,000
+```
+
+每个规模均测试 6 个真实场景 Case：
+
+```text
+GameplayLoop
+Idle
+MoveAndSort
+AnimationStorm
+DepthSortChurn
+PoolChurn
+```
+
+完整 18 Case：
+
+| Count | Case | MainCPU Fast | Native | Native / Fast | Wall Median F/N | RenderSubmit F/N | Mutation F/N | DrawCalls F/N | OrderCheck |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 10000 | RealGameGameplayLoop | 5.6674 ms | 21.0932 ms | **3.72x** | 16.7118/20.8951 ms | 0.6117/26.5016 ms | 1.5811/1.2151 ms | 72.0/130.0 | 1/0 |
+| 10000 | RealGameIdle | 3.1401 ms | 17.5109 ms | **5.58x** | 16.4667/19.1739 ms | 1.1904/28.1506 ms | 0.0015/0.0016 ms | 74.0/132.0 | 0/0 |
+| 10000 | RealGameMoveAndSort | 5.4393 ms | 21.5310 ms | **3.96x** | 16.4307/21.1568 ms | 0.6599/27.8446 ms | 0.9610/0.7825 ms | 74.0/132.0 | 1/0 |
+| 10000 | RealGameAnimationStorm | 5.4036 ms | 18.8815 ms | **3.49x** | 16.3836/18.8850 ms | 1.1907/27.4328 ms | 2.1378/1.8100 ms | 74.0/132.0 | 0/0 |
+| 10000 | RealGameDepthSortChurn | 5.6417 ms | 22.9625 ms | **4.07x** | 16.4581/22.5310 ms | 0.9317/27.6724 ms | 1.0937/0.8323 ms | 74.0/132.0 | 1/0 |
+| 10000 | RealGamePoolChurn | 6.8195 ms | 19.5792 ms | **2.87x** | 16.5172/19.4659 ms | 0.6256/27.2959 ms | 3.3802/2.4103 ms | 74.0/132.0 | 1/0 |
+| 30000 | RealGameGameplayLoop | 11.0466 ms | 54.7943 ms | **4.96x** | 16.5857/52.8943 ms | 1.4722/65.3480 ms | 3.8707/4.5560 ms | 204.0/231.0 | 1/0 |
+| 30000 | RealGameIdle | 5.6878 ms | 41.7995 ms | **7.35x** | 16.9993/42.9063 ms | 2.8016/65.0461 ms | 0.0015/0.0021 ms | 204.0/231.0 | 0/0 |
+| 30000 | RealGameMoveAndSort | 9.4581 ms | 52.6482 ms | **5.57x** | 16.3370/50.4763 ms | 1.4151/64.7472 ms | 2.3053/3.0878 ms | 204.0/231.0 | 1/0 |
+| 30000 | RealGameAnimationStorm | 9.4388 ms | 48.1859 ms | **5.11x** | 16.1802/48.0482 ms | 1.6943/64.7901 ms | 4.9512/6.2941 ms | 204.0/231.0 | 0/0 |
+| 30000 | RealGameDepthSortChurn | 9.8891 ms | 59.3302 ms | **6.00x** | 16.2427/58.9902 ms | 1.2581/64.9612 ms | 2.5739/3.3414 ms | 204.0/231.0 | 1/0 |
+| 30000 | RealGamePoolChurn | 13.2263 ms | 50.1333 ms | **3.79x** | 16.0625/50.1138 ms | 1.3857/61.4524 ms | 7.8151/7.8362 ms | 204.0/231.0 | 1/0 |
+| 50000 | RealGameGameplayLoop | 16.5773 ms | 89.5680 ms | **5.40x** | 17.0094/89.5128 ms | 1.9734/97.3010 ms | 6.3593/7.7872 ms | 328.0/232.0 | 1/0 |
+| 50000 | RealGameIdle | 8.1229 ms | 63.3039 ms | **7.79x** | 18.7269/63.5242 ms | 4.4394/97.4797 ms | 0.0016/0.0019 ms | 328.0/232.0 | 0/0 |
+| 50000 | RealGameMoveAndSort | 13.8479 ms | 87.9167 ms | **6.35x** | 16.7084/87.2320 ms | 2.0857/97.5143 ms | 4.1315/5.2548 ms | 328.0/232.0 | 1/0 |
+| 50000 | RealGameAnimationStorm | 14.4492 ms | 73.7865 ms | **5.11x** | 18.0445/73.3224 ms | 2.5338/97.9231 ms | 8.2589/9.9201 ms | 328.0/232.0 | 0/0 |
+| 50000 | RealGameDepthSortChurn | 14.2078 ms | 98.1323 ms | **6.91x** | 16.8021/98.0451 ms | 2.0534/97.1709 ms | 4.9172/5.7194 ms | 328.0/232.0 | 1/0 |
+| 50000 | RealGamePoolChurn | 19.3414 ms | 78.4052 ms | **4.05x** | 18.2172/78.1613 ms | 2.0802/92.8505 ms | 11.9582/12.3049 ms | 328.0/232.0 | 1/0 |
+
+### 5.15.1 50k 代表结果
+
+50k 是最终版本最有代表性的压力规模：
+
+| Case | Fast MainCPU | Native MainCPU | Native / Fast |
+|---|---:|---:|---:|
+| GameplayLoop | **16.5773 ms** | 89.5680 ms | **5.40x** |
+| Idle | **8.1229 ms** | 63.3039 ms | **7.79x** |
+| MoveAndSort | **13.8479 ms** | 87.9167 ms | **6.35x** |
+| AnimationStorm | **14.4492 ms** | 73.7865 ms | **5.11x** |
+| DepthSortChurn | **14.2078 ms** | 98.1323 ms | **6.91x** |
+| PoolChurn | **19.3414 ms** | 78.4052 ms | **4.05x** |
+
+这里最重要的不是单个极端倍率，而是 Gameplay、移动排序、动画、Depth Sort 和 Pool Churn 都保持稳定优势。
+
+---
+
+## 5.16 FastSpriteRenderer 62k VisualFPS
+
+最终 62,000 Sprite 压力测试使用：
+
+```text
+Fast → Native → Fast
+```
+
+结果：
+
+| Target | Stable FPS | Stable Frame |
+|---|---:|---:|
+| FastSpriteRenderer #1 | **42.2 FPS** | 23.70 ms |
+| Unity SpriteRenderer | **8.4 FPS** | 118.83 ms |
+| FastSpriteRenderer #2 | **42.7 FPS** | 23.39 ms |
+
+前后两次 FastSpriteRenderer 非常接近，说明切换 Native 后能够稳定恢复，没有看到明显的状态泄漏或持续性性能衰减。
+
+最终 correctness：
+
+```text
+Quick               14 / 14
+Quick OrderCheck    116 / 0
+
+Production          18 / 18
+Production OrderCheck
+                     24 / 0
+```
+
+---
+
+## 5.17 Benchmark 数据边界
 
 README 中部分极小 Mutation Case 会出现数百倍甚至上万倍的倍率。
 
@@ -1020,7 +1242,7 @@ Render Wall P95
 
 另外本次 Mali-G72 / Vulkan 环境无法获得有效 Unity GPU Frame Timing，因此：
 
-> **FastGUI 1.4.0 不宣称 GPU execution time 一定比 UGUI 更低。**
+> **这组 UI Benchmark 不宣称 GPU execution time 一定比 UGUI 更低。**
 
 能够确认的是：
 
@@ -1127,20 +1349,25 @@ Upload
 8. 使用 `FastSOARenderGroup` 时，应保证重复结构的 RenderOrder 关系可稳定表达；无法安全转换时 FastGUI 会回退普通顺序。
 9. TMP Font Asset / Atlas / Fallback 仍需遵循 TMP 自身资源规则。
 10. 长文本 Wrap / RichText 仍比短文本昂贵。
+11. FastSpriteRenderer 的 GPU Driven 路径依赖目标平台图形能力；不支持时会使用 fallback。
+12. FastSpriteRenderer 的最终性能仍应在目标设备、目标 Sprite 数量、材质数量与实际 Overdraw 下验证。
 
 ---
 
 ## 9. 版本说明
 
-FastGUI 1.4.0 的 Runtime 已收敛到正式生产路径。
+FastGUI **2.0.0** 是当前正式版本。
 
-当前版本重点：
+2.0.0 的重点：
 
 - 保留 FastCanvas 增量渲染架构。
-- 保留 Direct GPU Vertex Buffer 更新路径。
-- Index Upload 使用稳定的 Mesh CPU Copy 路径。
-- Compact Index 为正式生产布局。
-- 保留 Transform / Geometry / Visibility / Clip / Text 的增量路径。
-- Publication Benchmark 已在 Android + IL2CPP + Vulkan 真机完整运行。
-- Benchmark 完成 Creation、Prefab、Clone、31 CPU Case、13 Render Case、10 Image Case、34 Weakness Case 与正确性验证。
+- 保留 Stable Geometry / Independent Dirty Stream / Compact Index 等正式 UI 路径。
+- 保留 Transform / Geometry / Visibility / Clip / Text 的增量更新。
+- 新增并完成 FastSpriteRenderer 正式 Runtime 收敛。
+- FastSpriteRenderer 在支持的平台使用 GPU Indirect / GPU Driven 路径，并保留 fallback。
+- 清理历史实验代码、废弃路径和无意义性能诊断，仅保留轻量 Runtime 埋点。
+- UI Publication Benchmark 的完整历史 Case 数据继续保留在 README。
+- FastSpriteRenderer 2.0.0 已完成 Quick 14 Case、ProductionScaling 18 Case、62k VisualFPS 与 Order Correctness 真机验证。
+
+完整 Benchmark 数据统一见第 5 章。
 

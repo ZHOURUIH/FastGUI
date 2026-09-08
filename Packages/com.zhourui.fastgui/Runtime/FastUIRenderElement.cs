@@ -68,8 +68,14 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	protected int mCachedGeometryLocalToCanvasMatrixVersion;
 	protected int mCachedGeometryPositionTranslationSerial;
 	protected static long sGeometryMatrixPositionTranslationCarryHitCount;
-	public static void resetGeometryMatrixPositionTranslationCarryStats() { sGeometryMatrixPositionTranslationCarryHitCount = 0; }
-	public static long getGeometryMatrixPositionTranslationCarryHitCount() { return sGeometryMatrixPositionTranslationCarryHitCount; }
+	public static void resetGeometryMatrixPositionTranslationCarryStats()
+	{
+		sGeometryMatrixPositionTranslationCarryHitCount = 0;
+	}
+	public static long getGeometryMatrixPositionTranslationCarryHitCount()
+	{
+		return sGeometryMatrixPositionTranslationCarryHitCount;
+	}
 	protected FastMask mAttachedMask;
 	protected FastUIMaskState mMaskState;
 	protected Material mMaskRuntimeMaterial;
@@ -102,7 +108,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		{
 			refreshChangedDataAfterEnable();
 		}
-		mAttachedMask?.notifyGraphicActiveChanged();
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicActiveChanged();
+		}
 		// 大量新建Graphic位于FastRectMask2D下时，逐元素calculateState会重复向上遍历同一Hierarchy。
 		// 首帧ClipSystem本来就会用HierarchyDepthCache统一计算，初次注册直接复用那条路径。
 		if (!initialRegister || mCanvas == null || !mCanvas.tryDeferInitialGraphicMaskRefresh())
@@ -122,12 +131,18 @@ public abstract class FastUIRenderElement : MonoBehaviour
 			return;
 		}
 		setRenderActiveState(false);
-		mAttachedMask?.notifyGraphicActiveChanged();
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicActiveChanged();
+		}
 	}
 	protected virtual void OnDestroy()
 	{
 		releaseMaskRuntimeMaterial();
-		mAttachedMask?.detachGraphic(this);
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.detachGraphic(this);
+		}
 		unregisterCanvas();
 	}
 	protected virtual void OnTransformParentChanged()
@@ -167,8 +182,14 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		else
 		{
 			refreshDirectChildMode();
-			mCanvas?.notifyElementHierarchyOrderChanged(this);
-			mCanvas?.notifyElementTransformDirty(this);
+			if (mCanvas != null)
+			{
+				mCanvas.notifyElementHierarchyOrderChanged(this);
+			}
+			if (mCanvas != null)
+			{
+				mCanvas.notifyElementTransformDirty(this);
+			}
 		}
 		FastMaskUtility.refreshSubtree(transform);
 	}
@@ -196,30 +217,62 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		}
 		refreshLocalGeometryCache();
 		syncLocalTransformCache();
-		mCanvas?.notifyElementGeometryDirty(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementGeometryDirty(this);
+		}
 	}
 	public RectTransform getRectTransform()
 	{
 		ensureInit();
 		return mRectTransform;
 	}
-	public FastCanvas getCanvas() { return mCanvas; }
-	public Material getMaterial() { return mMaterial; }
-	public Color getColor() { return mColor; }
-	public bool isCulled() { return mCull; }
-	public bool isRenderActive() { return mRenderActive; }
-	public bool getVisible() { return mVisible; }
+	public FastCanvas getCanvas()
+	{
+		return mCanvas;
+	}
+	public Material getMaterial()
+	{
+		return mMaterial;
+	}
+	public Color getColor()
+	{
+		return mColor;
+	}
+	public bool isCulled()
+	{
+		return mCull;
+	}
+	public bool isRenderActive()
+	{
+		return mRenderActive;
+	}
+	public bool getVisible()
+	{
+		return mVisible;
+	}
 	public abstract Texture getRenderTexture();
 	public abstract int getSOACompatibilityID();
-	public virtual string getSOACompatibilityName() { return GetType().Name; }
+	public virtual string getSOACompatibilityName()
+	{
+		return GetType().Name;
+	}
 	// matrix参数在RenderOrigin启用后表示World->当前RenderRoot局部几何空间；对外Canvas坐标语义由FastCanvas/FastUIMeshRenderer统一还原。
 	public abstract void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal);
 	// 只有“固定单Quad且整个GeometryRange统一使用一个UV Rect”的元素才返回True。
-	public virtual bool tryGetSimpleUVRect(out Rect uvRect) { uvRect = default; return false; }
+	public virtual bool tryGetSimpleUVRect(out Rect uvRect)
+	{
+		uvRect = default;
+		return false;
+	}
 	// 固定单Quad元素在Rect/Transform变化时可直接更新Position Stream，跳过GeometryBuilder以及Color/UV重复拷贝。
 	public virtual bool tryGetSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
 	{
-		bottomLeft = default; topLeft = default; topRight = default; bottomRight = default; return false;
+		bottomLeft = default; 
+		topLeft = default; 
+		topRight = default; 
+		bottomRight = default; 
+		return false;
 	}
 	public virtual bool tryGetRuntimeSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, bool useCachedLocalState, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
 	{
@@ -234,17 +287,44 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	// 诊断用：0=CanvasDirectIdentity, 1=CanvasDirectAffine, 2=Matrix。正式路径不调用。
 	public int getRuntimeSimpleQuadCachedGeometryMode()
 	{
-		if (!mDirectChildOfCanvas) return 2;
+		if (!mDirectChildOfCanvas)
+		{
+			return 2;
+		}
 		return mCachedLocalRotation == Quaternion.identity && mCachedLocalScale == Vector3.one ? 0 : 1;
 	}
-	public virtual bool requiresTMPVertexLayout() { return false; }
-	public bool hasActiveClip() { return mHasActiveClip; }
-	public bool isClipCullOutside() { return mClipCullOutside; }
-	public virtual void setClipCullOutside(bool outside) { mClipCullOutside = outside; }
-	public FastUIMaskState getMaskState() { return mMaskState; }
-	public bool hasActiveMask() { return mMaskState.mMode != FastUIMaskMaterialMode.None; }
-	public FastMask getAttachedMask() { return mAttachedMask; }
-	public bool isStencilBarrier() { return isStencilBarrierState(mMaskState); }
+	public virtual bool requiresTMPVertexLayout()
+	{
+		return false;
+	}
+	public bool hasActiveClip()
+	{
+		return mHasActiveClip;
+	}
+	public bool isClipCullOutside()
+	{
+		return mClipCullOutside;
+	}
+	public virtual void setClipCullOutside(bool outside)
+	{
+		mClipCullOutside = outside;
+	}
+	public FastUIMaskState getMaskState()
+	{
+		return mMaskState;
+	}
+	public bool hasActiveMask()
+	{
+		return mMaskState.mMode != FastUIMaskMaterialMode.None;
+	}
+	public FastMask getAttachedMask()
+	{
+		return mAttachedMask;
+	}
+	public bool isStencilBarrier()
+	{
+		return isStencilBarrierState(mMaskState);
+	}
 	public bool syncAfterCanvasHierarchyResume(out bool activeChanged, out bool vertexChanged)
 	{
 		mCanvasHierarchySuspended = false;
@@ -273,7 +353,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		FastUIMaskState state = FastMaskUtility.calculateState(this);
 		setMaskState(state);
 	}
-	public void setMaskState(FastUIMaskState state) { setMaskState(state, false); }
+	public void setMaskState(FastUIMaskState state)
+	{
+		setMaskState(state, false);
+	}
 	public void setMaskState(FastUIMaskState state, bool suppressBatchNotify)
 	{
 		if (mMaskState == state)
@@ -287,21 +370,51 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		// Full DrawStructure会在本帧稍后重新读取所有最终Mask状态，此时逐Graphic Batch Patch没有任何价值。
 		if (!suppressBatchNotify)
 		{
-			mCanvas?.notifyElementBatchChanged(this);
+			if (mCanvas != null)
+			{
+				mCanvas.notifyElementBatchChanged(this);
+			}
 		}
 		if (oldBarrier != newBarrier)
 		{
-			mCanvas?.notifyStencilBarrierChanged();
+			if (mCanvas != null)
+			{
+				mCanvas.notifyStencilBarrierChanged();
+			}
 		}
 	}
-	public virtual bool requiresGeometryRebuildForColor() { return false; }
-	public virtual bool geometryControlsVertexColor() { return false; }
-	public virtual bool requiresGeometryRebuildForMatrixTransform() { return false; }
-	public void setHasActiveClip(bool hasClip) { mHasActiveClip = hasClip; }
-	public int getVertexSlot() { return mVertexSlot; }
-	public int getRenderOrderIndex() { return mRenderOrderIndex; }
-	public int getCanvasRenderStart() { return mCanvasRenderStart; }
-	public int getCanvasRenderCount() { return mCanvasRenderCount; }
+	public virtual bool requiresGeometryRebuildForColor()
+	{
+		return false;
+	}
+	public virtual bool geometryControlsVertexColor()
+	{
+		return false;
+	}
+	public virtual bool requiresGeometryRebuildForMatrixTransform()
+	{
+		return false;
+	}
+	public void setHasActiveClip(bool hasClip)
+	{
+		mHasActiveClip = hasClip;
+	}
+	public int getVertexSlot()
+	{
+		return mVertexSlot;
+	}
+	public int getRenderOrderIndex()
+	{
+		return mRenderOrderIndex;
+	}
+	public int getCanvasRenderStart()
+	{
+		return mCanvasRenderStart;
+	}
+	public int getCanvasRenderCount()
+	{
+		return mCanvasRenderCount;
+	}
 	public virtual void setMaterial(Material material)
 	{
 		if (mMaterial == material)
@@ -320,7 +433,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		}
 		mColor = color;
 		markVertexDirty(FastUIDirtyFlags.Color);
-		mAttachedMask?.notifyGraphicColorChanged();
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicColorChanged();
+		}
 	}
 	public virtual void setAlpha(float alpha)
 	{
@@ -330,9 +446,15 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		}
 		mColor.a = alpha;
 		markVertexDirty(FastUIDirtyFlags.Color);
-		mAttachedMask?.notifyGraphicColorChanged();
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicColorChanged();
+		}
 	}
-	public float getAlpha() { return mColor.a; }
+	public float getAlpha()
+	{
+		return mColor.a;
+	}
 	public virtual void cull(bool cull)
 	{
 		if (mCull == cull)
@@ -340,8 +462,14 @@ public abstract class FastUIRenderElement : MonoBehaviour
 			return;
 		}
 		mCull = cull;
-		mCanvas?.notifyElementCullChanged(this);
-		mAttachedMask?.notifyGraphicCullChanged();
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementCullChanged(this);
+		}
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicCullChanged();
+		}
 	}
 	public virtual void setVisible(bool visible)
 	{
@@ -351,7 +479,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		}
 		bool oldVisible = mVisible;
 		mVisible = visible;
-		mCanvas?.notifyElementVisibleChanged(this, oldVisible, visible);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementVisibleChanged(this, oldVisible, visible);
+		}
 	}
 	public void setLocalPosition(Vector3 position)
 	{
@@ -397,7 +528,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mRectTransform.localScale = scale;
 		mCachedLocalScale = scale;
 		mCachedGeometryLocalToCanvasMatrixValid = false;
-		mCanvas?.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
+		}
 	}
 	public void setLocalRotation(Quaternion rotation)
 	{
@@ -410,7 +544,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mRectTransform.localRotation = rotation;
 		mCachedLocalRotation = rotation;
 		mCachedGeometryLocalToCanvasMatrixValid = false;
-		mCanvas?.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
+		}
 	}
 	public void setPivot(Vector2 pivot)
 	{
@@ -464,13 +601,19 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	{
 		ensureInit();
 		syncLocalTransformCache();
-		mCanvas?.notifyElementTransformDirty(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementTransformDirty(this);
+		}
 	}
 	public void notifyTransformMatrixChanged(Matrix4x4 oldLocalToWorld)
 	{
 		ensureInit();
 		syncLocalTransformCache();
-		mCanvas?.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementTransformMatrixChanged(this, oldLocalToWorld, mRectTransform.localToWorldMatrix);
+		}
 	}
 	public void notifyPositionChanged(Vector3 oldLocalPosition)
 	{
@@ -487,9 +630,18 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		ensureInit();
 		refreshLocalGeometryCache();
 		syncLocalTransformCache();
-		mCanvas?.notifyElementGeometryDirty(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementGeometryDirty(this);
+		}
 	}
-	public void notifyHierarchyChanged() { mCanvas?.notifyElementHierarchyOrderChanged(this); }
+	public void notifyHierarchyChanged()
+	{
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementHierarchyOrderChanged(this);
+		}
+	}
 	public void setSiblingIndex(int index)
 	{
 		if (transform.GetSiblingIndex() == index)
@@ -497,7 +649,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 			return;
 		}
 		transform.SetSiblingIndex(index);
-		mCanvas?.notifyElementHierarchyOrderChanged(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementHierarchyOrderChanged(this);
+		}
 	}
 	public void setAsFirstSibling()
 	{
@@ -506,7 +661,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 			return;
 		}
 		transform.SetAsFirstSibling();
-		mCanvas?.notifyElementHierarchyOrderChanged(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementHierarchyOrderChanged(this);
+		}
 	}
 	public void setAsLastSibling()
 	{
@@ -516,14 +674,20 @@ public abstract class FastUIRenderElement : MonoBehaviour
 			return;
 		}
 		transform.SetAsLastSibling();
-		mCanvas?.notifyElementHierarchyOrderChanged(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementHierarchyOrderChanged(this);
+		}
 	}
 	public void refreshCanvas()
 	{
 		ensureInit();
 		registerCanvas();
 	}
-	public virtual Material getSourceRenderMaterial(Material defaultMaterial) { return mMaterial != null ? mMaterial : defaultMaterial; }
+	public virtual Material getSourceRenderMaterial(Material defaultMaterial)
+	{
+		return mMaterial != null ? mMaterial : defaultMaterial;
+	}
 	public Material getRenderMaterial(Material defaultMaterial)
 	{
 		Material sourceMaterial = getSourceRenderMaterial(defaultMaterial);
@@ -543,28 +707,50 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	}
 	public void notifyRenderMaterialPropertiesChanged()
 	{
-		Material sourceMaterial = mMaterial != null ? mMaterial : mCanvas?.getDefaultMaterial();
+		Material sourceMaterial = mMaterial != null ? mMaterial : (mCanvas != null ? mCanvas.getDefaultMaterial() : null);
 		FastUITextRenderMaterialCache.refresh(sourceMaterial);
 		FastUIMaskMaterialCache.refresh(sourceMaterial);
 		releaseMaskRuntimeMaterial();
 		notifyBatchChanged();
 	}
-	public void setVertexSlot(int slot) { mVertexSlot = slot; }
-	public void setRenderOrderIndex(int index) { mRenderOrderIndex = index; }
+	public void setVertexSlot(int slot)
+	{
+		mVertexSlot = slot;
+	}
+	public void setRenderOrderIndex(int index)
+	{
+		mRenderOrderIndex = index;
+	}
 	public void setCanvasRenderRange(int renderStart, int renderCount)
 	{
 		mCanvasRenderStart = renderStart;
 		mCanvasRenderCount = renderCount;
 	}
-	public void notifyAttachedMaskGeometryChanged() { mAttachedMask?.notifyGraphicGeometryChanged(); }
+	public void notifyAttachedMaskGeometryChanged()
+	{
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicGeometryChanged();
+		}
+	}
 	public void refreshTransformCacheFromHierarchyChange()
 	{
 		syncLocalTransformCache();
 		refreshDirectChildMode();
 	}
-	public void refreshPositionCacheFromExternalChange() { mCachedLocalPosition = mRectTransform.localPosition; mCachedGeometryLocalToCanvasMatrixValid = false; }
-	public void refreshTransformCacheFromExternalChange() { syncLocalTransformCache(); }
-	protected Vector3 getRenderOriginOffset() { return mCanvas != null ? mCanvas.getRenderOriginOffset() : Vector3.zero; }
+	public void refreshPositionCacheFromExternalChange()
+	{
+		mCachedLocalPosition = mRectTransform.localPosition;
+		mCachedGeometryLocalToCanvasMatrixValid = false;
+	}
+	public void refreshTransformCacheFromExternalChange()
+	{
+		syncLocalTransformCache();
+	}
+	protected Vector3 getRenderOriginOffset()
+	{
+		return mCanvas != null ? mCanvas.getRenderOriginOffset() : Vector3.zero;
+	}
 	protected Vector3 transformGeometryPoint(Matrix4x4 canvasWorldToLocal, Vector3 localPoint)
 	{
 		if (mDirectChildOfCanvas)
@@ -588,7 +774,10 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		translation = Vector3.zero;
 		return false;
 	}
-	protected Matrix4x4 getGeometryLocalToCanvasMatrix(Matrix4x4 canvasWorldToLocal) { return getGeometryLocalToCanvasMatrix(canvasWorldToLocal, false); }
+	protected Matrix4x4 getGeometryLocalToCanvasMatrix(Matrix4x4 canvasWorldToLocal)
+	{
+		return getGeometryLocalToCanvasMatrix(canvasWorldToLocal, false);
+	}
 	protected Matrix4x4 getGeometryLocalToCanvasMatrix(Matrix4x4 geometryWorldToLocal, bool useCachedMatrix)
 	{
 		Vector3 renderOrigin = getRenderOriginOffset();
@@ -625,13 +814,16 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		matrix.m23 -= renderOrigin.z;
 		return matrix;
 	}
-	public void invalidateCachedGeometryLocalToCanvasMatrix() { mCachedGeometryLocalToCanvasMatrixValid = false; }
+	public void invalidateCachedGeometryLocalToCanvasMatrix()
+	{
+		mCachedGeometryLocalToCanvasMatrixValid = false;
+	}
 	protected Vector3 transformLocalPoint(Vector3 point)
 	{
 		Vector3 scaled = new(point.x * mCachedLocalScale.x, point.y * mCachedLocalScale.y, point.z * mCachedLocalScale.z);
 		return mCachedLocalPosition + mCachedLocalRotation * scaled - getRenderOriginOffset();
 	}
-	protected void calculateCachedSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
+	private void calculateCachedSimpleQuadPositionGeometry(Matrix4x4 canvasWorldToLocal, out Vector3 bottomLeft, out Vector3 topLeft, out Vector3 topRight, out Vector3 bottomRight)
 	{
 		if (mDirectChildOfCanvas)
 		{
@@ -698,7 +890,7 @@ public abstract class FastUIRenderElement : MonoBehaviour
 	}
 	// Rect尺寸变化时，如果当前节点没有可渲染后代，只需更新自身Geometry。
 	// 带可渲染子树的节点仍使用完整Geometry通知，使Anchor/Pivot影响继续正确传播到后代。
-	protected void notifyRectGeometryChanged()
+	private void notifyRectGeometryChanged()
 	{
 		if (mCanvas == null)
 		{
@@ -713,13 +905,25 @@ public abstract class FastUIRenderElement : MonoBehaviour
 			mCanvas.notifyElementGeometryDirty(this);
 		}
 	}
-	protected void markVertexDirty(FastUIDirtyFlags flags) { mCanvas?.markElementDirty(this, flags); }
+	protected void markVertexDirty(FastUIDirtyFlags flags)
+	{
+		if (mCanvas != null)
+		{
+			mCanvas.markElementDirty(this, flags);
+		}
+	}
 	protected void notifyBatchChanged()
 	{
-		mCanvas?.notifyElementBatchChanged(this);
-		mAttachedMask?.notifyGraphicBatchChanged();
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementBatchChanged(this);
+		}
+		if (mAttachedMask != null)
+		{
+			mAttachedMask.notifyGraphicBatchChanged();
+		}
 	}
-	protected void setRenderActiveState(bool active)
+	private void setRenderActiveState(bool active)
 	{
 		if (mRenderActive == active)
 		{
@@ -727,9 +931,12 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		}
 		bool oldActive = mRenderActive;
 		mRenderActive = active;
-		mCanvas?.notifyElementActiveChanged(this, oldActive, active);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementActiveChanged(this, oldActive, active);
+		}
 	}
-	protected bool refreshChangedDataAfterEnable()
+	private bool refreshChangedDataAfterEnable()
 	{
 		if (mRectTransform == null || mCanvas == null || mVertexSlot < 0)
 		{
@@ -786,8 +993,11 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mCloneRegistrationPending = true;
 		return true;
 	}
-	public void clearCloneRegistrationPending() { mCloneRegistrationPending = false; }
-	protected void registerCanvas()
+	public void clearCloneRegistrationPending()
+	{
+		mCloneRegistrationPending = false;
+	}
+	private void registerCanvas()
 	{
 		FastCanvas canvas = findCanvas();
 		if (mCanvas == canvas)
@@ -842,13 +1052,13 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mCanvasRenderCount = 1;
 		mDirectChildOfCanvas = false;
 	}
-	protected FastCanvas findCanvas()
+	private FastCanvas findCanvas()
 	{
 		// GetComponentInParent在Unity原生侧一次完成祖先遍历；自定义单Canvas IsChildOf路径实测创建成本更高，因此使用原生最近祖先查找。
 		Transform parent = mRectTransform != null ? mRectTransform.parent : transform.parent;
 		return parent != null ? parent.GetComponentInParent<FastCanvas>(true) : null;
 	}
-	protected void refreshDirectChildMode()
+	private void refreshDirectChildMode()
 	{
 		mCachedGeometryLocalToCanvasMatrixValid = false;
 		mDirectChildOfCanvas = mCanvas != null && mRectTransform != null && mRectTransform.parent == mCanvas.transform;
@@ -876,5 +1086,8 @@ public abstract class FastUIRenderElement : MonoBehaviour
 		mInitialized = true;
 		// 此时Canvas尚未绑定，refreshDirectChildMode必然得到false；registerCanvas绑定后会统一刷新。
 	}
-	private bool isStencilBarrierState(FastUIMaskState state) { return state.mMode == FastUIMaskMaterialMode.Writer || state.mMode == FastUIMaskMaterialMode.Pop; }
+	private bool isStencilBarrierState(FastUIMaskState state)
+	{
+		return state.mMode == FastUIMaskMaterialMode.Writer || state.mMode == FastUIMaskMaterialMode.Pop;
+	}
 }

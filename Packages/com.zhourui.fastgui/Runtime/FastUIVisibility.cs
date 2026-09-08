@@ -14,12 +14,12 @@ public class FastUIVisibility : MonoBehaviour
 	protected RectTransform mRectTransform;
 	protected FastCanvas mCanvas;
 	protected bool mInitialized;
-	protected void Awake()
+	private void Awake()
 	{
 		// Active对象创建后OnEnable会立即完成Canvas绑定，Awake只初始化，避免每个Item重复Hierarchy查找。
 		ensureInit();
 	}
-	protected void OnEnable()
+	private void OnEnable()
 	{
 		ensureInit();
 		if (!FastUICloneUtility.tryBindVisibility(this))
@@ -27,7 +27,7 @@ public class FastUIVisibility : MonoBehaviour
 			refreshCanvas();
 		}
 	}
-	protected void OnDestroy()
+	private void OnDestroy()
 	{
 		if (mCanvas != null)
 		{
@@ -35,7 +35,7 @@ public class FastUIVisibility : MonoBehaviour
 		}
 		mCanvas = null;
 	}
-	protected void OnTransformParentChanged()
+	private void OnTransformParentChanged()
 	{
 		if (!mInitialized)
 		{
@@ -46,7 +46,10 @@ public class FastUIVisibility : MonoBehaviour
 			refreshCanvas();
 		}
 	}
-	public bool getVisible() { return mVisible; }
+	public bool getVisible()
+	{
+		return mVisible;
+	}
 	public void setVisible(bool visible)
 	{
 		if (mVisible == visible)
@@ -64,7 +67,10 @@ public class FastUIVisibility : MonoBehaviour
 		ensureInit();
 		return mRectTransform;
 	}
-	public FastCanvas getCanvas() { return mCanvas; }
+	public FastCanvas getCanvas()
+	{
+		return mCanvas;
+	}
 	public bool bindCloneCanvas(FastCanvas canvas)
 	{
 		ensureInit();
@@ -102,11 +108,11 @@ public class FastUIVisibility : MonoBehaviour
 			mCanvas.setVisibilityRootVisible(mRectTransform, mVisible);
 		}
 	}
-	protected FastCanvas findCanvas()
+	private FastCanvas findCanvas()
 	{
 		return (mRectTransform != null ? (Component)mRectTransform : this).GetComponentInParent<FastCanvas>(true);
 	}
-	protected void ensureInit()
+	private void ensureInit()
 	{
 		if (mInitialized)
 		{

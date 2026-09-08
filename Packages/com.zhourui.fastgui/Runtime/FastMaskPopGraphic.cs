@@ -16,13 +16,22 @@ public class FastMaskPopGraphic : FastUIRenderElement
 		markVertexDirty(FastUIDirtyFlags.AllVertex);
 		notifyBatchChanged();
 	}
-	public FastUIRenderElement getSource() { return mSource; }
-	public override Texture getRenderTexture() { return mSource != null ? mSource.getRenderTexture() : Texture2D.whiteTexture; }
+	public FastUIRenderElement getSource()
+	{
+		return mSource;
+	}
+	public override Texture getRenderTexture()
+	{
+		return mSource != null ? mSource.getRenderTexture() : Texture2D.whiteTexture;
+	}
 	public override Material getSourceRenderMaterial(Material defaultMaterial)
 	{
 		return mSource != null ? mSource.getSourceRenderMaterial(defaultMaterial) : base.getSourceRenderMaterial(defaultMaterial);
 	}
-	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.MaskPop; }
+	public override int getSOACompatibilityID()
+	{
+		return FastUIRenderSOACompatibility.MaskPop;
+	}
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{
 		if (mSource == null)
@@ -32,8 +41,13 @@ public class FastMaskPopGraphic : FastUIRenderElement
 		}
 		mSource.buildGeometry(builder, canvasWorldToLocal);
 	}
-	public override void refreshMaskStateFromHierarchy() { }
-	public void setPopState(FastUIMaskState state) { setMaskState(state); }
+	public override void refreshMaskStateFromHierarchy()
+	{
+	}
+	public void setPopState(FastUIMaskState state)
+	{
+		setMaskState(state);
+	}
 	public void syncSourceColor()
 	{
 		if (mSource == null)
@@ -48,7 +62,10 @@ public class FastMaskPopGraphic : FastUIRenderElement
 		mColor = color;
 		markVertexDirty(FastUIDirtyFlags.Color);
 	}
-	public void notifySourceGeometryChanged() { markVertexDirty(FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform); }
+	public void notifySourceGeometryChanged()
+	{
+		markVertexDirty(FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform);
+	}
 	public void notifySourceBatchChanged()
 	{
 		releaseMaskRuntimeMaterial();

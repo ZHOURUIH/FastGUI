@@ -41,17 +41,50 @@ public sealed class FastUIClipSystem
 	private int mClippedElementCount;
 	private int mLastHierarchyNodeCount;
 	private int mClipCullOutsideCount;
-	public int getClipRootCount() { return mClipRects.Count; }
-	public int getClippedElementCount() { return mClippedElementCount; }
-	public int getLastHierarchyNodeCount() { return mLastHierarchyNodeCount; }
-	public int getClipCullOutsideCount() { return mClipCullOutsideCount; }
-	public bool isStructureDirty() { return mStructureDirty; }
-	public int getLastCullFullScanElementCount() { return mLastCullFullScanElementCount; }
-	public int getLastCullIncrementalElementCount() { return mLastCullIncrementalElementCount; }
-	public int getLastCullCachedClipBoundsElementCount() { return mLastCullCachedClipBoundsElementCount; }
-	public int getLastTranslationElementCount() { return mLastTranslationElementCount; }
-	public int getLastTranslationRangeCount() { return mLastTranslationRangeCount; }
-	public bool getLastCullDeferredLargeTranslation() { return mLastCullDeferredLargeTranslation; }
+	public int getClipRootCount()
+	{
+		return mClipRects.Count;
+	}
+	public int getClippedElementCount()
+	{
+		return mClippedElementCount;
+	}
+	public int getLastHierarchyNodeCount()
+	{
+		return mLastHierarchyNodeCount;
+	}
+	public int getClipCullOutsideCount()
+	{
+		return mClipCullOutsideCount;
+	}
+	public bool isStructureDirty()
+	{
+		return mStructureDirty;
+	}
+	public int getLastCullFullScanElementCount()
+	{
+		return mLastCullFullScanElementCount;
+	}
+	public int getLastCullIncrementalElementCount()
+	{
+		return mLastCullIncrementalElementCount;
+	}
+	public int getLastCullCachedClipBoundsElementCount()
+	{
+		return mLastCullCachedClipBoundsElementCount;
+	}
+	public int getLastTranslationElementCount()
+	{
+		return mLastTranslationElementCount;
+	}
+	public int getLastTranslationRangeCount()
+	{
+		return mLastTranslationRangeCount;
+	}
+	public bool getLastCullDeferredLargeTranslation()
+	{
+		return mLastCullDeferredLargeTranslation;
+	}
 	public bool shouldDeferCullForLargeTranslation()
 	{
 		if (mTranslatedElementCountThisFrame <= 0 || mClippedElementCount <= 0)
@@ -201,12 +234,12 @@ public sealed class FastUIClipSystem
 		mLastHierarchyNodeCount = nodeCount;
 		mNodePackedDepths.Clear();
 		mNodeFlags.Clear();
-		mNodePackedDepths.EnsureCount(nodeCount, 0);
-		mNodeFlags.EnsureCount(nodeCount, 0);
+		mNodePackedDepths.EnsureCount(nodeCount);
+		mNodeFlags.EnsureCount(nodeCount);
 		mNodeClipBounds.Clear();
 		mNodeHasClipBounds.Clear();
 		mNodeClipBounds.EnsureCount(nodeCount);
-		mNodeHasClipBounds.EnsureCount(nodeCount, false);
+		mNodeHasClipBounds.EnsureCount(nodeCount);
 		if (mNodeClipRefs.Length < nodeCount)
 		{
 			mNodeClipRefs = new FastRectMask2D[Mathf.NextPowerOfTwo(Mathf.Max(nodeCount, 1))];
@@ -842,7 +875,7 @@ public sealed class FastUIClipSystem
 			return false;
 		}
 		mNodeClipBounds.EnsureCount(nodeCount);
-		mNodeHasClipBounds.EnsureCount(nodeCount, false);
+		mNodeHasClipBounds.EnsureCount(nodeCount);
 		var parentIndices = nodes.getParentIndexColumn();
 		var nodeFlags = mNodeFlags.getValueColumn();
 		var packedDepths = mNodePackedDepths.getValueColumn();
@@ -935,9 +968,18 @@ public sealed class FastUIClipSystem
 		}
 		element.setMaskState(readerDepth > 0 ? FastUIMaskState.reader(Mathf.Min(readerDepth, FastMaskUtility.MAX_MASK_DEPTH)) : default, suppressBatchNotify);
 	}
-	private int packDepth(int maskDepth, int clipDepth) { return (maskDepth & DEPTH_MASK) | ((clipDepth & DEPTH_MASK) << CLIP_DEPTH_SHIFT); }
-	private int getMaskDepth(int packedDepth) { return packedDepth & DEPTH_MASK; }
-	private int getClipDepth(int packedDepth) { return (packedDepth >> CLIP_DEPTH_SHIFT) & DEPTH_MASK; }
+	private int packDepth(int maskDepth, int clipDepth)
+	{
+		return (maskDepth & DEPTH_MASK) | ((clipDepth & DEPTH_MASK) << CLIP_DEPTH_SHIFT);
+	}
+	private int getMaskDepth(int packedDepth)
+	{
+		return packedDepth & DEPTH_MASK;
+	}
+	private int getClipDepth(int packedDepth)
+	{
+		return (packedDepth >> CLIP_DEPTH_SHIFT) & DEPTH_MASK;
+	}
 	private void removeInvalidClips(FastCanvas owner)
 	{
 		for (int i = mClipRects.Count - 1; i >= 0; --i)

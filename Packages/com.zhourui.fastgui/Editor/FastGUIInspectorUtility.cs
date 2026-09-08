@@ -5,7 +5,7 @@ using UnityEngine;
 
 public static class FastGUIInspectorUtility
 {
-	private static readonly Dictionary<string, string> TOOLTIP_MAP = new Dictionary<string, string>(StringComparer.Ordinal)
+	private static readonly FastDictionary<string, string> TOOLTIP_MAP = new FastDictionary<string, string>(StringComparer.Ordinal)
 	{
 		{ "Source Image", "The Sprite used to render this image." },
 		{ "Texture", "The Texture used to render this Raw Image." },

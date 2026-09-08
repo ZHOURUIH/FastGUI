@@ -4144,7 +4144,6 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		return renderer.isPositionUnsafeBackend() &&
 			renderer.isPositionDeltaUnsafeBackend() &&
-			renderer.isDynamicRunDecisionUnsafeBackend() &&
 			renderer.isIntUnsafeBackend() &&
 			renderer.isBoolUnsafeBackend() &&
 			renderer.isRangeUnsafeBackend() &&
@@ -4152,7 +4151,6 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			renderer.isUVUnsafeBackend() &&
 			renderer.isGeometryRangeUnsafeBackend() &&
 			renderer.isBatchRunUnsafeBackend() &&
-			renderer.isSpatialRunUnsafeBackend() &&
 			renderer.isDrawRunUnsafeBackend() &&
 			renderer.isSubMeshDescriptorUnsafeBackend() &&
 			mFastCanvas.isTransformNodeUnsafeBackend();

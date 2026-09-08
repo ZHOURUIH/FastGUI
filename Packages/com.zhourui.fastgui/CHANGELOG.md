@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.0] - 2026-09-07
+
+- FastSpriteRenderer 正式完成 GPU Indirect、增量更新、批处理与大规模排序优化。
+- 清理历史实验路径和诊断代码，Runtime 进入 Release Freeze。
+- 50k 真机场景 MainCPU 相比 Native SpriteRenderer 约 **4.05x ~ 7.79x**。
+- 62k VisualFPS：Fast **42.2 / 42.7 FPS**，Native **8.4 FPS**。
+- Quick `14/14`、ProductionScaling `18/18`，OrderCheck 全部通过。
+
 ## [1.4.0] - 2026-08-28
 
 ### Runtime

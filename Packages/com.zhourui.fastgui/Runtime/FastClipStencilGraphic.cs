@@ -17,22 +17,48 @@ public class FastClipStencilGraphic : FastUIRenderElement
 			unregisterCanvas();
 		}
 	}
-	public FastRectMask2D getSource() { return mSource; }
-	public bool isWriter() { return mWriter; }
-	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.ClipStencil; }
+	public FastRectMask2D getSource()
+	{
+		return mSource;
+	}
+	public bool isWriter()
+	{
+		return mWriter;
+	}
+	public override int getSOACompatibilityID()
+	{
+		return FastUIRenderSOACompatibility.ClipStencil;
+	}
 	public void setSource(FastRectMask2D source, bool writer)
 	{
 		mSource = source;
 		mWriter = writer;
 		mColor = Color.white;
 		markVertexDirty(FastUIDirtyFlags.AllVertex);
-		mCanvas?.notifyElementBatchChanged(this);
+		if (mCanvas != null)
+		{
+			mCanvas.notifyElementBatchChanged(this);
+		}
 	}
-	public void setStencilState(FastUIMaskState state) { setMaskState(state); }
-	public void notifySourceGeometryChanged() { markVertexDirty(FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform); }
-	public override Texture getRenderTexture() { return Texture2D.whiteTexture; }
-	public override Material getSourceRenderMaterial(Material defaultMaterial) { return defaultMaterial; }
-	public override void refreshMaskStateFromHierarchy() { }
+	public void setStencilState(FastUIMaskState state)
+	{
+		setMaskState(state);
+	}
+	public void notifySourceGeometryChanged()
+	{
+		markVertexDirty(FastUIDirtyFlags.Geometry | FastUIDirtyFlags.Transform);
+	}
+	public override Texture getRenderTexture()
+	{
+		return Texture2D.whiteTexture;
+	}
+	public override Material getSourceRenderMaterial(Material defaultMaterial)
+	{
+		return defaultMaterial;
+	}
+	public override void refreshMaskStateFromHierarchy()
+	{
+	}
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{
 		if (mSource == null)

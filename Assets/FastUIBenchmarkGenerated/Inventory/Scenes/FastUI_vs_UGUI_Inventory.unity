@@ -148,6 +148,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f7e619bbdc8bd17467cbda86f5e1ee95, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FastUIUGUIInventoryBenchmark
+  mBenchmarkProfile: 0
+  mForcePublicationProfile: 1
   mRunLargePrefabLoadBenchmark: 1
   mTextureA: {fileID: 2800000, guid: 15082e4e46a9a54458f402c982e87360, type: 3}
   mTextureB: {fileID: 2800000, guid: 5ec65640fb4e24b44b4bac7fff0c8daf, type: 3}
@@ -206,20 +208,25 @@ MonoBehaviour:
   mAutoBenchmark: 1
   mFastEnableSOA: 1
   mFastEnableSuggestedSOA: 1
+  mFastEnableAdjacentSOAMerge: 1
   mRunSparseSOAValidation: 1
   mRunSparseSOANegativeValidation: 1
   mRunNestedSOAValidation: 1
   mRunRenderValidation: 1
-  mLogFastCPUStageBreakdown: 1
   mLogEndToEndFrameTime: 1
   mLogRenderCheckpoints: 1
   mValidationTimeout: 10
   mFastRenderDrawCallAbortThreshold: 512
-  mRunCompactIndexCalibration: 1
   mRunRenderDiagnosis: 1
   mRenderWarmupFrames: 30
   mRenderSampleFrames: 120
   mGPUPrimeFrames: 8
+  mRunGPUWarmStateRepeatValidation: 1
+  mGPUMeasurementBaselineWarmupFrames: 10
+  mGPUMeasurementBaselineSampleFrames: 60
+  mGPUMeasurementBaselinePrimeFrames: 4
+  mGPUMeasurementFloorToleranceMS: 0.5
+  mGPUMeasurementFloorTolerancePercent: 3
   mCppCompilerConfigurationTag: Master
   mShowBenchmarkCompleteScreen: 1
   mBenchmarkCompleteFontSize: 72

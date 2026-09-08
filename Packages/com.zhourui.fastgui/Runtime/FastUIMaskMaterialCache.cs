@@ -9,7 +9,7 @@ public static class FastUIMaskMaterialCache
 		public FastUIMaskState mState;
 		public Key(Material source, FastUIMaskState state)
 		{
-			mSourceID = source != null ? source.GetInstanceID() : 0;
+			mSourceID = FastUnityObjectIDUtility.getLegacyIntID(source);
 			mState = state;
 		}
 		public override int GetHashCode()
@@ -19,8 +19,14 @@ public static class FastUIMaskMaterialCache
 				return mSourceID * 397 ^ mState.GetHashCode();
 			}
 		}
-		public bool Equals(Key other) { return mSourceID == other.mSourceID && mState == other.mState; }
-		public override bool Equals(object obj) { return obj is Key other && Equals(other); }
+		public readonly bool Equals(Key other)
+		{
+			return mSourceID == other.mSourceID && mState == other.mState;
+		}
+		public override readonly bool Equals(object obj)
+		{
+			return obj is Key other && Equals(other);
+		}
 	}
 	private sealed class Entry
 	{
@@ -28,7 +34,7 @@ public static class FastUIMaskMaterialCache
 		public Material mMaterial;
 		public int mReferenceCount;
 	}
-	private static readonly Dictionary<Key, Entry> mEntries = new();
+	private static readonly FastDictionary<Key, Entry> mEntries = new();
 	private static readonly HashSet<int> mUnsupportedShaderIDs = new();
 	private static Material mUGUIDefaultMaterial;
 	private static bool mUGUIDefaultMaterialErrorReported;
@@ -121,7 +127,10 @@ public static class FastUIMaskMaterialCache
 			applyState(entry.mMaterial, pair.Key.mState);
 		}
 	}
-	public static int getCachedMaterialCount() { return mEntries.Count; }
+	public static int getCachedMaterialCount()
+	{
+		return mEntries.Count;
+	}
 	public static bool isMaterialSupported(Material source)
 	{
 		if (source == null)
@@ -220,7 +229,7 @@ public static class FastUIMaskMaterialCache
 		{
 			return;
 		}
-		int shaderID = source.shader.GetInstanceID();
+		int shaderID = FastUnityObjectIDUtility.getLegacyIntID(source.shader);
 		if (!mUnsupportedShaderIDs.Add(shaderID))
 		{
 			return;

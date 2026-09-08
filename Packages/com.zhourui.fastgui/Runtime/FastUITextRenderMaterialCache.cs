@@ -12,18 +12,24 @@ public static class FastUITextRenderMaterialCache
 		public int mTextureID;
 		public Key(Material source, Texture texture)
 		{
-			mSourceID = source != null ? source.GetInstanceID() : 0;
-			mTextureID = texture != null ? texture.GetInstanceID() : 0;
+			mSourceID = FastUnityObjectIDUtility.getLegacyIntID(source);
+			mTextureID = FastUnityObjectIDUtility.getLegacyIntID(texture);
 		}
-		public override int GetHashCode()
+		public override readonly int GetHashCode()
 		{
 			unchecked
 			{
 				return mSourceID * 397 ^ mTextureID;
 			}
 		}
-		public bool Equals(Key other) { return mSourceID == other.mSourceID && mTextureID == other.mTextureID; }
-		public override bool Equals(object obj) { return obj is Key other && Equals(other); }
+		public readonly bool Equals(Key other)
+		{
+			return mSourceID == other.mSourceID && mTextureID == other.mTextureID;
+		}
+		public override readonly bool Equals(object obj)
+		{
+			return obj is Key other && Equals(other);
+		}
 	}
 	private sealed class Entry
 	{
@@ -31,8 +37,7 @@ public static class FastUITextRenderMaterialCache
 		public Texture mTexture;
 		public Material mRuntime;
 	}
-	private const float EFFECT_EPSILON = 0.000001f;
-	private static readonly Dictionary<Key, Entry> mEntries = new();
+	private static readonly FastDictionary<Key, Entry> mEntries = new();
 	private static readonly HashSet<int> mUnsupportedSourceIDs = new();
 	private static readonly List<Key> mRemoveKeys = new();
 	private static readonly int MAIN_TEX_ID = Shader.PropertyToID("_MainTex");
@@ -68,7 +73,10 @@ public static class FastUITextRenderMaterialCache
 			mLastRuntime = source;
 			return source;
 		}
-		texture ??= source.mainTexture;
+		if (texture == null)
+		{
+			texture = source.mainTexture;
+		}
 		if (ReferenceEquals(source, mLastSource) && ReferenceEquals(texture, mLastTexture) && mLastRuntime != null)
 		{
 			return mLastRuntime;
@@ -96,7 +104,7 @@ public static class FastUITextRenderMaterialCache
 			mLastRuntime = source;
 			return source;
 		}
-		Material runtime = new Material(shader)
+		Material runtime = new(shader)
 		{
 			name = source.name + " [FastUI Text GPU]",
 			hideFlags = HideFlags.HideAndDontSave,
@@ -153,14 +161,17 @@ public static class FastUITextRenderMaterialCache
 	{
 		return material != null && material.shader != null && material.shader.name == "FastUI/TMP SDF";
 	}
-	public static int getCachedMaterialCount() { return mEntries.Count; }
+	public static int getCachedMaterialCount()
+	{
+		return mEntries.Count;
+	}
 	private static bool canUseFastPath(Material source, bool forceRefresh = false)
 	{
 		if (source == null || source.shader == null)
 		{
 			return false;
 		}
-		int sourceID = source.GetInstanceID();
+		int sourceID = FastUnityObjectIDUtility.getLegacyIntID(source);
 		if (!forceRefresh && mUnsupportedSourceIDs.Contains(sourceID))
 		{
 			return false;
@@ -196,10 +207,6 @@ public static class FastUITextRenderMaterialCache
 		}
 		mUnsupportedSourceIDs.Remove(sourceID);
 		return true;
-	}
-	private static bool hasNonZeroFloat(Material material, int id)
-	{
-		return material.HasProperty(id) && Mathf.Abs(material.GetFloat(id)) > EFFECT_EPSILON;
 	}
 	private static bool hasTexture(Material material, int id)
 	{

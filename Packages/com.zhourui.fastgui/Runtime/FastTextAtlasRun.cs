@@ -10,19 +10,43 @@ public class FastTextAtlasRun : FastUIRenderElement
 	protected int mRunIndex = -1;
 	protected Material mBaseMaterial;
 	protected Texture mAtlasTexture;
-	public FastText getOwner() { return mOwner; }
-	public int getRunIndex() { return mRunIndex; }
-	public override Texture getRenderTexture() { return mAtlasTexture != null ? mAtlasTexture : Texture2D.whiteTexture; }
+	public FastText getOwner()
+	{
+		return mOwner;
+	}
+	public int getRunIndex()
+	{
+		return mRunIndex;
+	}
+	public override Texture getRenderTexture()
+	{
+		return mAtlasTexture != null ? mAtlasTexture : Texture2D.whiteTexture;
+	}
 	public override Material getSourceRenderMaterial(Material defaultMaterial)
 	{
 		Material source = mMaterial != null ? mMaterial : defaultMaterial;
 		return FastUITextRenderMaterialCache.get(source, getRenderTexture());
 	}
-	public override bool requiresTMPVertexLayout() { return true; }
-	public override int getSOACompatibilityID() { return FastUIRenderSOACompatibility.TextAtlasRun; }
-	public override bool requiresGeometryRebuildForColor() { return mOwner != null && mOwner.hasRichColor(); }
-	public override bool geometryControlsVertexColor() { return true; }
-	public override bool requiresGeometryRebuildForMatrixTransform() { return true; }
+	public override bool requiresTMPVertexLayout()
+	{
+		return true;
+	}
+	public override int getSOACompatibilityID()
+	{
+		return FastUIRenderSOACompatibility.TextAtlasRun;
+	}
+	public override bool requiresGeometryRebuildForColor()
+	{
+		return mOwner != null && mOwner.hasRichColor();
+	}
+	public override bool geometryControlsVertexColor()
+	{
+		return true;
+	}
+	public override bool requiresGeometryRebuildForMatrixTransform()
+	{
+		return true;
+	}
 	public void setOwnerAndRun(FastText owner, int runIndex)
 	{
 		bool changed = mOwner != owner || mRunIndex != runIndex;
@@ -42,7 +66,7 @@ public class FastTextAtlasRun : FastUIRenderElement
 		releaseMaterialVariant();
 		mBaseMaterial = baseMaterial;
 		mAtlasTexture = atlasTexture;
-		Material material = FastUITextMaterialVariantCache.acquire(baseMaterial, atlasTexture);
+		Material material = baseMaterial;
 		base.setMaterial(material);
 		notifyBatchChanged();
 		markVertexDirty(FastUIDirtyFlags.Geometry);
@@ -53,8 +77,14 @@ public class FastTextAtlasRun : FastUIRenderElement
 		base.setMaterial(null);
 		notifyBatchChanged();
 	}
-	public void syncOwnerColor(Color color) { base.setColor(color); }
-	public void markRunGeometryDirty() { markVertexDirty(FastUIDirtyFlags.Geometry); }
+	public void syncOwnerColor(Color color)
+	{
+		base.setColor(color);
+	}
+	public void markRunGeometryDirty()
+	{
+		markVertexDirty(FastUIDirtyFlags.Geometry);
+	}
 	public override void buildGeometry(FastUIGeometryBuilder builder, Matrix4x4 canvasWorldToLocal)
 	{
 		builder.Clear();
@@ -69,9 +99,8 @@ public class FastTextAtlasRun : FastUIRenderElement
 		mOwner = null;
 		base.OnDestroy();
 	}
-	protected void releaseMaterialVariant()
+	private void releaseMaterialVariant()
 	{
-		FastUITextMaterialVariantCache.release(mBaseMaterial, mAtlasTexture, mMaterial);
 		mBaseMaterial = null;
 		mAtlasTexture = null;
 	}

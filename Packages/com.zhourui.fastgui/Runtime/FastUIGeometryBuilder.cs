@@ -34,15 +34,42 @@ public sealed class FastUIGeometryBuilder
 	private int mVertexCount;
 	private bool mHasVertexColors;
 	private bool mHasTMPVertexData;
-	public int getVertexCount() { return mVertexCount; }
-	public int getQuadCount() { return mVertexCount >> 2; }
-	public Vector3[] getPositions() { return mPositions; }
-	public Vector2[] getUVs() { return mUVs; }
-	public Vector4[] getTMPUV0s() { return mTMPUV0s; }
-	public Vector2[] getTMPUV2s() { return mTMPUV2s; }
-	public Color32[] getColors() { return mColors; }
-	public bool hasVertexColors() { return mHasVertexColors; }
-	public bool hasTMPVertexData() { return mHasTMPVertexData; }
+	public int getVertexCount()
+	{
+		return mVertexCount;
+	}
+	public int getQuadCount()
+	{
+		return mVertexCount >> 2;
+	}
+	public Vector3[] getPositions()
+	{
+		return mPositions;
+	}
+	public Vector2[] getUVs()
+	{
+		return mUVs;
+	}
+	public Vector4[] getTMPUV0s()
+	{
+		return mTMPUV0s;
+	}
+	public Vector2[] getTMPUV2s()
+	{
+		return mTMPUV2s;
+	}
+	public Color32[] getColors()
+	{
+		return mColors;
+	}
+	public bool hasVertexColors()
+	{
+		return mHasVertexColors;
+	}
+	public bool hasTMPVertexData()
+	{
+		return mHasTMPVertexData;
+	}
 	public void Clear()
 	{
 		mVertexCount = 0;

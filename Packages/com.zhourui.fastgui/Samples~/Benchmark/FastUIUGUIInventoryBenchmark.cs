@@ -1753,15 +1753,15 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			string pipelineState = getFastMaterialPipelineStateKey(material, texture);
 			if (material != null)
 			{
-				materialIDs.Add(material.GetInstanceID());
+				materialIDs.Add(FastUnityObjectIDUtility.getLegacyIntID(material));
 				if (material.shader != null)
 				{
-					shaderIDs.Add(material.shader.GetInstanceID());
+					shaderIDs.Add(FastUnityObjectIDUtility.getLegacyIntID(material.shader));
 				}
 			}
 			if (texture != null)
 			{
-				textureIDs.Add(texture.GetInstanceID());
+				textureIDs.Add(FastUnityObjectIDUtility.getLegacyIntID(texture));
 			}
 			pipelineStates.Add(pipelineState);
 			if (runIndex > 0)
@@ -1894,12 +1894,12 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		if (material == null)
 		{
-			return "None|Tex=" + (texture != null ? texture.GetInstanceID() : 0);
+			return "None|Tex=" + (texture != null ? FastUnityObjectIDUtility.getLegacyIntID(texture) : 0);
 		}
 		StringBuilder builder = new();
 		Shader shader = material.shader;
-		builder.Append("Shader=").Append(shader != null ? shader.GetInstanceID() : 0)
-			.Append("|Tex=").Append(texture != null ? texture.GetInstanceID() : 0)
+		builder.Append("Shader=").Append(shader != null ? FastUnityObjectIDUtility.getLegacyIntID(shader) : 0)
+			.Append("|Tex=").Append(texture != null ? FastUnityObjectIDUtility.getLegacyIntID(texture) : 0)
 			.Append("|Queue=").Append(material.renderQueue)
 			.Append("|Passes=").Append(material.passCount)
 			.Append("|KW=").Append(getMaterialKeywordDiagnostic(material));
@@ -2068,7 +2068,7 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	}
 	protected string getObjectDiagnosticName(UnityEngine.Object obj)
 	{
-		return obj != null ? obj.name + "(" + obj.GetInstanceID() + ")" : "None";
+		return obj != null ? obj.name + "(" + FastUnityObjectIDUtility.getLegacyIntID(obj) + ")" : "None";
 	}
 	protected void prepareRenderValidationTarget(BenchmarkTarget target)
 	{
@@ -4144,7 +4144,6 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 	{
 		return renderer.isPositionUnsafeBackend() &&
 			renderer.isPositionDeltaUnsafeBackend() &&
-			renderer.isDynamicRunDecisionUnsafeBackend() &&
 			renderer.isIntUnsafeBackend() &&
 			renderer.isBoolUnsafeBackend() &&
 			renderer.isRangeUnsafeBackend() &&
@@ -4152,7 +4151,6 @@ public class FastUIUGUIInventoryBenchmark : MonoBehaviour
 			renderer.isUVUnsafeBackend() &&
 			renderer.isGeometryRangeUnsafeBackend() &&
 			renderer.isBatchRunUnsafeBackend() &&
-			renderer.isSpatialRunUnsafeBackend() &&
 			renderer.isDrawRunUnsafeBackend() &&
 			renderer.isSubMeshDescriptorUnsafeBackend() &&
 			mFastCanvas.isTransformNodeUnsafeBackend();

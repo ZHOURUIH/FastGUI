@@ -991,8 +991,14 @@ public class FastTextEditor : FastUIRenderElementEditorBase
 
 		result.Sort((a, b) =>
 		{
-			if (a == defaultMaterial) return -1;
-			if (b == defaultMaterial) return 1;
+			if (a == defaultMaterial)
+			{
+				return -1;
+			}
+			if (b == defaultMaterial)
+			{
+				return 1;
+			}
 			return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
 		});
 		return result;

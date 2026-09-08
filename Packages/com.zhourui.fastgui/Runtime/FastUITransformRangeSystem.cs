@@ -26,11 +26,26 @@ public sealed class FastUITransformRangeSystem
 		mOpenTransformIDs = new Int_ECSList(16);
 	}
 
-	public int getCount() { return mNodes.Count; }
-	public bool isDirty() { return mDirty; }
-	public void markDirty() { mDirty = true; }
-	public FastUITransformNode_ECSList getNodes() { return mNodes; }
-	public Int_ECSList getElementNodeIndices() { return mElementNodeIndices; }
+	public int getCount()
+	{
+		return mNodes.Count;
+	}
+	public bool isDirty()
+	{
+		return mDirty;
+	}
+	public void markDirty()
+	{
+		mDirty = true;
+	}
+	public FastUITransformNode_ECSList getNodes()
+	{
+		return mNodes;
+	}
+	public Int_ECSList getElementNodeIndices()
+	{
+		return mElementNodeIndices;
+	}
 	public int getNodeIndexForRenderIndex(int renderIndex)
 	{
 		return (uint)renderIndex < (uint)mElementNodeIndices.Count ? mElementNodeIndices.getValueColumn()[renderIndex] : -1;
@@ -50,14 +65,17 @@ public sealed class FastUITransformRangeSystem
 	public bool tryGetNodeIndex(Transform root, out int nodeIndex)
 	{
 		nodeIndex = -1;
-		if (root == null || !mNodeMap.TryGetValue(root.GetInstanceID(), out int value))
+		if (root == null || !mNodeMap.TryGetValue(FastUnityObjectIDUtility.getLegacyIntID(root), out int value))
 		{
 			return false;
 		}
 		nodeIndex = value;
 		return true;
 	}
-	public FastUITransformNodeRef getNode(int index) { return mNodes[index]; }
+	public FastUITransformNodeRef getNode(int index)
+	{
+		return mNodes[index];
+	}
 
 	public void rebuild(List<FastUIRenderElement> renderElements, FastCanvas owner, Transform canvasRoot)
 	{
@@ -77,7 +95,7 @@ public sealed class FastUITransformRangeSystem
 		if (canvasRoot != null)
 		{
 			int rootNodeIndex = addNode(canvasRoot, -1, 0);
-			mOpenTransformIDs.Add(canvasRoot.GetInstanceID());
+			mOpenTransformIDs.Add(FastUnityObjectIDUtility.getLegacyIntID(canvasRoot));
 			mOpenNodeIndices.Add(rootNodeIndex);
 		}
 
@@ -99,7 +117,7 @@ public sealed class FastUITransformRangeSystem
 				Transform nodeTransform = mResolvePath[pathIndex];
 				int parentIndex = mOpenNodeIndices.Count > 0 ? mOpenNodeIndices.getValueColumn()[mOpenNodeIndices.Count - 1] : -1;
 				int nodeIndex = addNode(nodeTransform, parentIndex, renderIndex);
-				mOpenTransformIDs.Add(nodeTransform.GetInstanceID());
+				mOpenTransformIDs.Add(FastUnityObjectIDUtility.getLegacyIntID(nodeTransform));
 				mOpenNodeIndices.Add(nodeIndex);
 			}
 
@@ -163,7 +181,7 @@ public sealed class FastUITransformRangeSystem
 		Transform current = target;
 		while (current != null)
 		{
-			int openDepth = findOpenDepth(current.GetInstanceID());
+			int openDepth = findOpenDepth(FastUnityObjectIDUtility.getLegacyIntID(current));
 			if (openDepth >= 0)
 			{
 				return openDepth;
@@ -194,7 +212,7 @@ public sealed class FastUITransformRangeSystem
 	private int addNode(Transform target, int parentIndex, int renderIndex)
 	{
 		int nodeIndex = mNodes.Count;
-		mNodeMap.Add(target.GetInstanceID(), nodeIndex);
+		mNodeMap.Add(FastUnityObjectIDUtility.getLegacyIntID(target), nodeIndex);
 		mNodes.Add(new FastUITransformNode(target, parentIndex, renderIndex, 0));
 		return nodeIndex;
 	}

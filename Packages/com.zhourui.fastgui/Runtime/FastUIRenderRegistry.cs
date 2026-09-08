@@ -8,14 +8,32 @@ public sealed class FastUIRenderRegistry
 {
 	private readonly List<FastUIRenderElement> mElements = new();
 	private FastUIRenderElement[] mVertexSlotOwners;
-	public int Count { get { return mElements.Count; } }
+	public int Count
+	{
+		get
+		{
+			return mElements.Count;
+		}
+	}
 	public FastUIRenderElement this[int index]
 	{
-		get { return mElements[index]; }
-		set { mElements[index] = value; }
+		get
+		{
+			return mElements[index];
+		}
+		set
+		{
+			mElements[index] = value;
+		}
 	}
-	public int IndexOf(FastUIRenderElement element) { return mElements.IndexOf(element); }
-	public void Add(FastUIRenderElement element) { mElements.Add(element); }
+	public int IndexOf(FastUIRenderElement element)
+	{
+		return mElements.IndexOf(element);
+	}
+	public void Add(FastUIRenderElement element)
+	{
+		mElements.Add(element);
+	}
 	// 初次注册时Element Append与稳定VertexSlot Owner绑定属于同一个原子初始化步骤。
 	// 合并入口避免FastCanvas先ensure/set owner、再Count/Add重复走多层方法和容量判断。
 	public int addInitial(FastUIRenderElement element, int slot)
@@ -26,7 +44,10 @@ public sealed class FastUIRenderRegistry
 		mVertexSlotOwners[slot] = element;
 		return index;
 	}
-	public void Insert(int index, FastUIRenderElement element) { mElements.Insert(index, element); }
+	public void Insert(int index, FastUIRenderElement element)
+	{
+		mElements.Insert(index, element);
+	}
 	public void InsertRange(int index, List<FastUIRenderElement> elements)
 	{
 		if (elements == null || elements.Count == 0)
@@ -35,15 +56,27 @@ public sealed class FastUIRenderRegistry
 		}
 		mElements.InsertRange(index, elements);
 	}
-	public void RemoveAt(int index) { mElements.RemoveAt(index); }
-	public void RemoveRange(int index, int count) { mElements.RemoveRange(index, count); }
+	public void RemoveAt(int index)
+	{
+		mElements.RemoveAt(index);
+	}
+	public void RemoveRange(int index, int count)
+	{
+		mElements.RemoveRange(index, count);
+	}
 	public void Clear()
 	{
 		mElements.Clear();
 		mVertexSlotOwners = null;
 	}
-	public List<FastUIRenderElement> getElements() { return mElements; }
-	public bool requiresTMPVertexLayout(FastUIRenderElement element) { return element != null && element.requiresTMPVertexLayout(); }
+	public List<FastUIRenderElement> getElements()
+	{
+		return mElements;
+	}
+	public bool requiresTMPVertexLayout(FastUIRenderElement element)
+	{
+		return element != null && element.requiresTMPVertexLayout();
+	}
 	public void ensureCapacity(int requiredCount)
 	{
 		if (requiredCount <= 0)
@@ -65,7 +98,10 @@ public sealed class FastUIRenderRegistry
 		int capacity = Mathf.NextPowerOfTwo(Mathf.Max(requiredCount, 4));
 		Array.Resize(ref mVertexSlotOwners, capacity);
 	}
-	public FastUIRenderElement[] getVertexSlotOwners() { return mVertexSlotOwners; }
+	public FastUIRenderElement[] getVertexSlotOwners()
+	{
+		return mVertexSlotOwners;
+	}
 	public FastUIRenderElement getVertexSlotOwner(int slot)
 	{
 		return mVertexSlotOwners != null && (uint)slot < (uint)mVertexSlotOwners.Length ? mVertexSlotOwners[slot] : null;
@@ -87,5 +123,8 @@ public sealed class FastUIRenderRegistry
 		}
 		mVertexSlotOwners[slot] = null;
 	}
-	public void clearVertexSlotOwners() { mVertexSlotOwners = null; }
+	public void clearVertexSlotOwners()
+	{
+		mVertexSlotOwners = null;
+	}
 }

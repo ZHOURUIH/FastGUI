@@ -20,7 +20,10 @@ public sealed class FastUISOARenderSystem
 		public readonly Int_ECSList mNestedRegionCounts = new(8);
 		public readonly List<List<FastSOARenderGroup>> mNestedGroupSets = new();
 		public readonly List<FastSOARenderGroup> mNestedScratch = new();
-		public void clearGroupSet() { mRecords.Clear(); }
+		public void clearGroupSet()
+		{
+			mRecords.Clear();
+		}
 		public void prepareRecordSet(int recordCount)
 		{
 			mRecordStarts.EnsureCount(recordCount);
@@ -66,7 +69,7 @@ public sealed class FastUISOARenderSystem
 	private readonly List<FastSOARenderGroup> mNestedRootGroupSet = new(1);
 	private readonly List<NestedBuildScratch> mNestedBuildScratch = new();
 	private readonly HashSet<int> mBuildRenderIndexSet = new();
-	private readonly Dictionary<string, int> mSparseRoleMap = new();
+	private readonly FastDictionary<string, int> mSparseRoleMap = new();
 	private readonly Int_ECSList mSparseRoleCompatibilityIDs;
 	private readonly List<string> mSparseRoleCompatibilityNames = new();
 	private readonly List<List<int>> mSparseRoleMembers = new();
@@ -125,23 +128,74 @@ public sealed class FastUISOARenderSystem
 		mChangedLaneDrawRanges = new FastUIRangeData_ECSList(16);
 		mSparseRoleCompatibilityIDs = new Int_ECSList(16);
 	}
-	public int getGroupCount() { return mGroups.Count; }
-	public int getConvertedGroupCount() { return mConvertedGroupCount; }
-	public int getRootGroupCount() { return mRootGroupCount; }
-	public int getNestedGroupCount() { return mNestedGroupCount; }
-	public int getMaxNestedDepth() { return mMaxNestedDepth; }
-	public int getRecordCount() { return mRecordCount; }
-	public int getLaneCount() { return mLaneCount; }
-	public int getProjectedElementCount() { return mProjectedElementCount; }
-	public int getBatchKeyGroupCount() { return mBatchKeyGroupCount; }
-	public int getInvalidGroupCount() { return mInvalidGroupCount; }
-	public int getAdjacentMergeClusterCount() { return mAdjacentMergeClusterCount; }
-	public int getAdjacentMergedGroupCount() { return mAdjacentMergedGroupCount; }
-	public bool isDrawOrderReordered() { return mDrawOrderReordered; }
-	public bool hasDirtyLanes() { return mDirtyLanes.Count > 0; }
-	public Int_ECSList getDrawOrder() { return mDrawOrder; }
-	public FastUIRangeData_ECSList getDirtyLaneDrawRanges() { return mDirtyLaneDrawRanges; }
-	public FastUIRangeData_ECSList getChangedLaneDrawRanges() { return mChangedLaneDrawRanges; }
+	public int getGroupCount()
+	{
+		return mGroups.Count;
+	}
+	public int getConvertedGroupCount()
+	{
+		return mConvertedGroupCount;
+	}
+	public int getRootGroupCount()
+	{
+		return mRootGroupCount;
+	}
+	public int getNestedGroupCount()
+	{
+		return mNestedGroupCount;
+	}
+	public int getMaxNestedDepth()
+	{
+		return mMaxNestedDepth;
+	}
+	public int getRecordCount()
+	{
+		return mRecordCount;
+	}
+	public int getLaneCount()
+	{
+		return mLaneCount;
+	}
+	public int getProjectedElementCount()
+	{
+		return mProjectedElementCount;
+	}
+	public int getBatchKeyGroupCount()
+	{
+		return mBatchKeyGroupCount;
+	}
+	public int getInvalidGroupCount()
+	{
+		return mInvalidGroupCount;
+	}
+	public int getAdjacentMergeClusterCount()
+	{
+		return mAdjacentMergeClusterCount;
+	}
+	public int getAdjacentMergedGroupCount()
+	{
+		return mAdjacentMergedGroupCount;
+	}
+	public bool isDrawOrderReordered()
+	{
+		return mDrawOrderReordered;
+	}
+	public bool hasDirtyLanes()
+	{
+		return mDirtyLanes.Count > 0;
+	}
+	public Int_ECSList getDrawOrder()
+	{
+		return mDrawOrder;
+	}
+	public FastUIRangeData_ECSList getDirtyLaneDrawRanges()
+	{
+		return mDirtyLaneDrawRanges;
+	}
+	public FastUIRangeData_ECSList getChangedLaneDrawRanges()
+	{
+		return mChangedLaneDrawRanges;
+	}
 	public int getLaneIndexForRenderIndex(int renderIndex)
 	{
 		return (uint)renderIndex < (uint)mRenderToLaneIndex.Count ? mRenderToLaneIndex[renderIndex] : -1;
@@ -286,7 +340,7 @@ public sealed class FastUISOARenderSystem
 			{
 				mDirtyLaneDrawRanges.Add(new FastUIRangeData(drawStart, drawStart + drawCount));
 			}
-			bool laneOrderChanged = reorderLane(laneIndex, ref stats);
+			bool laneOrderChanged = reorderLane(laneIndex);
 			if (laneOrderChanged && drawCount > 0)
 			{
 				mChangedLaneDrawRanges.Add(new FastUIRangeData(drawStart, drawStart + drawCount));
@@ -781,7 +835,7 @@ public sealed class FastUISOARenderSystem
 				mSparseRoleMembers[roleIndex].Add(renderIndex);
 				if (mSparseRecordRoles.Count > 0)
 				{
-					addSparseEdge(mSparseRecordRoles[mSparseRecordRoles.Count - 1], roleIndex);
+					addSparseEdge(mSparseRecordRoles[^1], roleIndex);
 				}
 				mSparseRecordRoles.Add(roleIndex);
 			}
@@ -1482,7 +1536,7 @@ public sealed class FastUISOARenderSystem
 		}
 		return group != null && root != null && group.transform.IsChildOf(root.transform);
 	}
-	private bool reorderLane(int laneIndex, ref FastUIFrameStats stats)
+	private bool reorderLane(int laneIndex)
 	{
 		int drawStart = mLaneDrawStarts[laneIndex];
 		int count = mLaneCounts[laneIndex];

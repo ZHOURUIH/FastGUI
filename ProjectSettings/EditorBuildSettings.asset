@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/FastSpriteRenderer/Benchmark/FastSpriteRendererBenchmark.unity
+    guid: 7f3e984e76e44d6580a649716f0941d4
+  - enabled: 1
     path: Assets/FastUIBenchmarkGenerated/Inventory/Scenes/FastUI_vs_UGUI_Inventory.unity
     guid: acb40439510df6b41bad3487ac7e5fa8
   m_configObjects: {}
